@@ -3,9 +3,9 @@
 #
 #     tools/exclusive.sh julia --project=benchmark benchmark/latency.jl [reps] [warm] [base]
 #
-# Each repetition of each case is a fresh `julia` process (Potts and PottsModels already
+# Each repetition of each case is a fresh `julia` process (PottsDynamics and PottsModels already
 # precompiled: one untimed process per checkout runs first). A child times, in order:
-#   load   `using Potts, PottsModels`;
+#   load   `using PottsDynamics, PottsModels`;
 #   cold   the first construction (the constructor `@potts_model` generated), the first
 #          `mtkcompile`, the first `PottsProblem` from the compiled system, and the first
 #          `init` + `step!` (first MCS, `SequentialCPM`) — what a new session pays;
@@ -15,7 +15,7 @@
 # The parent prints the median over `reps` of every number, per case. The D-047 case is
 # Akeeb in Float32, Sequential then Checkerboard (the PottsModels compile workload's
 # configuration; D-047 target: first MCS under 15 s). `benchmark/graner.jl` times the
-# hand-written CorePotts Graner model and never loads Potts, so this script stands in for
+# hand-written CorePotts Graner model and never loads PottsDynamics, so this script stands in for
 # it.
 #
 # With a third argument, a base checkout (e.g. a `git worktree` of 33f681df with the
@@ -40,7 +40,7 @@
 const T0 = time()
 const CHILD = get(ARGS, 1, "") == "child"
 if CHILD
-    using Potts, PottsModels
+    using PottsDynamics, PottsModels
 end
 const LOAD = time() - T0
 using Printf: @printf, @sprintf
@@ -129,7 +129,7 @@ function parent(reps, nwarm, other)
     sides = ["this" => dirname(script)]
     other === nothing || pushfirst!(sides, "base" => joinpath(abspath(other), "benchmark"))
     for (_, proj) in sides                            # precompile, untimed
-        run(`$jl --startup-file=no --project=$proj -e "using Potts, PottsModels"`)
+        run(`$jl --startup-file=no --project=$proj -e "using PottsDynamics, PottsModels"`)
     end
     results = Dict{Tuple{String, String}, Vector{Dict{String, Float64}}}()
     for r in 1:reps, case in CASES, (side, proj) in sides    # cases and sides interleaved

@@ -6,7 +6,7 @@
 # compared with `timeseries.tsv`. Also writes stills of the grid at 10², 10³ and 10⁴.
 #
 #     julia -t <k> --project=docs scripts/render_video.jl <record dir> <outdir>
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 using Dates, TOML
 CairoMakie.activate!(type = "png")
 

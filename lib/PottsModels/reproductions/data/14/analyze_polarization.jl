@@ -13,7 +13,7 @@
 #
 # <out> is the --out of the runner (or <out>/trial for a trial). `--warmup W` replaces the
 # 1000-MCS warm-up, for trials only; the record then is marked `trial = true`.
-using Potts, PottsModels, TOML, Dates, Printf
+using PottsDynamics, PottsModels, TOML, Dates, Printf
 using CodecZlib: GzipCompressorStream, GzipDecompressorStream
 
 include(joinpath(@__DIR__, "polarization_protocol.jl"))

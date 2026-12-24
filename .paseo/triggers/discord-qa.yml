@@ -71,7 +71,7 @@ run:
     - Cite only observed file paths, issue/PR numbers, test counts, and metrics you directly verified.
     - Call `hub.finish_execution` when done.
 
-    Answer the Discord question below using the Potts.jl codebase, design docs, and GitHub state.
+    Answer the Discord question below using the PottsDynamics.jl codebase, design docs, and GitHub state.
     If asked to file or triage an issue, inspect existing open issues (`gh issue list`) and `docs/design/DECISIONS.md` first to avoid duplicates, then create/label cleanly (`plan:needed`, plus `auto:build` when autonomous build after clean planning is desired, or `agent:build` when explicitly asked to build immediately).
     If asked for lane/machine status, run `~/potts-queue/lane-status.sh`. Do not modify repo files on this read-only Q&A environment.
 
@@ -85,7 +85,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - PraneethMerugu/Potts.jl
+      - PraneethMerugu/PottsDynamics.jl
     permissions:
       contents: read
       issues: write

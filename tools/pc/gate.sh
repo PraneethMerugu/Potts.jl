@@ -4,9 +4,9 @@
 #
 #   gate.sh <worktree> [lane regex]
 #
-# The regex selects lanes by their set, a full match: GPU, Libs, Potts, PottsModels (three
-# shards). Without it, the default lanes run: Libs, Potts and PottsModels (all but GPU); all of
-# them is 'GPU|Libs|Potts|PottsModels'. The logs go to POTTS_GATE_LOGS (default
+# The regex selects lanes by their set, a full match: GPU, Libs, PottsDynamics, PottsModels (three
+# shards). Without it, the default lanes run: Libs, PottsDynamics and PottsModels (all but GPU); all of
+# them is 'GPU|Libs|PottsDynamics|PottsModels'. The logs go to POTTS_GATE_LOGS (default
 # /tmp/gate-<worktree name>): one <lane>.log per lane, precompile.log and summary.txt. The exit
 # code is non-zero when a lane failed.
 #

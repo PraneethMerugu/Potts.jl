@@ -2,8 +2,8 @@
 # (PottsDynamicQuantitiesExt).
 
 @testsetup module UnitsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using DynamicQuantities: @u_str
 
@@ -84,10 +84,10 @@ function unit_refuses(kind_case)
         unit_compile(kind_case)
         nothing
     catch e
-        e isa Potts.PottsCompileError || rethrow()
+        e isa PottsDynamics.PottsCompileError || rethrow()
         e
     end
-    return err isa Potts.PottsCompileError && occursin("units", sprint(showerror, err))
+    return err isa PottsDynamics.PottsCompileError && occursin("units", sprint(showerror, err))
 end
 
 # a difference with the value before the block, `m - Pre(m)`: the unit check keeps `Pre(m)`
@@ -165,17 +165,17 @@ end
     end
 end
 
-# Potts' unit rules for `Pre` and the logic operations live in Potts' own unit check
+# PottsDynamics' unit rules for `Pre` and the logic operations live in PottsDynamics' own unit check
 # (the model cases above); MTK's `get_unit` answers those operations with its own methods
-# for every other expression, so loading Potts changes no MTK model's unit check
+# for every other expression, so loading PottsDynamics changes no MTK model's unit check
 @testitem "units: MTK's get_unit is not extended for MTK's operations" setup = [
     UnitsSetup,
 ] tags = [
     :potts, :units,
 ] begin
     @testset "units: MTK's get_unit is not extended for MTK's operations" begin
-        MTK = Potts.ModelingToolkitBase
-        ext = Base.get_extension(Potts, :PottsDynamicQuantitiesExt)
+        MTK = PottsDynamics.ModelingToolkitBase
+        ext = Base.get_extension(PottsDynamics, :PottsDynamicQuantitiesExt)
         @test ext !== nothing
         for op in (MTK.Pre, typeof(&), typeof(|), typeof(!), typeof(xor))
             @test parentmodule(which(MTK.get_unit, Tuple{op, Vector{Any}})) !== ext

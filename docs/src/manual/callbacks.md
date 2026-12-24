@@ -20,8 +20,8 @@ callback that only records or changes a parameter usually needs no saves of its 
 matters on large lattices, where each saved state is a copy of the lattice.
 
 ```@example callbacks
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Quench begin
     @kinds medium cell

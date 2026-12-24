@@ -117,7 +117,7 @@
 
 @testsetup module Merks2008FiguresSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts, PottsModels, Test, TOML
+using PottsDynamics, PottsModels, Test, TOML
 using Statistics: mean
 const FIGURE_FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true" ||
     get(ENV, "REPRO", "") == "full"

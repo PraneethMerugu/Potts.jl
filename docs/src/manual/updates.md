@@ -13,8 +13,8 @@ A bare variable on the left updates every site, every live cell, the model, or e
 of a relationship (see [Relationships](@ref manual-relationships)), depending on its scope.
 
 ```@example updates
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Clocks begin
     @kinds medium cell

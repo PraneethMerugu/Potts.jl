@@ -5,13 +5,13 @@
 # docs/make.jl: each page is <page>/index.html, next to its movies. The full site is built
 # by docs/make.jl, which includes docs/models/render.jl the same way.
 using Documenter
-using Potts, CorePotts, PottsModels
+using PottsDynamics, CorePotts, PottsModels
 
 include(joinpath(@__DIR__, "models", "render.jl"))
 model_pages = isempty(ARGS) ? render_models() : render_models(; names = ARGS)
 
 makedocs(;
-    sitename = "Potts.jl — Models (preview)",
+    sitename = "PottsDynamics.jl — Models (preview)",
     build = joinpath(@__DIR__, "build", "models-preview"),
     modules = [PottsModels],
     remotes = nothing,

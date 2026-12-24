@@ -59,7 +59,7 @@ end
     @test fortuna_dims(10, 0.3) == (80, 80, 21)
     @test mtkcompile(model_sys(R10)) isa CompiledPottsSystem
     @test mtkcompile(twin_sys(R10)) isa CompiledPottsSystem
-    @test Potts.lattice(FortunaMigration(; name = :d)).dims == (120, 120, 31)
+    @test PottsDynamics.lattice(FortunaMigration(; name = :d)).dims == (120, 120, 31)
     @test_throws ArgumentError FortunaMigration(; name = :d, drive = :retraction_only)
     @test occursin("Fortuna", string(@doc FortunaMigration))
 end

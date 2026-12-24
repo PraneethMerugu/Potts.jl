@@ -2,7 +2,7 @@
     FieldsSetup, FieldsOpBcsSetup,
 ] tags = [:potts, :fields] begin
     @testset "conditions lowered: a Dirichlet face, Flux and Robin" begin
-        LP, MTKB = Potts.LatticePDE, Potts.ModelingToolkitBase
+        LP, MTKB = PottsDynamics.LatticePDE, PottsDynamics.ModelingToolkitBase
         dims, n = (8, 6), 4
         c0 = rand(StableRNG(5), dims...)
         function run(M; k = 2)
@@ -51,9 +51,9 @@
         )
         # a Neumann and a Robin face match LatticePDE's own run of the same PDESystem
         tt, DD = MTKB.t_nounits, MTKB.D_nounits
-        Potts.ModelingToolkitBase.@parameters x y Dc = 0.5 q = 0.2 αr = 2.0 βr = 1.0 gr =
+        PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.5 q = 0.2 αr = 2.0 βr = 1.0 gr =
             0.5
-        Potts.ModelingToolkitBase.@variables c(..)
+        PottsDynamics.ModelingToolkitBase.@variables c(..)
         ce = c(tt, x, y)
         bsys = MTKB.PDESystem(
             [DD(ce) ~ Dc * LP.laplacian(ce)],
@@ -75,14 +75,14 @@
             LP.remake(bp; u0 = vec(c0)), LP.ExplicitEuler(; substeps = n);
             dt = 1.0
         )[:c, end]
-        # `Potts.fields` carries the conditions
+        # `PottsDynamics.fields` carries the conditions
         hasder(f) = any(b -> occursin("Differential(x", string(b)), getfield(f, :bcs))
-        @test hasder(Potts.fields(FbFluxRobin(; name = :f))) &&
-            hasder(Potts.fields(FbFluxRobinBcs(; name = :f)))
+        @test hasder(PottsDynamics.fields(FbFluxRobin(; name = :f))) &&
+            hasder(PottsDynamics.fields(FbFluxRobinBcs(; name = :f)))
         @test any(
             b -> occursin("c(t, 0.0, y) ~ 1.0", string(b)) ||
                 occursin("c(t, 0, y) ~ 1.0", string(b)),
-            getfield(Potts.fields(FbBcsFace(; name = :f)), :bcs)
+            getfield(PottsDynamics.fields(FbBcsFace(; name = :f)), :bcs)
         )
     end
 end
@@ -167,7 +167,7 @@ end
     :potts, :fields,
 ] begin
     @testset "a mask reads its group's window start" begin
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         dims, K, N = (8, 6), 3, 4
         c0 = rand(StableRNG(21), dims...)
         e0 = 0.6 .* rand(StableRNG(22), dims...)
@@ -220,9 +220,9 @@ end
             # control: `e` after its step
             @test !isapprox(a[K][1], ha[K]; rtol = 1.0e-6)
         end
-        # LatticePDE's own run (`Potts.fields` → `discretize`) equals the coupled one with
+        # LatticePDE's own run (`PottsDynamics.fields` → `discretize`) equals the coupled one with
         # one solver group, bitwise
-        pf = Potts.fields(FbMaskLaterBcs(; name = :f))
+        pf = PottsDynamics.fields(FbMaskLaterBcs(; name = :f))
         bp = LP.discretize(
             pf, LP.LatticeDiscretization(LP.Grid(dims); T = Float64);
             u0 = [:c => c0, :e => e0], tspan = (0, K)
@@ -262,7 +262,7 @@ end
 ] tags = [
     :potts, :fields,
 ] begin
-    LP = Potts.LatticePDE
+    LP = PottsDynamics.LatticePDE
     dims, n = (8, 6), 4
     c0 = rand(StableRNG(7), dims...)
     function run(M; k = 2)

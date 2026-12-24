@@ -1,7 +1,7 @@
 # [Derivatives with ForwardDiff](@id manual-derivatives)
 
 ```julia
-using Potts, ForwardDiff
+using PottsDynamics, ForwardDiff
 
 # ∂(total chemical)/∂k of a run, at a fixed seed
 f(k) = sum(solve(PottsProblem(sys, [op; :k => k], (0, 100); seed = 1), SequentialCPM(); save_everystep = false)[:c][end])

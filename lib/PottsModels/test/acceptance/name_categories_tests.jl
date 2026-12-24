@@ -13,7 +13,7 @@
 @testsetup module NameCategoriesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-const MTKB = Potts.ModelingToolkitBase
+const MTKB = PottsDynamics.ModelingToolkitBase
 """`:ok` if `f()` throws an `ArgumentError` (possibly inside `LoadError`s); otherwise a
 description of what happened."""
 function rejection(f, words...)
@@ -23,7 +23,7 @@ function rejection(f, words...)
         while e isa LoadError
             e = e.error
         end
-        e isa Union{ArgumentError, Potts.PottsCompileError} ||
+        e isa Union{ArgumentError, PottsDynamics.PottsCompileError} ||
             return "not an ArgumentError or \
                 PottsCompileError: $(typeof(e)): $(first(sprint(showerror, e), 300))"
         return :ok
@@ -34,10 +34,10 @@ end
 # slot, as `@components` resolves its system in module scope)
 const SYSTEM = Ref{Any}(nothing)
 function category_component()
-    t = Potts.t
+    t = PottsDynamics.t
     yy = only(MTKB.@variables yy(t) = 1.0)
     kk = only(MTKB.@parameters kk = 0.3)
-    return MTKB.System([Potts.D(yy) ~ -kk * yy], t; name = :comp)
+    return MTKB.System([PottsDynamics.D(yy) ~ -kk * yy], t; name = :comp)
 end
 SYSTEM[] = category_component()
 @potts_model CategoryBase begin
@@ -98,8 +98,8 @@ function category_runs(m)
     prob = PottsProblem(m, [ownership => ONE, kind => [:host]], (0, 1))
     return Symbol(solve(prob, SequentialCPM(; proposal = Moore(1))).retcode) === :Success
 end
-category_count(xs, n) = count(x -> Potts.info(x).name === n, xs)
-find(xs, n) = only(filter(x -> Potts.info(x).name === n, xs))
+category_count(xs, n) = count(x -> PottsDynamics.info(x).name === n, xs)
+find(xs, n) = only(filter(x -> PottsDynamics.info(x).name === n, xs))
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -286,29 +286,29 @@ end
             @test rejection(() -> extend(base, var), "gain", "parameter", "variable") ===
                 :ok
             @test rejection(
-                () -> Potts.PottsSystem(;
+                () -> PottsDynamics.PottsSystem(;
                     name = :p, kinds = getfield(getfield(base, :part), :kinds),
-                    lattice = Potts.lattice(base),
+                    lattice = PottsDynamics.lattice(base),
                     sweep = getfield(getfield(base, :part), :sweep),
-                    parameters = Any[Potts.declared_parameters(base)...],
-                    variables = Any[Potts.declared_variables(var)...]
+                    parameters = Any[PottsDynamics.declared_parameters(base)...],
+                    variables = Any[PottsDynamics.declared_variables(var)...]
                 ),
                 "gain", "parameter", "variable"
             ) === :ok
             # control: the same parts without the clash
-            @test Potts.PottsSystem(;
+            @test PottsDynamics.PottsSystem(;
                 name = :p, kinds = getfield(getfield(base, :part), :kinds),
-                lattice = Potts.lattice(base),
+                lattice = PottsDynamics.lattice(base),
                 sweep = getfield(getfield(base, :part), :sweep),
                 parameters = Any[
                     filter(
-                        p -> Potts.info(p).name !== :gain,
-                        Potts.declared_parameters(base)
+                        p -> PottsDynamics.info(p).name !== :gain,
+                        PottsDynamics.declared_parameters(base)
                     )...,
                 ],
-                variables = Any[Potts.declared_variables(var)...]
-            ) isa Potts.PottsSystem
-            @test extend(CategoryBase(; name = :b2), base) isa Potts.PottsSystem
+                variables = Any[PottsDynamics.declared_variables(var)...]
+            ) isa PottsDynamics.PottsSystem
+            @test extend(CategoryBase(; name = :b2), base) isa PottsDynamics.PottsSystem
         end
 
         @testset "controls: a redeclaration in its own category is an override" begin
@@ -318,8 +318,8 @@ end
                     @parameters λ = 3.0
                 end
             )
-            @test category_count(Potts.declared_parameters(m), :λ) == 1 &&
-                Potts.info(find(Potts.declared_parameters(m), :λ)).default == 3.0
+            @test category_count(PottsDynamics.declared_parameters(m), :λ) == 1 &&
+                PottsDynamics.info(find(PottsDynamics.declared_parameters(m), :λ)).default == 3.0
             @test category_runs(m)
             m = category_model(
                 quote
@@ -327,8 +327,8 @@ end
                     @variables level(cell) = 2.0
                 end
             )
-            @test category_count(Potts.declared_variables(m), :level) == 1 &&
-                Potts.info(find(Potts.declared_variables(m), :level)).default == 2.0
+            @test category_count(PottsDynamics.declared_variables(m), :level) == 1 &&
+                PottsDynamics.info(find(PottsDynamics.declared_variables(m), :level)).default == 2.0
             @test category_runs(m)
             m = category_model(
                 quote
@@ -337,7 +337,7 @@ end
                 end
             )
             @test count(
-                o -> Potts.info(o.lhs).name === :total,
+                o -> PottsDynamics.info(o.lhs).name === :total,
                 getfield(getfield(m, :part), :observed)
             ) ==
                 1
@@ -361,7 +361,7 @@ end
                     @extend b2 = CategoryBase()
                 end
             )
-            @test category_count(Potts.declared_parameters(m), :gain) == 1
+            @test category_count(PottsDynamics.declared_parameters(m), :gain) == 1
             m = category_model(
                 quote
                     @extend CompBase()
@@ -377,8 +377,8 @@ end
                     @variables gain_level(cell) = 5.0
                 end
             )
-            @test Potts.info(Potts.lookup(m, :gain)).role !== :cell &&
-                Potts.info(Potts.lookup(m, :gain_level)).role === :cell
+            @test PottsDynamics.info(PottsDynamics.lookup(m, :gain)).role !== :cell &&
+                PottsDynamics.info(PottsDynamics.lookup(m, :gain_level)).role === :cell
             prob = PottsProblem(m, [ownership => ONE, kind => [:host]], (0, 2))
             sol = solve(prob, SequentialCPM(; proposal = Moore(1)); saveat = 1)
             @test all(v -> v == [5.0], observe(sol, :gain_level))

@@ -102,7 +102,7 @@ _draws(key, mcs, entity) = key === nothing ? () : (:__draw => (key, mcs, entity)
 _cell_entity(c) = :(CorePotts.cell_entity($c, @inbounds st.cell.generation[$c]))
 
 function _cell_env(
-        T, c, relname; kind = :(Potts._cellkind(st, $c)),
+        T, c, relname; kind = :(PottsDynamics._cellkind(st, $c)),
         mcs = nothing, key = nothing, extra = ()
     )
     # bounds: c is a cell id ≤ capacity (the compiler accepts only cell-valued indices)
@@ -113,7 +113,7 @@ function _cell_env(
                 :($T(@inbounds st.cell.volume[$c])),
             :surface => :(@inbounds st.cell.surface[$c]), :kind => kind, :id => c,
             :generation => :(@inbounds st.cell.generation[$c]), :__cell => c,
-            :birth => :(Potts._birth(st.cell, $c)),
+            :birth => :(PottsDynamics._birth(st.cell, $c)),
             (n => _shape_call(n, T, c) for n in _SHAPE_NAMES)...,
             :euler => :($T(@inbounds st.cell.euler[$c])), :euler_full =>
                 :($T(@inbounds st.cell.$(_EULER_FULL[])[$c])),
@@ -125,7 +125,7 @@ function _cell_env(
             :cluster_volume =>
                 :(
                 $T(
-                    Potts._cellval(
+                    PottsDynamics._cellval(
                         st.cell.cluster_volume,
                         CorePotts.cluster_of(st.cell, $c)
                     )
@@ -133,7 +133,7 @@ function _cell_env(
             ),
             :cluster_surface =>
                 :(
-                Potts._cellval(
+                PottsDynamics._cellval(
                     st.cell.cluster_surface,
                     CorePotts.cluster_of(st.cell, $c)
                 )
@@ -160,7 +160,7 @@ function _cluster_env(T, r, relname; δ = nothing)
         Dict{Symbol, Any}(
             :cluster_volume => :($T(@inbounds st.cell.cluster_volume[$r])),
             :cluster_surface => :(@inbounds st.cell.cluster_surface[$r]), :kind =>
-                :(Potts._cellkind(st, $r)),
+                :(PottsDynamics._cellkind(st, $r)),
             :id => r, :__cell => r, (δ === nothing ? () : (:δcluster_surface => δ,))...
         ),
         relname
@@ -174,7 +174,7 @@ function _site_env(T, i, relname; mcs = nothing, key = nothing)
             # bounds: i is a site index ≤ nsites = length(st.ownership)
             _draws(key, mcs, i)..., :owner => :(@inbounds st.ownership[$i]),
             :kind => :(CorePotts.owner_kind(st, $i)), :__site => i,
-            :position => :(Potts._position($T, ctx, $i)), :site => i,
+            :position => :(PottsDynamics._position($T, ctx, $i)), :site => i,
             (mcs === nothing ? () : (:mcs => mcs,))...
         ),
         relname
@@ -235,9 +235,9 @@ function _proposal_env(T, relname, dt::Float64)
             # emitted only where a model reads them (`direction[k]`, `position[s][k]`,
             # `mcs`, `time`). `time` is `mcs × mcs_duration`, as the ODE clock at a step's
             # start (P6.4a)
-            :direction => :(Potts._direction($T, ctx, source, target)), :mcs =>
-                :(Potts._copy_mcs(ctx)),
-            :time => :($T(Potts._copy_mcs(ctx)) * $(T(dt)))
+            :direction => :(PottsDynamics._direction($T, ctx, source, target)), :mcs =>
+                :(PottsDynamics._copy_mcs(ctx)),
+            :time => :($T(PottsDynamics._copy_mcs(ctx)) * $(T(dt)))
         ),
         relname
     )
@@ -305,13 +305,13 @@ function _after_copy_binds(T, shapes, used)
         used[] = true
         n === :volume && return :(
             let ˍc = $j
-                $T(Potts._cellval(st.cell.volume, ˍc)) +
+                $T(PottsDynamics._cellval(st.cell.volume, ˍc)) +
                     (ˍc == old ? -one($T) : ˍc == new ? one($T) : zero($T))
             end
         )
         return :(
             let ˍc = $j
-                Potts._cellval(st.cell.surface, ˍc) +
+                PottsDynamics._cellval(st.cell.surface, ˍc) +
                     (ˍc == old ? δs_old : ˍc == new ? δs_new : zero(δs_old))
             end
         )
@@ -526,8 +526,8 @@ const _PROP_LOCALS = quote
     new = prop.new
     target = prop.target
     source = prop.source
-    k_old = Potts._cellkind(st, old)       # `kind[old]`/`kind[new]` read these (D-014)
-    k_new = Potts._cellkind(st, new)
+    k_old = PottsDynamics._cellkind(st, old)       # `kind[old]`/`kind[new]` read these (D-014)
+    k_new = PottsDynamics._cellkind(st, new)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -553,13 +553,13 @@ const _SPECULATION_SAFE_NAMES = (
     :+, :-, :*, :/, :exp, :max, :min, :abs, :ifelse, :(==), :!=, :<, :<=, :>, :>=, :!,
     :&, :|, :xor, :isless, :zero, :one, :size, :(:),
 )
-# qualified helpers (`Potts._cellval`, …): reads with a bounds proof for every cell id in
+# qualified helpers (`PottsDynamics._cellval`, …): reads with a bounds proof for every cell id in
 # `0:capacity` and site in `1:nsites`, and conversions that cannot throw
 const _SPECULATION_SAFE_HELPERS = (
-    "Potts._cellval", "Potts._cellkind", "Potts._slotval", "Potts._slotkind",
-    "Potts._tofloat", "Potts._nonzero",
-    "Potts._coarse_site", "Potts._LagView", "Potts._CellLagView", "Potts._window_start",
-    "Potts.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
+    "PottsDynamics._cellval", "PottsDynamics._cellkind", "PottsDynamics._slotval", "PottsDynamics._slotkind",
+    "PottsDynamics._tofloat", "PottsDynamics._nonzero",
+    "PottsDynamics._coarse_site", "PottsDynamics._LagView", "PottsDynamics._CellLagView", "PottsDynamics._window_start",
+    "PottsDynamics.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
     "CorePotts.owner_kind", "CorePotts.weight",
 )
 function _speculation_safe(ex)
@@ -592,7 +592,7 @@ end
 _is_kind_code(x) = x isa Integer || x in (:k_new, :k_old, :k_n) || (
     x isa Expr && x.head === :call && x.args[1] isa Expr &&
         string(x.args[1]) in
-        ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
+        ("PottsDynamics._cellkind", "PottsDynamics._slotkind", "CorePotts.owner_kind") &&
         all(_speculation_safe, x.args[2:end])
 )
 
@@ -663,7 +663,7 @@ end
 # column (a cell value, kind or cluster): the forms whose loads or branches the contact
 # loop without `if ins` hides behind those of other neighbors (`_contact_pair`)
 const _CELL_READS = (
-    "Potts._slotval", "Potts._slotkind", "Potts._cellval", "Potts._cellkind",
+    "PottsDynamics._slotval", "PottsDynamics._slotkind", "PottsDynamics._cellval", "PottsDynamics._cellkind",
     "CorePotts.cluster_of", "CorePotts.same_cluster", "CorePotts._slot_cluster",
 )
 function _has_branch_or_cellread(ex)
@@ -701,7 +701,7 @@ function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
             # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
             n = @inbounds st.ownership[sn]
             w = CorePotts.weight($R, kk)
-            k_n = Potts._slotkind(st, n)
+            k_n = PottsDynamics._slotkind(st, n)
             $(pairbinds...)
             n != new && (dH += $Enew)
             n != old && (dH -= $Eold)
@@ -715,7 +715,7 @@ function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
             # bounds: sn is an inside neighbor of the copy's target, ≤ nsites
             n = @inbounds st.ownership[sn]
             w = CorePotts.weight($R, kk)
-            k_n = Potts._slotkind(st, n)
+            k_n = PottsDynamics._slotkind(st, n)
             $(pairbinds...)
             ˍenew = $Enew
             ˍeold = $Eold
@@ -729,7 +729,7 @@ function _contact_pair(spec::Bool, R, Enew, Eold, pairbinds, surfacc)
         n = @inbounds st.ownership[sn]
         ˍw = CorePotts.weight($R, kk)
         w = ifelse(ins, ˍw, zero(ˍw))
-        k_n = Potts._slotkind(st, n)
+        k_n = PottsDynamics._slotkind(st, n)
         $(pairbinds...)
         ˍenew = $Enew
         ˍeold = $Eold
@@ -998,8 +998,8 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                             )
                             ˍm < 0 && break
                             ˍm == 0 && continue
-                            ˍka = Potts._cellkind(st, ia)
-                            ˍkb = Potts._cellkind(st, ib)
+                            ˍka = PottsDynamics._cellkind(st, ia)
+                            ˍkb = PottsDynamics._cellkind(st, ib)
                             ˍm & 1 == 0 || (
                                 ˍdH -= let ˍg = ˍg0
                                     $Ebefore
@@ -1024,7 +1024,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 T, :site,
                 Dict{Symbol, Any}(
                     :owner => :new, :kind => :k_new, :__site => :target,
-                    :position => :(Potts._position($T, ctx, target)), :site => :target,
+                    :position => :(PottsDynamics._position($T, ctx, target)), :site => :target,
                     oc_binds...
                 ),
                 rn
@@ -1035,7 +1035,7 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 T, :site,
                 Dict{Symbol, Any}(
                     :owner => :old, :kind => :k_old, :__site => :target,
-                    :position => :(Potts._position($T, ctx, target)), :site => :target
+                    :position => :(PottsDynamics._position($T, ctx, target)), :site => :target
                 ),
                 rn
             )
@@ -1145,7 +1145,7 @@ function _cluster_delta_code(c::CompiledPottsSystem, T)
             )
             push!(
                 terms, :(
-                    $(_kindtest(:(Potts._cellkind(st, $side)), kinds)) &&
+                    $(_kindtest(:(PottsDynamics._cellkind(st, $side)), kinds)) &&
                         (dH += $(lower(ΔE, env)))
                 )
             )
@@ -2270,9 +2270,9 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
 end
 
 # Whether generated cell code `ex` (of cell `c`) reads the cell columns `writes` only at its
-# own cell: as `st.cell.x[c]` or `Potts._cellval(st.cell.x, c)`. Any other use of such a
+# own cell: as `st.cell.x[c]` or `PottsDynamics._cellval(st.cell.x, c)`. Any other use of such a
 # column, of the whole cell state (except a `_CELL_HELPER_READS` helper that reads none of
-# them) or of the whole state (except `Potts._cellkind(st, c)` with `kind` unwritten) is
+# them) or of the whole state (except `PottsDynamics._cellkind(st, c)` with `kind` unwritten) is
 # not.
 function _reads_own_only(ex, writes)
     ok = Ref(true)
@@ -2299,12 +2299,12 @@ function _reads_own_only(ex, writes)
         elseif x.head === :ref && length(x.args) == 2 && own(x.args[1], x.args[2])
             return
         elseif x.head === :call &&
-                string(x.args[1]) in ("Potts._cellval", "Potts._slotval") &&
+                string(x.args[1]) in ("PottsDynamics._cellval", "PottsDynamics._slotval") &&
                 length(x.args) == 3 &&
                 own(x.args[2], x.args[3])
             return
         elseif x.head === :call &&
-                string(x.args[1]) in ("Potts._cellkind", "Potts._slotkind") &&
+                string(x.args[1]) in ("PottsDynamics._cellkind", "PottsDynamics._slotkind") &&
                 length(x.args) == 3 && x.args[2] === :st
             :kind in writes && (ok[] = false)
             visit(x.args[3])
@@ -2472,18 +2472,18 @@ end
 # `(; ownership, cell, site, model, history)` (Bool and tuples of names). It follows
 # `st.ownership`, `st.<part>.<name>`, `alias.<name>` for `alias` bound to `st.cell` (a
 # `HostPhase` body's `cell`), the cell helpers below given the whole cell state, and
-# `Potts._cellkind` / `CorePotts.owner_kind`. `length`/`size` of a leaf read only its shape
+# `PottsDynamics._cellkind` / `CorePotts.owner_kind`. `length`/`size` of a leaf read only its shape
 # (not a read).
 const _CELL_HELPER_READS = Dict{String, Tuple{Vararg{Symbol}}}(
     "CorePotts.centroid_distance" => (:volume, :anchor, :m1), "CorePotts.centroid" =>
         (:volume, :anchor, :m1),
-    "CorePotts.centroid_position" => (:volume, :anchor, :m1), "Potts._centroid_axis" =>
+    "CorePotts.centroid_position" => (:volume, :anchor, :m1), "PottsDynamics._centroid_axis" =>
         (:volume, :anchor, :m1),
-    "Potts._displacement_axis" => (:volume, :anchor, :m1),
+    "PottsDynamics._displacement_axis" => (:volume, :anchor, :m1),
     ("CorePotts.$n" => (:volume, :m1, :m2) for n in _SHAPE_NAMES)...,
     "CorePotts.cluster_of" => (:cluster,)
 )
-# (the reference helpers `Potts._deref_*`, `_sibling`, `_birth` are not listed: code calling
+# (the reference helpers `PottsDynamics._deref_*`, `_sibling`, `_birth` are not listed: code calling
 # them reads the whole cell state, conservatively)
 function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
     σ = Ref(false)
@@ -2518,7 +2518,7 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
                 foreach(visit, x.args[3:end])           # the shape only
             elseif x.head === :call &&
                     string(x.args[1]) in
-                    ("Potts._cellkind", "Potts._slotkind", "CorePotts.owner_kind") &&
+                    ("PottsDynamics._cellkind", "PottsDynamics._slotkind", "CorePotts.owner_kind") &&
                     length(x.args) >= 2 && x.args[2] === :st
                 push!(parts[:cell], :kind)
                 string(x.args[1]) == "CorePotts.owner_kind" && (σ[] = true)
@@ -2581,7 +2581,7 @@ function CorePotts.run_phase(ph::_AdaptiveODE, st, p, ctx, key, mcs, backend, st
     owner = st.ownership                                   # identifies the trajectory
     cpu = backend isa KernelAbstractions.CPU
     host = cpu ? st : _adaptive_host_state(ph, stats, backend, st)
-    # Potts' parameters are isbits: nothing to copy
+    # PottsDynamics' parameters are isbits: nothing to copy
     hp = cpu ? p : CorePotts.adapt_host(stats, p)
     hctx = merge(ctx, (; lattice = CorePotts.host_lattice(stats, ctx.lattice)))
     part = ph.scope === :cell ? host.cell : host.model
@@ -2975,7 +2975,7 @@ function _tick_expr(bs, T, rn, scope; scratch = false)
                     $(Expr(:block, keep..., :(return nothing)))
             )
         )
-        any(b -> !isempty(b.kinds), bs) && push!(body, :(kc = Potts._cellkind(st, c)))
+        any(b -> !isempty(b.kinds), bs) && push!(body, :(kc = PottsDynamics._cellkind(st, c)))
     end
     writes = Any[]
     for (i, b) in enumerate(bs)
@@ -3408,7 +3408,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
     g = _lifecycle_every(_lifecycle_rules(c))
     ruled = _ruled(c)
     M = _rule_base(c)
-    kindtest(d) = _kindtest(:(Potts._cellkind(st, c)), d.kinds)
+    kindtest(d) = _kindtest(:(PottsDynamics._cellkind(st, c)), d.kinds)
     refs = _ref_retire(c)
     retires = map(enumerate(_p(s, :removals))) do (j, r)
         e = refs ? :(CorePotts.ruled_event(CorePotts.EVENT_REMOVE, Int32($j))) :
@@ -3422,7 +3422,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
         _gated(
             _cadence_gate(r.every, g),
             :(
-                tj == 0 && Potts._cellkind(st, c) != $(_transition_target(s, r)) &&
+                tj == 0 && PottsDynamics._cellkind(st, c) != $(_transition_target(s, r)) &&
                     $(kindtest(r.domain)) &&
                     $(lower(r.when, env)) && (tj = Int32($j))
             )
@@ -3446,7 +3446,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
             _gated(
                 gate, :(
                     CorePotts.cluster_of(st.cell, c) == c &&
-                        $(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) &&
+                        $(_kindtest(:(PottsDynamics._cellkind(st, c)), d.domain.kinds)) &&
                         $(lower(d.when, env)) &&
                         return $(event(:(CorePotts.EVENT_DIVIDE_CLUSTER), i))
                 )
@@ -3454,7 +3454,7 @@ function _trigger_expr(c::CompiledPottsSystem, T)
         else
             _gated(
                 gate, :(
-                    $(_kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)) &&
+                    $(_kindtest(:(PottsDynamics._cellkind(st, c)), d.domain.kinds)) &&
                         $(lower(d.when, env)) &&
                         return $(event(:(CorePotts.EVENT_DIVIDE), i))
                 )
@@ -3677,7 +3677,7 @@ function _daughter_kind_rule(c::CompiledPottsSystem, T, ruled)
             test = if ruled
                 _division_fired(i, _rule_base(c))
             else
-                _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+                _kindtest(:(PottsDynamics._cellkind(st, $who)), d.domain.kinds)
             end
             push!(tests, :($test && return $(lower(r, env)) % Int32))
         end
@@ -3752,7 +3752,7 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     entity = _rgf(
         :(
             (st, p, ctx, key, mcs, c) -> begin
-                ($(_kindtest(:(Potts._cellkind(st, c)), v.domain.kinds)) && $root) ||
+                ($(_kindtest(:(PottsDynamics._cellkind(st, c)), v.domain.kinds)) && $root) ||
                     return (false, Int32(0), Int32(0))
                 return (true, Int32($(lower(v.from, cenv))), Int32($(lower(v.to, cenv))))
             end
@@ -3972,7 +3972,7 @@ function _release(c::CompiledPottsSystem)
         quote
             # bounds: the release runs over c ∈ 1:capacity (the launch range)
             r = @inbounds st.cell.$n[c]
-            (r != 0 && !Potts._alive_slot(nothing, st.cell.volume, r)) &&
+            (r != 0 && !PottsDynamics._alive_slot(nothing, st.cell.volume, r)) &&
                 (@inbounds st.cell.$n[c] = zero(r))
         end
             for n in refs
@@ -4012,7 +4012,7 @@ function _division_normal(c::CompiledPottsSystem, ids, T, ruled)
         test = if ruled
             _division_fired(i, _rule_base(c))
         else
-            _kindtest(:(Potts._cellkind(st, c)), d.domain.kinds)
+            _kindtest(:(PottsDynamics._cellkind(st, c)), d.domain.kinds)
         end
         return test, v
     end
@@ -4114,7 +4114,7 @@ function _division_rules(c::CompiledPottsSystem, ids, T, who, ruled)
         test = if ruled
             _division_fired(i, _rule_base(c))
         else
-            _kindtest(:(Potts._cellkind(st, $who)), d.domain.kinds)
+            _kindtest(:(PottsDynamics._cellkind(st, $who)), d.domain.kinds)
         end
         isempty(block) || push!(rules, Expr(:&&, test, Expr(:block, block...)))
     end
@@ -4175,7 +4175,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                 # alive cells only: a dead cell leaves H
                 for c in 1:length(st.cell.kind)
                     st.cell.volume[c] > 0 || continue
-                    k = Potts._cellkind(st, c)
+                    k = PottsDynamics._cellkind(st, c)
                     $(_kindtest(:k, kinds)) && (H += $(lower(E, env)))
                 end
             end
@@ -4190,7 +4190,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                 # roots of clusters with an alive member
                 for r in 1:length(st.cell.kind)
                     (st.cell.cluster[r] == r && live[r]) || continue
-                    $(_kindtest(:(Potts._cellkind(st, r)), kinds)) && (H += $e)
+                    $(_kindtest(:(PottsDynamics._cellkind(st, r)), kinds)) && (H += $e)
                 end
             end
         )
@@ -4202,7 +4202,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
             body, quote
                 for i in 1:length(st.ownership)
                     a = st.ownership[i]
-                    ka = Potts._cellkind(st, a)
+                    ka = PottsDynamics._cellkind(st, a)
                     x = CorePotts.coordinates(ctx.lattice, i)
                     for kk in 1:length($R)
                         ins, y = CorePotts.shift(ctx.lattice, x, $R.offsets[kk])
@@ -4211,7 +4211,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                         n = st.ownership[j]
                         n == a && continue
                         w = CorePotts.weight($R, kk)
-                        kn = Potts._cellkind(st, n)
+                        kn = PottsDynamics._cellkind(st, n)
                         H += $e / 2
                     end
                 end
@@ -4248,7 +4248,7 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
                         st.cell.volume[ap] > 0 && st.cell.volume[aq] > 0 &&
                             st.cell.volume[an] > 0
                     ) || continue
-                    aθ, aκ = Potts._chain_triple_geometry(
+                    aθ, aκ = PottsDynamics._chain_triple_geometry(
                         $T, st.cell, ctx.lattice, ap, aq, an
                     )
                     H += $Ecode
@@ -4262,8 +4262,8 @@ function _total_energy_expr(c::CompiledPottsSystem, T)
         push!(
             body, quote
                 for (ia, ib, ˍg) in CorePotts.interface_pairs($T, st, ctx)
-                    ˍka = Potts._cellkind(st, ia)
-                    ˍkb = Potts._cellkind(st, ib)
+                    ˍka = PottsDynamics._cellkind(st, ia)
+                    ˍkb = PottsDynamics._cellkind(st, ib)
                     H += $e
                 end
             end
@@ -4288,7 +4288,7 @@ end
 # death): o's cell terms, plus its cluster's terms when that cluster has no alive member
 # left. A killing copy's ΔH pays the cell (and cluster) term change to the empty state,
 # while H drops the dead cell, so ΔH == H(after) − H(before) + this (D-083; edges carry no
-# credit). Host, internal: for the self-check helpers (`Potts._killing_credit`).
+# credit). Host, internal: for the self-check helpers (`PottsDynamics._killing_credit`).
 function _vacated_energy_expr(c::CompiledPottsSystem, T)
     # a lag in an energy reads the state's MCS clock (D-399)
     _ENERGY_CLOCK[] || return _with_energy_clock(() -> _vacated_energy_expr(c, T))
@@ -4303,7 +4303,7 @@ function _vacated_energy_expr(c::CompiledPottsSystem, T)
         push!(
             body,
             :(
-                $(_kindtest(:(Potts._cellkind(st, c)), kinds)) &&
+                $(_kindtest(:(PottsDynamics._cellkind(st, c)), kinds)) &&
                     (H += $(lower(E, _cell_env(T, :c, rn; extra = own))))
             )
         )
@@ -4322,7 +4322,7 @@ function _vacated_energy_expr(c::CompiledPottsSystem, T)
             body, quote
                 for m in 1:length(st.cell.kind)
                     (m == c || st.cell.volume[m] == 0) && continue
-                    km = Potts._cellkind(st, m)
+                    km = PottsDynamics._cellkind(st, m)
                     $(terms...)
                 end
             end
@@ -4337,7 +4337,7 @@ function _vacated_energy_expr(c::CompiledPottsSystem, T)
                 body, :(
                     (
                         r > 0 && !live[r] &&
-                            $(_kindtest(:(Potts._cellkind(st, r)), kinds))
+                            $(_kindtest(:(PottsDynamics._cellkind(st, r)), kinds))
                     ) && (H += $e)
                 )
             )
@@ -4361,7 +4361,7 @@ end
 struct _VacatedEnergy end
 
 """
-    Potts._killing_credit(prob, u, prop, a)
+    PottsDynamics._killing_credit(prob, u, prop, a)
 
 Self-check credit of copy `prop` from state `u` to state `a`: the energy that leaves
 `H` with the cell the copy kills (`prop.old` owned one site), or zero when it kills none, so

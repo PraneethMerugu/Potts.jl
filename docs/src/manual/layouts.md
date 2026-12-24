@@ -2,13 +2,13 @@
 
 A layout builds an initial state from layers. [Tutorial 4](@ref tutorial-layouts) walks
 through them; this page is the reference. The names on this page come from
-`using Potts.Layouts`.
+`using PottsDynamics.Layouts`.
 
 ## Turning layers into an operating point
 
 - `layout(l, sys)` paints `l` on the lattice of model `sys` (its size, boundaries,
   neighborhood, domain and geometry) and returns `[ownership => σ, kind => kinds]`. A
-  layout with a `Group` (or a custom layer calling `Potts.set_column!`) also returns
+  layout with a `Group` (or a custom layer calling `PottsDynamics.set_column!`) also returns
   `cluster => ids` and any per-cell columns, in that order (see
   [Compartment cells](@ref manual-layouts-groups)), then one `name => [(a, b), …]` per
   relationship that a layer linked (see [Bars, rods, fibers and chains](@ref
@@ -62,7 +62,7 @@ along x, and the shifted boxes wrap around the periodic x axis. This is the star
 sheared foam of Jiang et al. (1999), `sheared_foam_state` in PottsModels:
 
 ```@example layouts_brick
-using Potts, Potts.Layouts
+using PottsDynamics, PottsDynamics.Layouts
 lat = Lattice((32, 32); boundary = (Periodic(), Closed()))
 wall = Tiling((8, 8); stagger = (4, 0), partial = :wrap, kinds = [:bubble])
 σ = last(layout(wall, lat)[1])
@@ -79,7 +79,7 @@ instead.
 
 `region` is a tuple of index ranges (a box) or, for `Fill`, `Voronoi`, `Eden` and `RandomPoints`, a round
 shape: `Circle(Point(x, y), r)`, `Sphere(Point(x, y, z), r)` or `HyperSphere`. These are
-GeometryBasics' types, the same bindings Makie exports, so `using Potts, CairoMakie` is
+GeometryBasics' types, the same bindings Makie exports, so `using PottsDynamics, CairoMakie` is
 unambiguous.
 
 - Shapes and points are **Cartesian**: the lattice's embedding of the index (the identity on
@@ -99,11 +99,11 @@ The point patterns are
 | Pattern | Points |
 |---|---|
 | `Center()` | the lattice center, `embed((size .+ 1) ./ 2)` |
-| `RandomPoints(n; region, seed)` | `n` distinct in-domain sites of `region`, drawn uniformly with `Potts.layer_rng(seed)` |
+| `RandomPoints(n; region, seed)` | `n` distinct in-domain sites of `region`, drawn uniformly with `PottsDynamics.layer_rng(seed)` |
 | `RandomPoints(n; region, replace = true, seed)` | `n` sites drawn the same way with replacement: points may coincide, and `n` may exceed the region |
 | `[Point(…), Center(), …]` | the given points |
 
-`Potts.points(pattern, sys)` returns a pattern's points on a lattice. A round aggregate of
+`PottsDynamics.points(pattern, sys)` returns a pattern's points on a lattice. A round aggregate of
 `n` compact cells, as in Graner and Glazier's sorting experiment, is
 
 ```julia
@@ -116,8 +116,8 @@ in the interior of a 200² lattice and grows them for 10 rounds. Coinciding seed
 the layout asks for `shortfall = :allow`; its report row says how many cells it made:
 
 ```@example mlayouts
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 denovo = overlay(Border(:border),
     Eden(RandomPoints(360; region = (2:199, 2:199), replace = true, seed = 1);
         rounds = 10, kinds = [:endothelial], seed = 1, shortfall = :allow))
@@ -236,7 +236,7 @@ model (`V_target(cell) = ifelse(kind == nucleus, …, …)`), not layout columns
 version:
 
 ```@example mlayouts
-using Potts
+using PottsDynamics
 cell = Group(Objects(Interior(Circle(Point(5.0, 5.0), 3.0)); kinds = [:cyto]), Fill(:nuc; region = (5:6, 5:6)))
 op = layout(overlay(cell, Fill(:wall; region = (1:10, 1:1))), (10, 10))
 op[3]
@@ -248,41 +248,41 @@ A `Group` is the top-level layout or a member of a top-level `overlay`, never in
 
 !!! note "DomainSets"
     DomainSets (which ModelingToolkit loads) exports its own `Sphere` and `Point`. After
-    `using Potts.Layouts, DomainSets` both names are ambiguous: write `Potts.Layouts.Sphere`
-    and `Potts.Layouts.Point`, or import the ones you need (`using Potts.Layouts: Sphere, Point`).
+    `using PottsDynamics.Layouts, DomainSets` both names are ambiguous: write `PottsDynamics.Layouts.Sphere`
+    and `PottsDynamics.Layouts.Point`, or import the ones you need (`using PottsDynamics.Layouts: Sphere, Point`).
 
 ## Writing a layer
 
-Subtype `AbstractLayout` and add one method, `Potts.paint!(op::Potts.LayoutState, l, lat)`.
+Subtype `AbstractLayout` and add one method, `PottsDynamics.paint!(op::PottsDynamics.LayoutState, l, lat)`.
 The paint state `op` is used only through:
 
 | Function | Does |
 |---|---|
-| `Potts.new_cell!(op, kind)` | allocates a cell of `kind`, returns its number |
-| `Potts.assign!(op, x, id)` | paints a site tuple, or a box of ranges, with cell `id` |
-| `Potts.owner(op, x)` | the owner painted so far at site `x` (0 = medium) |
-| `Potts.kindof(op, id)`, `Potts.ncells(op)` | a painted cell's kind; the number of cells so far |
-| `Potts.record!(op; requested, painted, misses = 0, counted = painted, clipped = 0)` | the layer's report row |
-| `Potts.set_column!(op, name, id, value)` | a per-cell column: `:cluster` labels (equal labels form one cluster) or a model's cell variable such as `:V_target` (every surviving cell then needs a value) |
-| `Potts.link!(op, name, a, b)` | an initial link from cell `a` to cell `b` in the relationship `name` (in an ordered one, `b` follows `a`) |
+| `PottsDynamics.new_cell!(op, kind)` | allocates a cell of `kind`, returns its number |
+| `PottsDynamics.assign!(op, x, id)` | paints a site tuple, or a box of ranges, with cell `id` |
+| `PottsDynamics.owner(op, x)` | the owner painted so far at site `x` (0 = medium) |
+| `PottsDynamics.kindof(op, id)`, `PottsDynamics.ncells(op)` | a painted cell's kind; the number of cells so far |
+| `PottsDynamics.record!(op; requested, painted, misses = 0, counted = painted, clipped = 0)` | the layer's report row |
+| `PottsDynamics.set_column!(op, name, id, value)` | a per-cell column: `:cluster` labels (equal labels form one cluster) or a model's cell variable such as `:V_target` (every surviving cell then needs a value) |
+| `PottsDynamics.link!(op, name, a, b)` | an initial link from cell `a` to cell `b` in the relationship `name` (in an ordered one, `b` follows `a`) |
 
-The lattice `lat` is read through `size(lat)`, `Potts.isperiodic(lat, d)`,
-`Potts.indomain(lat, x)` and `Potts.core_lattice(lat)` (for CorePotts' `shift`, `relation`
-and `embed`). A random layer draws from `Potts.layer_rng(seed)` (and
-`Potts.layer_rng(seed, :name)` for a second, independent stream), which is the same on every
+The lattice `lat` is read through `size(lat)`, `PottsDynamics.isperiodic(lat, d)`,
+`PottsDynamics.indomain(lat, x)` and `PottsDynamics.core_lattice(lat)` (for CorePotts' `shift`, `relation`
+and `embed`). A random layer draws from `PottsDynamics.layer_rng(seed)` (and
+`PottsDynamics.layer_rng(seed, :name)` for a second, independent stream), which is the same on every
 Julia version.
 
 ```@example mlayouts
-using Potts
+using PottsDynamics
 
 struct Stripe <: AbstractLayout
     rows::UnitRange{Int}
     kind::Symbol
 end
-function Potts.paint!(op::Potts.LayoutState, l::Stripe, lat)
-    id = Potts.new_cell!(op, l.kind)
-    Potts.assign!(op, (l.rows, 1:size(lat)[2]), id)
-    Potts.record!(op; requested = 1, painted = 1)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Stripe, lat)
+    id = PottsDynamics.new_cell!(op, l.kind)
+    PottsDynamics.assign!(op, (l.rows, 1:size(lat)[2]), id)
+    PottsDynamics.record!(op; requested = 1, painted = 1)
     return nothing
 end
 

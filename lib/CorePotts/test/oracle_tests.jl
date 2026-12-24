@@ -1,5 +1,5 @@
 # Exact transition-matrix oracle: the `Oracle` module is in oracle_core.jl
-# (the Potts group reuses it against generated models).
+# (the PottsDynamics group reuses it against generated models).
 
 @testsetup module CP_oracle
 using Test, CorePotts, StaticArrays, Statistics, Random

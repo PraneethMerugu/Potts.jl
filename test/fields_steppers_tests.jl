@@ -4,7 +4,7 @@
 # reads the CPM or its mask moves; BDF2 keeps its history in the runtime (not in `st.site`,
 # saved states or a checkpoint), across σ moves, and restarts after a write, `reinit!` or a
 # restored checkpoint. Before the fix (69bef544, f3b4-nc11-a-base.log): `CrankNicolson` and
-# `BDF2` are not defined in Potts (every testset errors).
+# `BDF2` are not defined in PottsDynamics (every testset errors).
 
 # the models' fields, coupled with `@fields`; a kind is a bound input, a kind table the
 # model's
@@ -28,9 +28,9 @@
         end
         @test run(FiComp) == run(FiScal)
         m = Module()
-        Core.eval(m, :(using Potts; using Potts.LatticePDE))
-        @test Core.eval(m, :CrankNicolson) === Potts.LatticePDE.CrankNicolson ===
-            Potts.LatticeFields.Problems.CrankNicolson
+        Core.eval(m, :(using PottsDynamics; using PottsDynamics.LatticePDE))
+        @test Core.eval(m, :CrankNicolson) === PottsDynamics.LatticePDE.CrankNicolson ===
+            PottsDynamics.LatticeFields.Problems.CrankNicolson
     end
 end
 
@@ -154,9 +154,9 @@ end
         @test propertynames(checkpoint(ib).state.site) == propertynames(se.u[end].site)
         @test fi_rt(ib).cache.rows[1].prev !== nothing
         m = Module()
-        Core.eval(m, :(using Potts; using Potts.LatticePDE))
-        @test Core.eval(m, :BDF2) === Potts.LatticePDE.BDF2 ===
-            Potts.LatticeFields.Problems.BDF2
+        Core.eval(m, :(using PottsDynamics; using PottsDynamics.LatticePDE))
+        @test Core.eval(m, :BDF2) === PottsDynamics.LatticePDE.BDF2 ===
+            PottsDynamics.LatticeFields.Problems.BDF2
     end
 end
 
@@ -232,9 +232,9 @@ end
         )
         @test maximum(abs, a[3] .- a[2]) < 1.0e-10 && maximum(a[3]) > 0
         m = Module()
-        Core.eval(m, :(using Potts; using Potts.LatticePDE))
-        @test Core.eval(m, :QuasiSteady) === Potts.LatticePDE.QuasiSteady ===
-            Potts.LatticeFields.Problems.QuasiSteady
+        Core.eval(m, :(using PottsDynamics; using PottsDynamics.LatticePDE))
+        @test Core.eval(m, :QuasiSteady) === PottsDynamics.LatticePDE.QuasiSteady ===
+            PottsDynamics.LatticeFields.Problems.QuasiSteady
     end
 end
 
@@ -267,7 +267,7 @@ end
                 PottsProblem(FiLoop(; name = :f), fi_op(dims), (0, 3); field_solver = fs),
                 SequentialCPM()
             )
-            @test s.retcode == Potts.SciMLBase.ReturnCode.Success
+            @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.Success
         end
     end
 end
@@ -320,7 +320,7 @@ end
             :warn,
             r"field `c`: the solve failed in the field step of MCS 1 .*\(the steady solve made no real reduction.*`ReturnCode.ConvergenceFailure`: the run stops; give that region a decay or a fixed value, or step the field with `BackwardEuler`",
         ) match_mode = :any solve!(integ)
-        @test s.retcode == Potts.SciMLBase.ReturnCode.ConvergenceFailure && integ.t == 1
+        @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.ConvergenceFailure && integ.t == 1
         # with a decay everywhere, solved
         s = solve(
             PottsProblem(
@@ -329,7 +329,7 @@ end
             ),
             SequentialCPM()
         )
-        @test s.retcode == Potts.SciMLBase.ReturnCode.Success
+        @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.Success
     end
 end
 
@@ -347,7 +347,7 @@ end
             fi_runB(FiSteady0, dims, k; u0 = [:c => zeros(dims)], alg = QuasiSteady())
         @test any(
             eq -> startswith(string(eq), "0 ~"),
-            Potts.fields(FiSteady0(; name = :f)).eqs
+            PottsDynamics.fields(FiSteady0(; name = :f)).eqs
         )
         # another solver for a steady row is refused; `QuasiSteady` given is the default
         fi_throws(
@@ -385,7 +385,7 @@ end
                 field_solver = fs
             )
             integ = init(p, SequentialCPM())
-            @test solve!(integ).retcode == Potts.SciMLBase.ReturnCode.Success
+            @test solve!(integ).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
             @test first(substep_counts(integ)) == 1 && length(substep_counts(integ)) == 2
         end
         fi_throws(
@@ -593,11 +593,11 @@ end
                     a field group at its steady state",
                 "leave `init` out",
             ],
-            () -> Potts._check_ode_init(ExplicitEuler(; init = :steady), "`ode_solver`")
+            () -> PottsDynamics._check_ode_init(ExplicitEuler(; init = :steady), "`ode_solver`")
         )
         # the canonical text names `init` when it is set, and keeps the default's otherwise
-        @test Potts._canonical(BackwardEuler(; init = :steady)) !=
-            Potts._canonical(BackwardEuler())
+        @test PottsDynamics._canonical(BackwardEuler(; init = :steady)) !=
+            PottsDynamics._canonical(BackwardEuler())
         # the PCG count of `ExplicitEuler(init = :steady)` from zero (design §5): one
         # solve, 5 iterations of the default inner (rtol 1e-6) on the CPU (the design's "6,
         # as C7b": at most 6)
@@ -609,7 +609,7 @@ end
             SequentialCPM()
         )
         rt = CorePotts._runtime(getfield(integ.ctx, :__fields1_start))
-        ne = Potts.LatticeFields.Solvers.iterations(rt.cache.rows[1].solver)
+        ne = PottsDynamics.LatticeFields.Solvers.iterations(rt.cache.rows[1].solver)
         @test rt.totals.solves == 1 && 1 <= ne <= 6 ||
             (println("A EE start PCG ", ne); false)
     end

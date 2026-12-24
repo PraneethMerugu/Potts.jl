@@ -5,7 +5,7 @@
 @testitem "lifecycle oracle on four threads" setup = [
     LifecycleOracleSetup,
 ] tags = [:multithreaded] begin
-    using Potts
+    using PottsDynamics
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")

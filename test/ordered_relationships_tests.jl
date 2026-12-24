@@ -3,8 +3,8 @@
 # brute-force oracle, and the refusals.
 
 @testsetup module OrderedSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 using Random: Xoshiro
 
 # A chain of six square cells in a zigzag, so that no triple is straight; `shift` moves it
@@ -136,7 +136,7 @@ end
 # next) and the tail its predecessor's (the chord from the member before last to itself);
 # medium and unlinked cells give 0 (`separation` of a dead referent is 0)
 function chord_dot(chain, c, dx, dy)
-    P = Potts.DSL
+    P = PottsDynamics.DSL
     p, n = P.prev(chain, c), P.next(chain, c)
     back = ifelse(P.alive(p), ifelse(P.alive(n), p, P.prev(chain, p)), c)
     front = ifelse(P.alive(p), ifelse(P.alive(n), n, c), P.next(chain, n))
@@ -152,8 +152,8 @@ end
 @testitem "ordered relationships: rank, prev and next under link and unlink" setup = [
     OrderedSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     using Random: Xoshiro
     # ranks are consistent with the links: a head has rank 1, a successor one more
     function consistent(s, n)
@@ -253,8 +253,8 @@ end
 @testitem "angle terms: exact energy change" setup = [OrderedSetup] tags = [
     :potts, :symbolic,
 ] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     @potts_model BentSquare begin
         @kinds medium seg
         @parameters begin
@@ -298,7 +298,7 @@ end
             dH = energy_change(prob, u, prop)
             # the generated total energy agrees (the self-check)
             dtot = total_energy(prob, a) - total_energy(prob, u) +
-                Potts._killing_credit(prob, u, prop, a)
+                PottsDynamics._killing_credit(prob, u, prop, a)
             worst_self = max(worst_self, abs(dH - dtot))
             # each part against a brute-force sum over every triple
             dκ = dH - energy_change(noκ, u, prop)
@@ -336,8 +336,8 @@ end
 @testitem "angle terms: killing copies and dead members" setup = [OrderedSetup] tags = [
     :potts, :symbolic,
 ] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     @potts_model Frail begin
         @kinds medium seg
         @parameters begin
@@ -372,7 +372,7 @@ end
         a = after(prob, u, prop)
         dH = energy_change(prob, u, prop)
         dtot = total_energy(prob, a) - total_energy(prob, u) +
-            Potts._killing_credit(prob, u, prop, a)
+            PottsDynamics._killing_credit(prob, u, prop, a)
         worst_self = max(worst_self, abs(dH - dtot))
         E(v) = curvature_energy(v, lat, 300.0) + bend_energy(v, lat, 2.0)
         dangle = dH - energy_change(flat, u, prop)
@@ -385,8 +385,8 @@ end
 end
 
 @testitem "angle terms: geometry helpers" tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     sq = CorePotts.Lattice((20, 20))
     @test CorePotts.pivot_angle(Float64, sq, (1.0, 1.0), (3.0, 1.0), (5.0, 1.0)) ≈ π
     @test CorePotts.menger_curvature(Float64, sq, (1.0, 1.0), (3.0, 1.0), (5.0, 1.0)) == 0
@@ -407,9 +407,9 @@ end
 @testitem "ordered relationships: refusals" setup = [OrderedSetup] tags = [
     :potts, :symbolic,
 ] begin
-    using Potts
-    using Potts: CorePotts, PottsCompileError
-    @test_throws "capacity is 2" Potts.relationship(:chain; ordered = true, capacity = 3)
+    using PottsDynamics
+    using PottsDynamics: CorePotts, PottsCompileError
+    @test_throws "capacity is 2" PottsDynamics.relationship(:chain; ordered = true, capacity = 3)
     nbad = Ref(0)
     mk(body) = eval(
         :(
@@ -496,7 +496,7 @@ end
                 end
             ); name = :ok
         )
-    ) isa Potts.CompiledPottsSystem
+    ) isa PottsDynamics.CompiledPottsSystem
     for n in (:prev, :next, :rank, :linked, :angles, :pivot, :angle, :curvature)
         @test_throws r"reserved|built-in" eval(
             :(
@@ -530,15 +530,15 @@ end
     op = [ownership => σ, :chain => [(1, 2), (2, 3)]]
     prob = PottsProblem(Bent(; name = :b), op, (0, 1))
     for alg in (SequentialCPM(), CheckerboardCPM())
-        @test solve(prob, alg).retcode == Potts.SciMLBase.ReturnCode.Success
+        @test solve(prob, alg).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
     end
 end
 
 @testitem "propulsion along the chain: Starruß Eq 9 in a drive" setup = [
     OrderedSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     using LinearAlgebra: dot
     @potts_model Rod begin
         @structural_parameters periodic = false
@@ -618,15 +618,15 @@ end
     op = [ownership => arch((40, 24)), :chain => ZIGZAG_LINKS]
     prob = PottsProblem(Rod(; name = :rod), op, (0, 2))
     for alg in (SequentialCPM(), CheckerboardCPM())
-        @test solve(prob, alg).retcode == Potts.SciMLBase.ReturnCode.Success
+        @test solve(prob, alg).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
     end
 end
 
 @testitem "angle terms: CheckerboardCPM on the CPU commits the exact ΔH" setup = [
     OrderedSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     @potts_model OrdAngleCB begin
         @kinds medium seg
         @parameters J[kind, kind] = [0 10; 10 4]

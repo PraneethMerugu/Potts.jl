@@ -9,9 +9,9 @@
 @testitem "contact and site terms: shape-descriptor reads refused (D-400)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     names = (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
-    @test Set(Potts._SHAPE_NAMES) == Set(names)
+    @test Set(PottsDynamics._SHAPE_NAMES) == Set(names)
     # the message names the descriptor and the term, gives the alternatives, and does not
     # send the reader to a cell variable updated between sweeps
     function refused(body, n, what; kw...)

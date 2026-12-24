@@ -171,7 +171,7 @@ function _merged_converts(base, mine)
     return out
 end
 
-# Potts' build record (`_BuiltFeatures`): the base's entries, then the extension's, so the
+# PottsDynamics' build record (`_BuiltFeatures`): the base's entries, then the extension's, so the
 # newest value of a key wins. An `ImmutableDict` iterates newest first, so each system's
 # entries are re-inserted oldest first.
 function _merged_metadata(base::PottsSystem, sys::PottsSystem)

@@ -24,12 +24,12 @@
 #
 # What is pinned (one testset group per item).
 #  1. API. `BoundarySiteCPM(; acceptance = nothing, proposal = nothing)` is a
-#     `CorePotts.AbstractCPMAlgorithm`, exported by CorePotts and Potts, with
+#     `CorePotts.AbstractCPMAlgorithm`, exported by CorePotts and PottsDynamics, with
 #     SequentialCPM's two keywords and defaults (`nothing` = the model's law / the problem's
 #     proposal); `BoundarySiteCPM(; proposal = Moore(1))` overrides as for SequentialCPM. It
 #     is accepted wherever SequentialCPM is: `solve` (with `saveat`, callbacks), `init` +
 #     `step!`, `reinit!`, `EnsembleProblem` (serial and threads), `checkpoint` continuation,
-#     `Potts.anneal(…; alg)`, models with a lifecycle, a frozen kind, a tracked ΔH (`track =
+#     `PottsDynamics.anneal(…; alg)`, models with a lifecycle, a frozen kind, a tracked ΔH (`track =
 #     (:energy_change,)`: `stats.accepted_energy_change` exact after every step, as under
 #     SequentialCPM). SequentialCPM is unchanged: its fields, and two recorded bitwise
 #     results of our own code (D-158) recorded on the base commit (5f69e790): Graner–Glazier
@@ -58,7 +58,7 @@
 #     cover): per-run accepted copies in MCS 1 (mean and variance), accepted copies over
 #     MCS 1–10 (mean), and the mean squared centroid displacement over 10 MCS (mean) of
 #     BoundarySiteCPM against SequentialCPM, two-sample, 2000 runs each.
-#  4. Incremental boundary set. Exposure (pinned): `Potts.CorePotts._boundary_sites(integ)`
+#  4. Incremental boundary set. Exposure (pinned): `PottsDynamics.CorePotts._boundary_sites(integ)`
 #     returns the integrator's current boundary set as a collection of linear site indices
 #     (any order, each index once); the storage is the implementer's choice. It must equal
 #     the test's from-scratch B(σ) (computed here from σ, the kinds' frozen flags and the
@@ -140,9 +140,9 @@
 @testsetup module BoundarySiteProposalSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "own_allocs.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
-using Potts.CorePotts: EVENT_DIVIDE, EVENT_NONE, EVENT_REMOVE, EVENT_TRANSITION
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
+using PottsDynamics.CorePotts: EVENT_DIVIDE, EVENT_NONE, EVENT_REMOVE, EVENT_TRANSITION
 using Statistics: mean, var
 using StableRNGs: StableRNG
 using SHA: sha256
@@ -158,7 +158,7 @@ const Z_FULL = 3.89
 const SPEEDUP = 1.5
 # The algorithm under test, constructed only inside testsets (it does not exist on the
 # base).
-boundary_site_bs(; kw...) = Potts.SequentialCPM(; skip_interior = true, kw...)
+boundary_site_bs(; kw...) = PottsDynamics.SequentialCPM(; skip_interior = true, kw...)
 const MOORE = [(a, b) for a in -1:1 for b in -1:1 if (a, b) != (0, 0)]
 const BOUNDARY_SITE_VN = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 # ---------------------------------------------------------------------------------------
@@ -844,12 +844,12 @@ end
         # skip_interior = true)
         @test !isdefined(CorePotts, :BoundarySiteCPM) &&
             !Base.isexported(CorePotts, :BoundarySiteCPM)
-        @test !isdefined(Potts, :BoundarySiteCPM) &&
-            !Base.isexported(Potts, :BoundarySiteCPM)
+        @test !isdefined(PottsDynamics, :BoundarySiteCPM) &&
+            !Base.isexported(PottsDynamics, :BoundarySiteCPM)
         @test !isdefined(PottsModels, :BoundarySiteCPM)
         a = boundary_site_bs()
         @test a isa CorePotts.AbstractCPMAlgorithm
-        @test Potts.SciMLBase.isdiscrete(a)
+        @test PottsDynamics.SciMLBase.isdiscrete(a)
         @test a isa SequentialCPM && a.skip_interior === true
         @test a.acceptance === nothing && a.proposal === nothing
         @test boundary_site_bs(; proposal = Moore(1)).proposal == Moore(1)
@@ -924,7 +924,7 @@ end
         v = i3.u
         @test v.cell.volume == [count(==(c), v.ownership) for c in eachindex(v.cell.volume)]
         # anneal
-        w = Potts.anneal(prob, 3; alg = boundary_site_bs())
+        w = PottsDynamics.anneal(prob, 3; alg = boundary_site_bs())
         @test w.cell.volume == [count(==(c), w.ownership) for c in eachindex(w.cell.volume)]
         # T = 0: no uphill copy
         @test total_energy(prob, w) <= total_energy(prob, prob.u0)

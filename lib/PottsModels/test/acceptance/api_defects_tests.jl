@@ -21,7 +21,7 @@
 #   (e.g. `volume`, an `@observed` name, …)". Every other reader takes names as Symbols
 #   (docs/src/manual/indexing.md: `sol[:x]`, `getu(sol, :x)`, `getp(prob, :λ)`), so
 #   `observe(sol, :name)` must equal `observe(sol, x)` for the quantity `x` that
-#   `Potts.lookup(sys, :name)` returns (an `@observed` name, a declared variable, a
+#   `PottsDynamics.lookup(sys, :name)` returns (an `@observed` name, a declared variable, a
 #   built-in, a parameter), and likewise `observe(prob, :name)`. Today `observe(sol, :nA)`
 #   raises
 #       ErrorException: cannot lower constant nA
@@ -32,7 +32,7 @@
 
 @testsetup module APIDefectsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 # ---------------------------------------------------------------------------------------
 # Defect 1 fixtures: two 3×3 cells, A at x = 3:5 and B at x = 6:8 (y = 3:5), on a 12×12
 # lattice with von Neumann contacts. A–B share 3 pairs; A–medium and B–medium 12 − 3 = 9
@@ -193,7 +193,7 @@ end
             prob = PottsProblem(sys, [ownership => σ, kind => [:A, :A]], (0, 4); seed = 1)
             sol = solve(prob, SequentialCPM(); saveat = 1)
             @test sol.t == 0:4
-            sym(n) = Potts.lookup(sys, n)
+            sym(n) = PottsDynamics.lookup(sys, n)
 
             # an @observed name
             @test observe(sol, :nA) == [2, 2, 2, 2, 2]

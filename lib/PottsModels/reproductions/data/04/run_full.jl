@@ -30,7 +30,7 @@
 # `--threads N` re-launches Julia with N threads (or pass `julia -t N` yourself). Jobs run
 # one per thread; a job is single-threaded. `--dry-run` lists the jobs and the cost estimate
 # and runs nothing (it still runs the SMOKE gate).
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using Statistics: mean, median, std
 
 # ------------------------------------------------------------------------------------------

@@ -4,11 +4,11 @@
 # field, and a save or a slice that does not exist.
 
 @testsetup module MakieFields
-using Potts, CairoMakie, Test
-using Potts: LatticeFields
-using Potts.LatticePDE: LatticePDE, Coarse, ExplicitEuler, BackwardEuler, Grid, HEX,
+using PottsDynamics, CairoMakie, Test
+using PottsDynamics: LatticeFields
+using PottsDynamics.LatticePDE: LatticePDE, Coarse, ExplicitEuler, BackwardEuler, Grid, HEX,
     QuasiSteady, LatticeDiscretization, discretize, laplacian, lattice_domain
-using Potts.ModelingToolkitBase: @named, @parameters, @variables, PDESystem,
+using PottsDynamics.ModelingToolkitBase: @named, @parameters, @variables, PDESystem,
     t_nounits as t, D_nounits as D
 using OrdinaryDiffEqTsit5: Tsit5
 using CairoMakie: Makie
@@ -107,7 +107,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: MakieSetup, MakiePDE, KeptFrames, plots_of, sheet
     using .MakieFields: spot2, plain_field, steady_field, LatticeFields, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     drawn(plt) = only(plots_of(Heatmap, plt))[3][]
     (; sol, ode, c) = spot2()
     run = sheet()
@@ -171,7 +171,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: plots_of
     using .MakieFields: spot, owned, spot3, spot2, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     # 1D: the value over the coordinate
     prob, c, (x,) = spot((20,); spacing = 0.5)
     line = owned(prob; dt = 0.01)
@@ -217,7 +217,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: GRAY, gray, plots_of, sheet, same_color, image
     using .MakieFields: spot, owned, coarse_pair, HEX, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     # the outer faces of the drawn grid
     function span(plt)
         box = Makie.data_limits(plt)
@@ -282,7 +282,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: KeptFrames, plots_of, sheet, image
     using .MakieFields: spot, owned, spot2, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     bar(fig, plt) = Tuple(Float64.(Colorbar(fig[1, 2], plt).limits[]))
     same(a, b) = all(isapprox.(a, b; rtol = 1.0e-5))        # Makie stores Float32
     (; sol, c) = spot2()
@@ -327,7 +327,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: plots_of
     using .MakieFields: CountedReads, spot2, spot3, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     drawn(plt) = only(plots_of(Heatmap, plt))[3][]
     range_of(plt) = Tuple(only(plots_of(Heatmap, plt)).colorrange[])
     # the grids that `f` reads, with the plot up to date before and after
@@ -380,7 +380,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: KeptFrames, plots_of, sheet, image
     using .MakieFields: spot2, spot3, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     (; sol, ode, c) = spot2()
     run = sheet()
     frames = PottsFrames(KeptFrames(run); prob = run.prob)
@@ -438,7 +438,7 @@ end
 ] tags = [:makie] begin
     using .MakieSetup: plots_of, sheet
     using .MakieFields: spot2, Makie
-    using Potts, CairoMakie
+    using PottsDynamics, CairoMakie
     (; sol, ode, c) = spot2()
     run = sheet()
     for draw in (fieldplot, heatmap)

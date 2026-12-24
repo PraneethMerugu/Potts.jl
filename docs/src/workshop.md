@@ -8,8 +8,8 @@ on a laptop.
 Start every session with:
 
 ```@example workshop
-using Potts, PottsModels, CairoMakie
-using Potts.Layouts
+using PottsDynamics, PottsModels, CairoMakie
+using PottsDynamics.Layouts
 using Statistics: mean
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
@@ -211,8 +211,8 @@ Main.paper_run("openvt_monolayer", "../") # hide
 1. **Write a layer that paints a ring of `n` square cells** around the center of the lattice.
 2. Draw the starting state that it gives the Graner–Glazier model.
 
-A layer uses `Potts.paint!`, `Potts.LayoutState`, `Potts.new_cell!`, `Potts.assign!` and
-`Potts.record!`. These names are experimental: they can change in a 0.x release (see
+A layer uses `PottsDynamics.paint!`, `PottsDynamics.LayoutState`, `PottsDynamics.new_cell!`, `PottsDynamics.assign!` and
+`PottsDynamics.record!`. These names are experimental: they can change in a 0.x release (see
 [Experimental API](@ref experimental-api)).
 
 !!! details "Answer"
@@ -223,15 +223,15 @@ A layer uses `Potts.paint!`, `Potts.LayoutState`, `Potts.new_cell!`, `Potts.assi
         size::Int
         kinds::Vector{Symbol}
     end
-    function Potts.paint!(op::Potts.LayoutState, r::Ring, lat)
+    function PottsDynamics.paint!(op::PottsDynamics.LayoutState, r::Ring, lat)
         c = size(lat) ./ 2
         for i in 1:(r.n)
             θ = 2π * i / r.n
             x0 = round.(Int, c .+ r.radius .* (cos(θ), sin(θ)))
-            id = Potts.new_cell!(op, r.kinds[mod1(i, length(r.kinds))])
-            Potts.assign!(op, (x0[1]:(x0[1] + r.size - 1), x0[2]:(x0[2] + r.size - 1)), id)
+            id = PottsDynamics.new_cell!(op, r.kinds[mod1(i, length(r.kinds))])
+            PottsDynamics.assign!(op, (x0[1]:(x0[1] + r.size - 1), x0[2]:(x0[2] + r.size - 1)), id)
         end
-        Potts.record!(op; requested = r.n, painted = r.n)
+        PottsDynamics.record!(op; requested = r.n, painted = r.n)
         return nothing
     end
     ring = layout(Ring(12, 20.0, 5, [:dark, :light]), gg)

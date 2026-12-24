@@ -1,7 +1,7 @@
 # Layouts: spec-level properties with independent checks (D-048).
 
 @testitem "layouts: Tiling" setup = [LayoutsSetup] tags = [:potts, :layouts] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Tiling" begin
         # counts, volumes and bounds, checked against the arithmetic of whole boxes
         for (sz, sp, reg, dims) in (
@@ -33,7 +33,7 @@ end
     :potts,
     :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: invalid arguments" begin
         function err(f)
             return try
@@ -89,7 +89,7 @@ end
 @testitem "layouts: Border and overlay precedence" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Border and overlay precedence" begin
         for (dims, w) in (((9, 7), 1), ((10, 12), 2), ((6, 7, 8), 1))
             σ = _op(layout(Border(:w; width = w), dims), ownership)
@@ -140,7 +140,7 @@ end
 end
 
 @testitem "layouts: Scattered" setup = [LayoutsSetup] tags = [:potts, :layouts] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Scattered" begin
         # 3D, gap 2: every pair of cells is more than two sites apart, volumes by counting
         for seed in 1:3
@@ -204,7 +204,7 @@ end
     :potts,
     :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: wrap-aware area bound" begin
         # 10 boxes of 3×3 with gap 1 need 160 sites of room: a 12×12 torus has 144
         @test_throws ArgumentError layout(
@@ -240,7 +240,7 @@ end
     :potts,
     :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: periodic lattices" begin
         sys = PeriodicLayoutProbe(; name = :p)
         per = (true, true)
@@ -285,7 +285,7 @@ end
 @testitem "layouts: lattices, systems and problems" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: lattices, systems and problems" begin
         # hexagonal lattice: indices are axial, dims come from the lattice
         sys = HexLayoutProbe(; name = :h)
@@ -334,10 +334,10 @@ end
     :potts,
     :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Border on a lattice domain" begin
         sys = DiskFrameProbe(; name = :disk)
-        mask = Potts.lattice(sys).domain
+        mask = PottsDynamics.lattice(sys).domain
         for w in (1, 2)
             σ = _op(layout(Border(:wall; width = w), sys), ownership)
             ring = σ .== 1
@@ -393,11 +393,11 @@ end
         # hex (axial indices): a concave domain (a disk minus a wedge) gets the oracle ring,
         # and no in-domain site off the ring has a Hex(1) neighbour outside the domain (it
         # seals)
-        function domain_frame(mask, bnd, w; geometry = Potts.CorePotts.Square())
+        function domain_frame(mask, bnd, w; geometry = PottsDynamics.CorePotts.Square())
             return _op(
                 layout(
                     Border(:w; width = w),
-                    Potts.lattice_spec(size(mask); boundary = bnd, domain = mask, geometry)
+                    PottsDynamics.lattice_spec(size(mask); boundary = bnd, domain = mask, geometry)
                 ),
                 ownership
             ) .== 1
@@ -407,7 +407,7 @@ end
                 for x in 1:18, y in 1:18
         ]
         hexlat = Lattice((18, 18); boundary = Closed(), geometry = Hexagonal())
-        hoffs = Potts.CorePotts.relation(Hex(1), hexlat).offsets
+        hoffs = PottsDynamics.CorePotts.relation(Hex(1), hexlat).offsets
         for w in 1:3
             ring = domain_frame(pacman, Closed(), w; geometry = Hexagonal())
             @test ring == _frame_oracle(pacman, (false, false), w)
@@ -416,7 +416,7 @@ end
             @test all(
                 i -> !inner[i] || all(
                     o -> (
-                        (in, y) = Potts.CorePotts.shift(hexlat, Tuple(i), o);
+                        (in, y) = PottsDynamics.CorePotts.shift(hexlat, Tuple(i), o);
                         in && pacman[y...]
                     ),
                     hoffs
@@ -425,7 +425,7 @@ end
             )
         end
         # 3D with mixed boundaries: random masks against the oracle
-        rng = Potts.StableRNG(3)
+        rng = PottsDynamics.StableRNG(3)
         for _ in 1:40
             per = (rand(rng, Bool), rand(rng, Bool), rand(rng, Bool))
             m3 = rand(rng, rand(rng, 3:8), rand(rng, 3:8), rand(rng, 3:8)) .>
@@ -468,11 +468,11 @@ end
 @testitem "layouts: extension API and split warnings" setup = [LayoutsSetup] tags = [
     :potts, :layouts, :timing,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: extension API and split warnings" begin
         @test all(((m, n),) -> Base.ispublic(m, n), ScratchLayouts.QUALIFIED)
         # control: internals are not
-        @test !Base.ispublic(Potts, :_disconnected)
+        @test !Base.ispublic(PottsDynamics, :_disconnected)
         S = ScratchLayouts.Sites
         op = layout(overlay(Border(:w), S([(3, 3), (4, 4)], :a)), (6, 6))
         @test _op(op, kind) == [:w, :a] &&
@@ -559,24 +559,24 @@ end
         # The lattice-sized `visited` array is allocated only for a flood fill. Every
         # cut cell below is a box trimmed by a frame, so the check allocates only per-cell
         # buffers (4096 cells), far below the 80³ Int32 array (2 MB).
-        lat = Potts.lattice_spec((80, 80, 80); boundary = Closed())
+        lat = PottsDynamics.lattice_spec((80, 80, 80); boundary = Closed())
         σ = _op(
             layout(overlay(Tiling((5, 5, 5); kinds = [:a]), Border(:w; width = 3)), lat),
             ownership
         )
         check = [trues(maximum(σ) - 1); false]       # every tile, not the frame
         split = Int[]
-        Potts._disconnected(c -> push!(split, c), σ, check, lat)
-        bytes = @allocated Potts._disconnected(c -> push!(split, c), σ, check, lat)
+        PottsDynamics._disconnected(c -> push!(split, c), σ, check, lat)
+        bytes = @allocated PottsDynamics._disconnected(c -> push!(split, c), σ, check, lat)
         @test isempty(split) && bytes < sizeof(Int32) * 80^3 ÷ 4
         # … and a genuinely split cell among them is found (and allocates the array)
         σ2 = copy(σ)
         c = σ2[6, 6, 6]
         # a medium slab through tile `c` = (6:10)³
         σ2[6:10, 6:10, 8] .= 0
-        Potts._disconnected(c -> push!(split, c), σ2, check, lat)
+        PottsDynamics._disconnected(c -> push!(split, c), σ2, check, lat)
         @test split == [c]
-        @test (@allocated Potts._disconnected(c -> nothing, σ2, check, lat)) >=
+        @test (@allocated PottsDynamics._disconnected(c -> nothing, σ2, check, lat)) >=
             sizeof(Int32) * 80^3
     end
 end
@@ -584,7 +584,7 @@ end
 @testitem "layouts reproduce an existing state's geometry" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts reproduce an existing state's geometry" begin
         # the follower slab of `akeeb_state` is a 3×3 Tiling of the rows `y ≤ slab`; its
         # leaders then overwrite single follower sites
@@ -615,10 +615,10 @@ end
 @testitem "layouts: the border layer is `Border`; `Frame` is gone (D-394)" tags = [
     :potts, :layouts,
 ] begin
-    using Potts
-    @test isdefined(Potts.Layouts, :Border) && Base.isexported(Potts.Layouts, :Border)
-    @test Base.ispublic(Potts, :Border)
-    @test !isdefined(Potts.Layouts, :Frame) && !isdefined(Potts, :Frame)
+    using PottsDynamics
+    @test isdefined(PottsDynamics.Layouts, :Border) && Base.isexported(PottsDynamics.Layouts, :Border)
+    @test Base.ispublic(PottsDynamics, :Border)
+    @test !isdefined(PottsDynamics.Layouts, :Frame) && !isdefined(PottsDynamics, :Frame)
     # a saved snapshot is still a frame: the frame writers keep their names
-    @test isdefined(Potts, :FrameWritingCallback)
+    @test isdefined(PottsDynamics, :FrameWritingCallback)
 end

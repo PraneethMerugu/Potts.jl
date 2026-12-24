@@ -3,9 +3,9 @@
 # binds to kind tests: `cell` (an endothelial site), `ecm` (a medium site) and `frame` (a
 # border site). The parameters keep the names and defaults of the models.
 module MerksField
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
         t_nounits as t
-    using Potts.LatticePDE: laplacian, masked, step_index, lattice_domain
+    using PottsDynamics.LatticePDE: laplacian, masked, step_index, lattice_domain
     const Dt = Differential(t)
     @parameters x y
     @variables c(..) cell(..)::Bool [input = true] ecm(..)::Bool [input = true] frame(
@@ -118,7 +118,7 @@ zero.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 prob = PottsProblem(MerksVasculogenesis(; name = :merks), merks_state(), (0, 10_000);
     field_solver = ExplicitEuler(substeps = 15, lower_bound = 0.0))
 ```
@@ -223,9 +223,9 @@ The boxes lie inside a centered `region`, `off + 2 : off + R − 1` per axis wit
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
-julia> merks_layout() isa Potts.AbstractLayout
+julia> merks_layout() isa PottsDynamics.AbstractLayout
 true
 ```
 
@@ -258,7 +258,7 @@ the paper's Fig. 4 geometry: 282 cells of 10² over the central 333² of 500².
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 op = layout(merks2006_layout(), (500, 500))
 ```
 
@@ -296,7 +296,7 @@ A few of the 128 cells are cut into pieces, as in the authors' code, so
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 op = layout(merks2008_sprout_layout(), (202, 202))
 ```
 
@@ -344,7 +344,7 @@ about 355 cells of 47 sites). The 2008 paper's Fig. 2 geometry is
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 op = layout(merks2008_denovo_layout(), (202, 202))
 ```
 
@@ -435,7 +435,7 @@ substeps of 2 s per MCS.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 prob = PottsProblem(Merks2006(; name = :m), layout(merks2006_layout(), (500, 500)),
     (0, 5760); field_solver = ExplicitEuler(substeps = 15))
 ```
@@ -534,7 +534,7 @@ substeps of 2 s per MCS.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 prob = PottsProblem(Merks2008(; name = :m), layout(merks2008_sprout_layout(), (202, 202)),
     (0, 10_100); field_solver = ExplicitEuler(substeps = 15))
 ```

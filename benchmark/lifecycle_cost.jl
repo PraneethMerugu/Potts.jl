@@ -31,7 +31,7 @@
 # Medians over `samples` (default 31).
 
 using Printf, Statistics
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using CorePotts
 using CorePotts: Lattice, CPMFunction, PottsProblem, Lifecycle, EVENT_DIVIDE, EVENT_NONE,
     AlongMinorAxis, init_moments, with_capacity, initial_state, commit_volume!,
@@ -118,7 +118,7 @@ end
 # objects)
 
 walkable(x) = x isa Union{NamedTuple, Tuple, Base.RefValue} || parentmodule(typeof(x)) in
-    (CorePotts, Potts)
+    (CorePotts, PottsDynamics)
 
 function gather!(s, x)
     if x isa AbstractArray

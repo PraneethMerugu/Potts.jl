@@ -4,8 +4,8 @@
 # cadence, captured closure state).
 
 @testsetup module FPPropsSetup
-using Potts, PottsModels, Test
-using Potts: CorePotts
+using PottsDynamics, PottsModels, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :SingleDivisionFixture) ||
     include(joinpath(@__DIR__, "..", "lib", "PottsModels", "test", "fixtures.jl"))
 include(joinpath(@__DIR__, "shared", "props.jl"))
@@ -127,7 +127,7 @@ end
                     () -> make_base(; sys = FPBase(; name = :fp, boundary = Closed())),
                 ),
                 (:compute_type, () -> make_base(; T = Float32)),
-                (:ode_solver, () -> make_base(; ode_solver = Potts.RK4())),
+                (:ode_solver, () -> make_base(; ode_solver = PottsDynamics.RK4())),
                 (
                     :phase_cadence_every,
                     () -> make_base(; sys = FPBase(; name = :fp, divide_every = 2)),
@@ -240,7 +240,7 @@ end
 ] tags = [
     :potts, :fingerprint,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "fingerprint invariance across published PottsModels and fixtures" begin
         two(dims, a, b) = (s = zeros(Int32, dims); s[a...] .= 1; s[b...] .= 2; s)
         models = (
@@ -411,11 +411,11 @@ end
             return hash(
                 (
                     nameof(sys),
-                    string.(Potts.declared_parameters(sys)),
-                    Potts.part(sys).kinds,
-                    string(Potts.part(sys).lattice),
-                    string.(Potts.part(sys).energies),
-                    string(Potts.part(sys).relations),
+                    string.(PottsDynamics.declared_parameters(sys)),
+                    PottsDynamics.part(sys).kinds,
+                    string(PottsDynamics.part(sys).lattice),
+                    string.(PottsDynamics.part(sys).energies),
+                    string(PottsDynamics.part(sys).relations),
                 )
             )
         end
@@ -431,11 +431,11 @@ end
             return hash(
                 (
                     nameof(sys),
-                    string.(Potts.declared_parameters(sys)),
-                    Potts.part(sys).kinds,
-                    string(Potts.part(sys).lattice),
-                    string.(Potts.part(sys).energies),
-                    string(Potts.part(sys).sweep),
+                    string.(PottsDynamics.declared_parameters(sys)),
+                    PottsDynamics.part(sys).kinds,
+                    string(PottsDynamics.part(sys).lattice),
+                    string.(PottsDynamics.part(sys).energies),
+                    string(PottsDynamics.part(sys).sweep),
                 )
             )
         end
@@ -452,8 +452,8 @@ end
         # Closure session token binding (distinct closure values get distinct fingerprints)
         f1 = x -> x + 1.0
         f2 = x -> x + 2.0
-        c1 = Potts._canonical(Adaptive(Potts.RK4(); fn = f1))
-        c2 = Potts._canonical(Adaptive(Potts.RK4(); fn = f2))
+        c1 = PottsDynamics._canonical(Adaptive(PottsDynamics.RK4(); fn = f1))
+        c2 = PottsDynamics._canonical(Adaptive(PottsDynamics.RK4(); fn = f2))
         @test c1 != c2
         @test occursin("var\"#", c1)
         # Two anonymous closures capturing different constants must not produce identical
@@ -474,11 +474,11 @@ end
         @test string(typeof(b1).name.name) == string(typeof(b2).name.name)
         fp_a1 = PottsProblem(
             NCAdapt(; name = :m), op, (0, 2);
-            ode_solver = Adaptive(Potts.RK4(); fn = b1)
+            ode_solver = Adaptive(PottsDynamics.RK4(); fn = b1)
         ).f.fingerprint
         fp_a2 = PottsProblem(
             NCAdapt(; name = :m), op, (0, 2);
-            ode_solver = Adaptive(Potts.RK4(); fn = b2)
+            ode_solver = Adaptive(PottsDynamics.RK4(); fn = b2)
         ).f.fingerprint
         @test fp_a1 != fp_a2
 

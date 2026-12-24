@@ -25,7 +25,7 @@ Forward Euler: each window `dt` (the `dt` keyword of `solve`) runs `n` substeps 
 
 The method is explicit and first order. It is stable only for substeps small against the
 problem's stability bound `ρ`, so the automatic count follows `ρ`. One type for both
-coupled and standalone routes (`Potts` and `LatticePDE` export this binding).
+coupled and standalone routes (`PottsDynamics` and `LatticePDE` export this binding).
 
 - On the problem `LatticePDE.discretize` returns, `solve(prob, ExplicitEuler(); dt)` sets
   the window, and `dt` is required unless the discretization declares a clock (nothing else
@@ -278,7 +278,7 @@ julia> LatticeNewton(; max_iter = 4).max_iter
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct LatticeNewton{K}
     κ::K
@@ -361,7 +361,7 @@ solve with `linsolve`, and `u_{k+1} = u_k + δ`.
 
 The method is implicit, first order and L-stable (of the converged step). An operator that
 reads the time is built at each substep's end time. One type for both coupled and standalone
-routes (Potts and LatticePDE export this binding). On a hexagonal lattice the operator has
+routes (PottsDynamics and LatticePDE export this binding). On a hexagonal lattice the operator has
 the lattice's six faces. The window `dt` is the `dt` keyword of `solve`, as for
 [`ExplicitEuler`](@ref) (required on a `FieldProblem` without a clock; in a `PottsProblem`
 the window is the MCS).
@@ -795,7 +795,7 @@ julia> LatticeFields.Problems.alg_family(ExplicitMap())
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct ExplicitMap <: AbstractFieldAlgorithm
     compute_type::Any

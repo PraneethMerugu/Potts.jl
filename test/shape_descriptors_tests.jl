@@ -3,8 +3,8 @@
 # copy), observables and population folds, and their refusals.
 
 @testsetup module ShapeSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 using LinearAlgebra: Symmetric, eigvals
 
 # two cells of kind A on a 2D (square or hexagonal) or a 3D lattice
@@ -126,7 +126,7 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
-# a model that reads no moments: `sol[Potts.B.eccentricity]` is refused after the run
+# a model that reads no moments: `sol[PottsDynamics.B.eccentricity]` is refused after the run
 @potts_model ShapeNone begin
     @structural_parameters lattice = (16, 16)
     @kinds medium A
@@ -208,7 +208,7 @@ end
             # a population fold reads the descriptor of each cell
             @test sol[:tot_pol][end] ≈ sum(c -> brute_shape(σ, p.lattice, c).polar, 1:2)
             # a query after the run, not declared in the model
-            @test sol[Potts.B.eccentricity][end] ≈ sol[:ecc][end]
+            @test sol[PottsDynamics.B.eccentricity][end] ≈ sol[:ecc][end]
             # negative control: the hexagonal polar moment is not the square one
             if geometry isa Hexagonal
                 sq = CorePotts.Lattice(dims)
@@ -307,38 +307,38 @@ end
     @testset "shape descriptors: refusals" begin
         # `orientation` on a 3D lattice, in a model and in a query
         e = refusal(() -> shape_problem(ShapeAngle, (10, 10, 10)))
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         msg = sprint(showerror, e)
         @test occursin("2D lattices only", msg) && occursin("eccentricity", msg)
         @test refusal(() -> shape_problem(ShapeAngle, (16, 16))) === nothing  # control
         p3 = shape_problem(ShapeEnergy, (10, 10, 10); tspan = (0, 1))
         sol3 = solve(p3, SequentialCPM())
-        e = refusal(() -> sol3[Potts.B.orientation])
+        e = refusal(() -> sol3[PottsDynamics.B.orientation])
         @test e isa ArgumentError && occursin("2D lattices only", sprint(showerror, e))
-        @test refusal(() -> sol3[Potts.B.eccentricity]) === nothing          # control
+        @test refusal(() -> sol3[PottsDynamics.B.eccentricity]) === nothing          # control
         # a descriptor indexed by a site
         msg = refusal_text(() -> shape_problem(ShapeAtSite, (16, 16)))
         @test occursin("needs a cell", msg) && occursin("owner[s]", msg)
         @test refusal(() -> shape_problem(ShapeAtSite, (16, 16))) isa
-            Potts.PottsCompileError
+            PottsDynamics.PottsCompileError
         # a bare descriptor in a drive (no cell is in scope)
         e = refusal(() -> shape_problem(ShapeBare, (16, 16)))
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("eccentricity", sprint(showerror, e)) &&
             occursin("not available", sprint(showerror, e))
         # a read through a reference; the remedy (a cell variable) builds
         e = refusal(() -> shape_problem(ShapeThroughRef, (16, 16)))
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         msg = sprint(showerror, e)
         @test occursin("through a reference", msg) && occursin("@after_mcs", msg)
         @test refusal(() -> shape_problem(ShapeThroughRef, (16, 16); through = false)) ===
             nothing
         # a query that reads moments the model never tracked
         sol = solve(shape_problem(ShapeNone, (16, 16); tspan = (0, 1)), SequentialCPM())
-        e = refusal(() -> sol[Potts.B.eccentricity])
+        e = refusal(() -> sol[PottsDynamics.B.eccentricity])
         @test e isa ArgumentError
         msg = sprint(showerror, e)
         @test occursin("no moment trackers", msg) && occursin("@observed", msg)
-        @test refusal(() -> sol[Potts.B.volume]) === nothing                 # control
+        @test refusal(() -> sol[PottsDynamics.B.volume]) === nothing                 # control
     end
 end

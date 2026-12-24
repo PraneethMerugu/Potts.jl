@@ -1,4 +1,4 @@
-using Potts, PottsModels, Test
+using PottsDynamics, PottsModels, Test
 using Statistics: mean, median, std
 const FOAM_FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true" ||
     get(ENV, "REPRO", "") == "full"

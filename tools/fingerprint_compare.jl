@@ -14,7 +14,7 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 
 # run in each checkout's environment: name => repr(fingerprint)
 const WORKER = raw"""
-using Potts, PottsModels, TOML
+using PottsDynamics, PottsModels, TOML
 using OrdinaryDiffEqRosenbrock: Rodas5P
 # the test-only models of the checkout's PottsModels tests (D-254)
 isdefined(Main, :SingleDivisionFixture) || include(joinpath(dirname(Base.active_project()), "fixtures.jl"))
@@ -43,18 +43,18 @@ problems = [
         [ownership => two((8, 8), (2:3, 2:3), (6:7, 6:7)), kind => [:cell, :cell]], (0, 10)),
     "MerksVasculogenesis" => () -> PottsProblem(MerksVasculogenesis(; name = :merks, lattice = (8, 8)),
         [ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s), kind => [:endothelial]], (0, 10);
-        field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)),
+        field_solver = PottsDynamics.ExplicitEuler(substeps = 2, lower_bound = 0.0)),
     "SingleDivisionFixture" => () -> PottsProblem(SingleDivisionFixture(; name = :fixture),
         [ownership => (s = zeros(Int32, 12, 8); s[5:8, 4:5] .= 1; s), kind => [:epithelial]], (0, 10)),
     "OpenVTGrowingMonolayer" => () -> PottsProblem(OpenVTGrowingMonolayer(; name = :openvt, lattice = (24, 24)),
         openvt_monolayer_state(; lattice = (24, 24)), (0, 10); capacity = 64),
     "AkeebInvasion" => () -> PottsProblem(AkeebInvasion(; name = :akeeb, lattice = (60, 40)), akeeb_state(; lattice = (60, 40)),
         (0, 10); capacity = 256),
-    "ODE pair RK4" => () -> PottsProblem(FCPair(; name = :pair), fc_op(), (0, 6); ode_solver = Potts.RK4()),
+    "ODE pair RK4" => () -> PottsProblem(FCPair(; name = :pair), fc_op(), (0, 6); ode_solver = PottsDynamics.RK4()),
     "ODE pair Adaptive(Rodas5P())" => () -> PottsProblem(FCPair(; name = :pair), fc_op(), (0, 6);
-        ode_solver = Potts.Adaptive(Rodas5P(); reltol = 1e-6)),
+        ode_solver = PottsDynamics.Adaptive(Rodas5P(); reltol = 1e-6)),
     "ODE pair Adaptive(Rodas5P()) Float32" => () -> PottsProblem(FCPair(; name = :pair), fc_op(), (0, 6); T = Float32,
-        ode_solver = Potts.Adaptive(Rodas5P(); reltol = 1e-6)),
+        ode_solver = PottsDynamics.Adaptive(Rodas5P(); reltol = 1e-6)),
 ]
 out = Dict{String, String}()
 for (name, build) in problems

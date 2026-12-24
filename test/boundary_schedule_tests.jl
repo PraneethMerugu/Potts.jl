@@ -3,10 +3,10 @@
 # compiler builds. The field conditions (previously `@boundary`) are a PDESystem's.
 
 @testsetup module BoundaryScheduleSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 # the fields of the `@schedule` and mask models, coupled with `@fields`
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
@@ -190,13 +190,13 @@ end
 end
 
 # `laplacian` is lowered by the field compiler in field equations only; a model body
-# reaches it qualified (the bare name points to `using Potts.Fields`)
+# reaches it qualified (the bare name points to `using PottsDynamics.Fields`)
 @potts_model BSFaceObs begin
     @kinds medium A
     @lattice Lattice((8, 4); boundary = (Closed(), Periodic()))
     @energy cells => 0.0 * volume
     @fields c = BsPDE.face_obs()
-    @observed lap ~ Potts.LatticePDE.laplacian(c)
+    @observed lap ~ PottsDynamics.LatticePDE.laplacian(c)
     @sweep Metropolis(; temperature = 1.0)
 end
 
@@ -224,10 +224,10 @@ end
 ] begin
     @testset "@schedule: extension, phases and display" begin
         keep, own = BSKeep(; name = :k), BSOwn(; name = :o)
-        @test Potts._p(keep, :schedule) == [:fields, :sweep]
-        @test Potts._p(own, :schedule) == [:sweep, :fields]
-        @test length(Potts._p(keep, :bcs)) == length(Potts._p(own, :bcs)) ==
-            length(Potts._p(BSBase(; name = :b), :bcs)) > 0
+        @test PottsDynamics._p(keep, :schedule) == [:fields, :sweep]
+        @test PottsDynamics._p(own, :schedule) == [:sweep, :fields]
+        @test length(PottsDynamics._p(keep, :bcs)) == length(PottsDynamics._p(own, :bcs)) ==
+            length(PottsDynamics._p(BSBase(; name = :b), :bcs)) > 0
         # the schedule `fields, sweep`: the field step sits before the sweep, its clamp on
         # it
         ph = bs_problem(BSBase(; name = :b)).f.phases
@@ -258,12 +258,12 @@ end
     :potts, :boundary_schedule,
 ] begin
     @testset "@schedule: canonical fingerprints and placement" begin
-        @test Potts._placed_schedule([:fields, :sweep]) ==
+        @test PottsDynamics._placed_schedule([:fields, :sweep]) ==
             [
             :before_mcs, :fields, :sweep, :after_mcs,
             :components, :operators, :lifecycle, :end_mcs,
         ]
-        @test Potts._placed_schedule([:lifecycle, :fields]) ==
+        @test PottsDynamics._placed_schedule([:lifecycle, :fields]) ==
             [
             :before_mcs, :sweep, :after_mcs, :lifecycle,
             :fields, :components, :operators, :end_mcs,
@@ -300,7 +300,7 @@ end
 ] begin
     @testset "@schedule: less common errors name the offender" begin
         @test_throws ArgumentError BSSched2(; name = :s)
-        @test_throws ArgumentError Potts._placed_schedule([:end_mcs, :fields])
+        @test_throws ArgumentError PottsDynamics._placed_schedule([:end_mcs, :fields])
     end
 end
 
@@ -383,7 +383,7 @@ end
         # `anneal` runs the derived refreshes only: the field (not stepped) is left as given
         u = deepcopy(prob.u0)
         u.site.c .= 0.1
-        @test Potts.anneal(prob, u, 2).site.c == u.site.c
+        @test PottsDynamics.anneal(prob, u, 2).site.c == u.site.c
     end
 end
 

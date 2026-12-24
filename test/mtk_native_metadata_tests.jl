@@ -16,7 +16,7 @@
         @test SS.canonicalize(SS.Constants(), prob.p)[1] == [1.0]
         p0 = PottsProblem(NoMeta(; name = :m), op, (0, 2)).p
         @test SS.canonicalize(SS.Tunable(), p0)[1] == [1.0, 2.0, 9.0] &&
-            typeof(p0) == typeof(Potts.PottsParameters(NamedTuple(p0)))
+            typeof(p0) == typeof(PottsDynamics.PottsParameters(NamedTuple(p0)))
         # the metadata is MTK's
         λs = only(x for x in MTKB.parameters(sys) if Symbol(x) === :λ)
         Ts = only(x for x in MTKB.parameters(sys) if Symbol(x) === :T)
@@ -27,7 +27,7 @@
         # changes
         bound(e) = occursin("bounds", e)
         @test bound(emsg(() -> PottsProblem(sys, [op; :λ => 7.0], (0, 2))))
-        @test bound(emsg(() -> Potts.SciMLBase.remake(prob; p = [:λ => 7.0])))
+        @test bound(emsg(() -> PottsDynamics.SciMLBase.remake(prob; p = [:λ => 7.0])))
         integ = init(prob, SequentialCPM())
         @test bound(emsg(() -> setp(integ, :λ)(integ, 7.0))) &&
             getp(integ, :λ)(integ) == 2.0
@@ -44,7 +44,7 @@
         # options that are not MTK's are named
         @test occursin(
             "tunabel", emsg(
-                () -> Potts._potts_model(
+                () -> PottsDynamics._potts_model(
                     :Bad, quote
                         @kinds medium cell
                         @parameters k = 1.0, [tunabel = false]
@@ -61,7 +61,7 @@ end
     :potts, :mtk_native,
 ] begin
     @testset "component bindings and initial values of parameters" begin
-        t = Potts.t
+        t = PottsDynamics.t
         σ = zeros(Int32, 10, 10)
         σ[3:5, 3:5] .= 1
         op = [ownership => σ, kind => [:A]]
@@ -80,24 +80,24 @@ end
         MTKB.@parameters k3 = 3k2
         MTKB.@variables y(t) = 1.0 z(t) = 2k
         # a bound parameter equals the component written inline
-        bound = run(MTKB.System([Potts.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
-        inline = run(MTKB.System([Potts.D(y) ~ -2k * y], t, [y], [k]; name = :comp))
+        bound = run(MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
+        inline = run(MTKB.System([PottsDynamics.D(y) ~ -2k * y], t, [y], [k]; name = :comp))
         @test bound.u[end].cell.comp₊y == inline.u[end].cell.comp₊y ≈ [(1 - 0.6)^2]
         # a chain (`k3 = 3k2`), and the model reading `comp.k2`
         chain = run(
             MTKB.System(
-                [Potts.D(y) ~ -k3 * y / 6], t, [y], [k, k2, k3]; name = :comp
+                [PottsDynamics.D(y) ~ -k3 * y / 6], t, [y], [k, k2, k3]; name = :comp
             ); with_obs = true
         )
         @test chain.u[end].cell.comp₊y ≈ [(1 - 0.3)^2] &&
-            Potts.observe(chain, :ok2)[end][1] ≈ 0.6
+            PottsDynamics.observe(chain, :ok2)[end][1] ≈ 0.6
         # an initial value of parameters (`z(t) = 2k`) and the same as `initial_conditions`
-        s = run(MTKB.System([Potts.D(z) ~ -k * z], t, [z], [k]; name = :comp))
+        s = run(MTKB.System([PottsDynamics.D(z) ~ -k * z], t, [z], [k]; name = :comp))
         @test s.u[1].cell.comp₊z ≈ [0.6] && s.u[end].cell.comp₊z ≈ [0.6 * 0.7^2]
         MTKB.@variables w(t)
         s = run(
             MTKB.System(
-                [Potts.D(w) ~ -k * w], t, [w], [k];
+                [PottsDynamics.D(w) ~ -k * w], t, [w], [k];
                 name = :comp, initial_conditions = [w => 2k]
             )
         )
@@ -108,11 +108,11 @@ end
         e = emsg(
             () -> run(
                 MTKB.System(
-                    [o ~ 2y, Potts.D(y) ~ -k * o], t; name = :comp,
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp,
                     initial_conditions = [y => 2o]
                 )
             ),
-            Potts.PottsCompileError
+            PottsDynamics.PottsCompileError
         )
         @test occursin("`comp`", e)
     end
@@ -123,14 +123,14 @@ end
     :mtk_native,
 ] begin
     @testset "Foam has no computed parameter" begin
-        c = Potts.ModelingToolkitBase.mtkcompile(
+        c = PottsDynamics.ModelingToolkitBase.mtkcompile(
             ShearedFoam(;
                 name = :f, lattice = (
                     32, 32,
                 )
             )
         )
-        @test isempty(Potts._computed_params(Potts._p(getfield(c, :sys), :parameters)))
+        @test isempty(PottsDynamics._computed_params(PottsDynamics._p(getfield(c, :sys), :parameters)))
     end
 end
 
@@ -141,7 +141,7 @@ end
         σ = zeros(Int32, 12, 12)
         σ[2:5, 2:5] .= 1
         prob = PottsProblem(BoundChain(; name = :b), [ownership => σ, kind => [1]], (0, 2))
-        e = emsg(() -> Potts.SciMLBase.remake(prob; p = [:α => 1.0]))
+        e = emsg(() -> PottsDynamics.SciMLBase.remake(prob; p = [:α => 1.0]))
         @test occursin(
             "parameter `γ` = 2.05 is outside its declared bounds (0, 1): `γ` is computed \
                 from `α`",
@@ -152,18 +152,18 @@ end
         e = emsg(() -> (ig[:β] = 1.0))
         @test occursin("`β` is computed from `α`", e) && !occursin("Invalid symbol", e)
         @test ig[:β] == 0.6
-        t = Potts.t
+        t = PottsDynamics.t
         MTKB.@parameters k = 0.3
         MTKB.@parameters k2 = 2k
         MTKB.@variables y(t) = 1.0
-        pb = compmodel(MTKB.System([Potts.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
-        e = emsg(() -> Potts.SciMLBase.remake(pb; p = [:comp₊k2 => 1.0]))
+        pb = compmodel(MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
+        e = emsg(() -> PottsDynamics.SciMLBase.remake(pb; p = [:comp₊k2 => 1.0]))
         @test occursin("`comp₊k2` is computed from `comp₊k`", e) &&
             occursin("give `k2` a number in `comp`'s parameters", e)
         MTKB.@parameters k2n = 1.0
-        pr = compmodel(MTKB.System([Potts.D(y) ~ -k2n * y], t, [y], [k, k2n]; name = :comp))
-        @test getp(Potts.SciMLBase.remake(pr; p = [:comp₊k2n => 0.5]), :comp₊k2n)(
-            Potts.SciMLBase.remake(
+        pr = compmodel(MTKB.System([PottsDynamics.D(y) ~ -k2n * y], t, [y], [k, k2n]; name = :comp))
+        @test getp(PottsDynamics.SciMLBase.remake(pr; p = [:comp₊k2n => 0.5]), :comp₊k2n)(
+            PottsDynamics.SciMLBase.remake(
                 pr; p = [:comp₊k2n => 0.5]
             )
         ) == 0.5
@@ -172,7 +172,7 @@ end
         MTKB.@parameters s2::Bool = !s
         MTKB.@variables X(t)::Bool = false
         pd = compmodel(MTKB.System([X(kk) ~ s2], t; name = :comp))
-        e = emsg(() -> Potts.SciMLBase.remake(pd; p = [:comp₊s2 => true]))
+        e = emsg(() -> PottsDynamics.SciMLBase.remake(pd; p = [:comp₊s2 => true]))
         @test occursin("`comp₊s2 = !comp₊s`", e) && !occursin("_nonzero", e)
     end
 end

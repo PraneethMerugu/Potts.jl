@@ -15,7 +15,7 @@
 
 @testsetup module LayoutsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 opget(op, key) = only(last(p) for p in op if isequal(first(p), key))
 @potts_model FramedSorting begin
     @kinds medium wall[frozen] dark light

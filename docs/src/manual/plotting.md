@@ -1,7 +1,7 @@
 # [Plotting and videos](@id manual-plotting)
 
-Potts.jl draws its results with [Makie](https://docs.makie.org). Load a Makie backend with
-Potts: CairoMakie for files and notebooks, GLMakie for interactive windows.
+PottsDynamics.jl draws its results with [Makie](https://docs.makie.org). Load a Makie backend with
+PottsDynamics: CairoMakie for files and notebooks, GLMakie for interactive windows.
 
 | Function | Draws |
 |---|---|
@@ -37,9 +37,9 @@ The docstring of [`pottsplot`](@ref) lists them all.
 square plot. An axis that you make yourself needs `aspect = DataAspect()` too.
 
 ```@example plotting
-using Potts, CairoMakie
-using Potts.Layouts
-using Potts.Fields
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
+using PottsDynamics.Fields
 CairoMakie.activate!(type = "png") # hide
 
 @variables c(..) = 0.0 isdark(..)::Bool [input = true]

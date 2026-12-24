@@ -9,7 +9,7 @@
 # build fails with "parameter `w` = `π + sqrt(4.0)` does not reduce to numbers"; the same
 # for `exp`, `log`, `abs`, `min`/`max`, `ifelse` (and `c ? a : b`), `floor`, `mod`, `rem`,
 # a user function registered with `@register_symbolic`, a kind-table entry `V₀[2]`
-# (`Potts.value_at(V₀, 2)`) or `J[P, Q]` (`Potts.value_at(J, P, Q)`), and a kind table whose
+# (`PottsDynamics.value_at(V₀, 2)`) or `J[P, Q]` (`PottsDynamics.value_at(J, P, Q)`), and a kind table whose
 # entries call functions (`J[kind, kind] = [0 sqrt(Jx) …]`). `div(a₀, 2)` / `a₀ ÷ 2` throw a
 # MethodError on `Num` when the model is built, and a table entry reading another table
 # (`V₁[kind] = [0.0, V₀[1] - 1]`) silently drops the index (the literal is not rewritten).
@@ -49,8 +49,8 @@
 
 @testsetup module ComputedDefaultsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: Symbolics
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: Symbolics
 twice_plus_one(x) = 2x + 1
 Symbolics.@register_symbolic twice_plus_one(x)
 @potts_model Fns begin

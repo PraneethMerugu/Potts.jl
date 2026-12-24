@@ -1,16 +1,16 @@
 @testsetup module CoupleOracleSetup
-using Potts, Test
+using PottsDynamics, Test
 
 module CrPDE
-    using Potts: Potts
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-    const Interval = Potts.ModelingToolkitBase.DomainSets.Interval
-    const t = Potts.t
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
+    const t = PottsDynamics.t
     const Dt = Differential(t)
-    const laplacian = Potts.LatticePDE.laplacian
-    const masked = Potts.LatticePDE.masked
+    const laplacian = PottsDynamics.LatticePDE.laplacian
+    const masked = PottsDynamics.LatticePDE.masked
     @parameters x y Dc = 0.2 s = 0.5 kd = 0.1 kq = 1.0
-    @variables c(..) q(..) w(..) cc(..) [lattice_level = Potts.LatticePDE.Coarse(2)]
+    @variables c(..) q(..) w(..) cc(..) [lattice_level = PottsDynamics.LatticePDE.Coarse(2)]
     @variables endo(..)::Bool [input = true] isB(..)::Bool [input = true] vol(..) [
         input = true,
     ] cin(..) [input = true]

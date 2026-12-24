@@ -7,8 +7,8 @@
 # original error comes through and these items fail.
 
 @testsetup module KernelDataSetup
-using Potts, Test
-using Potts: CorePotts, Symbolics
+using PottsDynamics, Test
+using PottsDynamics: CorePotts, Symbolics
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 KD_TABLE = [20.0, 25.0, 30.0]                 # a non-constant global array
@@ -54,8 +54,8 @@ end
 end
 
 function kd_problem(sys; T = Float64)
-    op = Potts.layout(
-        Potts.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]), sys
+    op = PottsDynamics.layout(
+        PottsDynamics.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]), sys
     )
     return PottsProblem(sys, op, (0, 3); seed = 1, T)
 end
@@ -80,8 +80,8 @@ end
 @testitem "kernel data errors: a non-constant global in the energy or a trigger" setup = [
     KernelDataSetup,
 ] tags = [:potts, :kernel_data] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     # The energy runs first in the sweep kernel of `step!`, so `init` succeeds. A trigger
     # runs in the lifecycle kernels, which `init` launches when it sizes their work groups
     # (`_kernel_groupsize`), so `init`'s handler raises the error.
@@ -115,14 +115,14 @@ end
     end
     # the same model with a constant global array runs on the CPU
     @test solve(kd_problem(KdEnergyConst(; name = :c)), CheckerboardCPM()).retcode ==
-        Potts.SciMLBase.ReturnCode.Success
+        PottsDynamics.SciMLBase.ReturnCode.Success
 end
 
 @testitem "kernel data errors on the device" setup = [GpuSetup, KernelDataSetup] tags = [
     :potts, :gpu, :device, :kernel_data,
 ] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     backend = PottsDevices.device_backend()
     # a non-constant global: the same error as on the CPU
     err = kd_error(

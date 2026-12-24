@@ -18,7 +18,7 @@
 #    variable holding a reference to another cell (D-066 item 5: "cell variables of a
 #    declared reference type (e.g. `partner::CellRef`)"). `partner` is not a built-in: it is
 #    the user's name, as `prev`/`next` in the myxobacteria sketch.
-#    - `CellRef` is bound inside model bodies (a new `Potts.DSL` name; the implementer
+#    - `CellRef` is bound inside model bodies (a new `PottsDynamics.DSL` name; the implementer
 #      documents it for guardrails_tests.jl's DSL docs check).
 #    - Default 0 (no reference, the medium). The operating point sets it by slot:
 #      `:partner => [2, 3, 1, 3, 0, 6]`. A cell may reference itself.
@@ -65,7 +65,7 @@
 #    referents, dead referents read as the medium. The self-check is exact:
 #
 #        energy_change(prob, u, prop) ==
-#            total_energy(prob, a) − total_energy(prob, u) + Potts._killing_credit(prob, u,
+#            total_energy(prob, a) − total_energy(prob, u) + PottsDynamics._killing_credit(prob, u,
 #                prop, a)
 #
 #    for EVERY copy (|gap| < 1e-9), where `a` is the state after the copy and the credit is
@@ -143,8 +143,8 @@
 
 @testsetup module CellReferencesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using Statistics: mean, var
 const REFERENCE_FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true" ||
     get(ENV, "REPRO", "") == "full"
@@ -170,7 +170,7 @@ end
 system(name::Symbol; sysname = :m) = Base.invokelatest(model(name); name = sysname)
 vol(u) = Array(u.cell.volume)
 col(u, n) = Array(getfield(u.cell, n))
-ctx(prob) = Potts._host_ctx(prob)
+ctx(prob) = PottsDynamics._host_ctx(prob)
 # every Moore(1) copy (target t takes source s's owner); `touching` restricts to copies
 # whose old or new owner is in the set
 function reference_props(prob, u; touching = nothing)
@@ -442,7 +442,7 @@ end
 function gap(prob, u, prop; credit = :potts)
     a = apply(prob, u, prop)
     c = if credit === :potts
-        Potts._killing_credit(prob, u, prop, a)
+        PottsDynamics._killing_credit(prob, u, prop, a)
     elseif credit === :oracle
         reference_credit(u, a, prop)
     else
@@ -865,7 +865,7 @@ end
             # beyond E_cell(3, empty state)
             @test abs(cr - reference_Ec(u, 3, 0, u)) > 1.0
             # DEFECT CHECK
-            @test Potts._killing_credit(prob, u, p, a) ≈ cr atol = 1.0e-9
+            @test PottsDynamics._killing_credit(prob, u, p, a) ≈ cr atol = 1.0e-9
         end
         # ΔH reads the referent in the pre-copy state: the gainer 2 that kills its referent
         # 3 pays its own term with 3 still alive (independent oracle of the local ΔH)
@@ -921,7 +921,7 @@ end
 ] begin
     @testset "cell references: an energy may not read what a copy changes through a \
         reference" begin
-        @test_throws Potts.PottsCompileError mtkcompile(system(:BadEnergy))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(system(:BadEnergy))
         # the static reads of the energy fixture compile (control)
         @test mtkcompile(system(:Energy)) isa CompiledPottsSystem
     end

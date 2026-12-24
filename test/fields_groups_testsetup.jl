@@ -1,9 +1,9 @@
 @testsetup module FieldsGroupsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 module FgPDE
-    using Potts
+    using PottsDynamics
     include(joinpath(@__DIR__, "shared", "field_pde.jl"))
     using .FieldPDE
     @variables c(..) u(..) o(..) v(..) w(..) s1(..) s2(..) dk(..) [input = true]
@@ -174,7 +174,7 @@ end
 FdTimeRead(; name = :FdTimeRead, kw...) = _Fg4x4(; variant = :time_read, name, kw...)
 FdClockHalf(; name = :FdClockHalf, kw...) = _Fg4x4(; variant = :clock_half, name, kw...)
 
-struct AStub <: Potts.LatticeFields.Problems.AbstractFieldAlgorithm
+struct AStub <: PottsDynamics.LatticeFields.Problems.AbstractFieldAlgorithm
     code::UInt32
     at::Int
     need::Int
@@ -188,27 +188,27 @@ mutable struct AStubCache
     a::AStub
 end
 
-Potts.LatticeFields.Problems.nbuffers(::AStub) = 2
-Potts.LatticeFields.Problems.update_key(::AStub) = :euler
-function Potts.LatticeFields.Problems.update_rule(
+PottsDynamics.LatticeFields.Problems.nbuffers(::AStub) = 2
+PottsDynamics.LatticeFields.Problems.update_key(::AStub) = :euler
+function PottsDynamics.LatticeFields.Problems.update_rule(
         ::AStub
     )
-    return Potts.LatticeFields.Problems.update_rule(ExplicitEuler())
+    return PottsDynamics.LatticeFields.Problems.update_rule(ExplicitEuler())
 end
-function Potts.LatticeFields.Problems.alg_cache(
+function PottsDynamics.LatticeFields.Problems.alg_cache(
         a::AStub, group,
         store
     )
     return AStubCache(zeros(UInt32, 8), 0, a)
 end
-Potts.LatticeFields.Problems.status_word(c::AStubCache) = c.word
-function Potts.LatticeFields.Problems.substeps(
-        ::Potts.LatticeFields.Problems.GroupSpec, ::AStub, dt, pp; kw...
+PottsDynamics.LatticeFields.Problems.status_word(c::AStubCache) = c.word
+function PottsDynamics.LatticeFields.Problems.substeps(
+        ::PottsDynamics.LatticeFields.Problems.GroupSpec, ::AStub, dt, pp; kw...
     )
     return 1
 end
-function Potts.LatticeFields.Problems.step_retcode!(c::AStubCache, rt)
-    LFP = Potts.LatticeFields.Problems
+function PottsDynamics.LatticeFields.Problems.step_retcode!(c::AStubCache, rt)
+    LFP = PottsDynamics.LatticeFields.Problems
     c.steps += 1
     c.word[LFP.STATUS_SOLVES] += 1
     c.a.need > c.a.budget && (c.word[LFP.STATUS_BUDGET] += 1)
@@ -217,7 +217,7 @@ function Potts.LatticeFields.Problems.step_retcode!(c::AStubCache, rt)
         c.a.code >= 2 &&
             (c.word[LFP.STATUS_WINDOW] = rt.totals.windows; c.word[LFP.STATUS_CAUSE] = 0x02)
     end
-    return Potts.SciMLBase.ReturnCode.Success
+    return PottsDynamics.SciMLBase.ReturnCode.Success
 end
 
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))

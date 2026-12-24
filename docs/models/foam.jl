@@ -27,7 +27,7 @@
 # parameters are on the reproduction page. Copies are proposed only at wall sites
 # (`skip_interior = true`), close to the paper's protocol (see the reproduction page).
 
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using CairoMakie
 mkpath("foam") #hide
 

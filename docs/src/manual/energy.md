@@ -1,7 +1,7 @@
 # [Energy: `@energy`](@id manual-energy)
 
 `@energy` declares the terms of the Hamiltonian ``H``. Each term is `domain => expression`.
-The domain fixes what is summed over and which names the expression may use. Potts derives
+The domain fixes what is summed over and which names the expression may use. PottsDynamics derives
 the energy change ``\Delta H`` of every copy from these terms; you never write ``\Delta H``.
 
 | Domain | Sum over | Names in scope |
@@ -15,8 +15,8 @@ the energy change ``\Delta H`` of every copy from these terms; you never write `
 | `clusters(k…)` | every compartment cluster whose root cell is of kind `k` | `cluster_volume`, `cluster_surface` |
 
 ```@example energy
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model AllTerms begin
     @kinds medium dark light
@@ -61,7 +61,7 @@ Notes:
 - A fold over a neighborhood inside an energy (`volume * sum(q[n] for n in far(40))`) may read
   only values a copy does not change: static site variables, parameters, constants, `id`,
   and the bare cell quantities (`volume`, cell variables), inside the fold or outside it; in
-  contact terms also `owner`, `neighbor_owner`, `kind`, `neighbor_kind`. Its anchor must be static. Potts
+  contact terms also `owner`, `neighbor_owner`, `kind`, `neighbor_kind`. Its anchor must be static. PottsDynamics
   computes ``\Delta H`` only where the copy acts, so `owner[n]`, `kind[n]`,
   `volume[owner[n]]`, σ at an explicit site (`owner[40]`), an indexed `volume[id]`, or an
   explicit-site read (`act[40]`) of a site variable that `@on_copy` writes is refused at

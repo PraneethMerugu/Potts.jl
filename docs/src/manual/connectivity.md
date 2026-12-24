@@ -231,5 +231,5 @@ and master. Apart from the penalty, its `changeEnergy` is the same in every vers
 **A source artifact we do not reproduce.** CompuCell3D initializes its ring positions to
 pixel (0, 0, 0), and an off-lattice position (off a non-periodic face) keeps that value. At a
 closed edge it therefore reads the owner of pixel (0, 0, 0) for those positions, which can
-add or merge arcs for cells touching that edge. Potts.jl reads off-lattice positions as
+add or merge arcs for cells touching that edge. PottsDynamics.jl reads off-lattice positions as
 nothing. This is a quirk of the source, not a rule option; its effect has not been measured.

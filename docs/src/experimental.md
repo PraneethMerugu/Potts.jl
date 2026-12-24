@@ -8,11 +8,11 @@ The docstring of each experimental name ends with this note:
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 
 Experimental is not the same as not exported. Some experimental names are exported, for
 example `LatticePDE.ExplicitMap`; others are public and written qualified, for example
-`Potts.hamiltonian`. The tables give the qualified name.
+`PottsDynamics.hamiltonian`. The tables give the qualified name.
 
 ## The model language
 
@@ -35,45 +35,45 @@ it belongs to, as experimental.
 | `minor_length`, `eccentricity`, `orientation`, `polar_moment` | Cell shape descriptors, from the cell's moment tensor. `major_length` is public. |
 | `RandomSide`, `CanonicalSide` | The side of the division plane that the daughter takes. |
 
-## Potts
+## PottsDynamics
 
 | Name | What it is |
 |:-- | :-- |
-| `Potts.assign!` | Paint a site or a box with a cell. |
-| `Potts.Bar` | A straight bar of `length` by `width` (Cartesian), a shape for `InsertUntil` and `Fibers`. |
-| `Potts.Chains` | A layer of chains of cells, one chain along each polyline of `paths`, each chain cut into `segments` cells of equal arc length. |
-| `Potts.core_lattice` | Convert a layout `LatticeSpec` into a CorePotts `Lattice`. |
-| `Potts.count_contacts` | A contact fold, as `Potts.updates`, `Potts.hamiltonian` and `Potts.drives` print it. |
-| `Potts.create` | The creation rule of `@create`, for models built without the macro. |
-| `Potts.divide` | The division rule of `@divide`, for models built without the macro. |
-| `Potts.drives` | Return the `@drive copy => expr` expressions of a model, in declaration order. |
-| `Potts.Fibers` | A layer of straight fiber bundles at random positions and directions. |
-| `Potts.field_inputs` | Return the current values of the CPM inputs of a model's fields. |
-| `Potts.generated_code` | Return the code that Potts generates for model `sys`, as expressions. |
-| `Potts.get_potts_entity` | Return the `potts_entity` metadata of `x`. |
-| `Potts.hamiltonian` | Return the energy of a model as written. |
-| `Potts.indomain` | Return whether a site lies on the lattice and inside its domain. |
-| `Potts.inner` | Return the complete (flattened) ModelingToolkitBase `System` of a model. |
-| `Potts.is_kind` | Return the test that a site's kind is `name`, for a binding of `Potts.couple`. |
-| `Potts.isperiodic` | Return whether an axis of the layout lattice is periodic. |
-| `Potts.KindClass` | A named set of cell kinds, declared in `@kinds` as `name = (kind, …)`. |
-| `Potts.kindof` | Return the kind given to `new_cell!` for a cell. |
-| `Potts.layer_rng` | Return the random stream of a randomized layout layer or initial-state builder. |
-| `Potts.LayoutState` | The paint so far, handed to `Potts.paint!(op::LayoutState, l, lat)`. |
-| `Potts.link!` | Record a link between two cells in the operating point that `layout` returns. |
-| `Potts.ncells` | Return the number of cells allocated so far (the largest cell number). |
-| `Potts.new_cell!` | Allocate the next cell, of `kind`, and return its cell number. |
-| `Potts.owner` | Return the cell that owns a site in the paint so far. |
-| `Potts.paint!` | Paint a layer into the layout state. |
-| `Potts.points` | Return the Cartesian points of a point pattern. |
-| `Potts.PottsEntity` | The metadata key `potts_entity`. |
-| `Potts.PottsSweepSpec` | The lattice sweep of a Potts model as typed system metadata. |
-| `Potts.record!` | Set the current leaf layer's row in the layout report. |
-| `Potts.remove` | The removal rule of `@remove`, for models built without the macro. |
-| `Potts.Rod` | A straight rod of `n` segments, each `length` long and `width` wide, a shape for `InsertUntil`. |
-| `Potts.set_column!` | Record a per-cell value in a column of the operating point that `layout` returns. |
-| `Potts.transition` | The transition rule of `@transition`, for models built without the macro. |
-| `Potts.updates` | Return the update rules of a model as written. |
+| `PottsDynamics.assign!` | Paint a site or a box with a cell. |
+| `PottsDynamics.Bar` | A straight bar of `length` by `width` (Cartesian), a shape for `InsertUntil` and `Fibers`. |
+| `PottsDynamics.Chains` | A layer of chains of cells, one chain along each polyline of `paths`, each chain cut into `segments` cells of equal arc length. |
+| `PottsDynamics.core_lattice` | Convert a layout `LatticeSpec` into a CorePotts `Lattice`. |
+| `PottsDynamics.count_contacts` | A contact fold, as `PottsDynamics.updates`, `PottsDynamics.hamiltonian` and `PottsDynamics.drives` print it. |
+| `PottsDynamics.create` | The creation rule of `@create`, for models built without the macro. |
+| `PottsDynamics.divide` | The division rule of `@divide`, for models built without the macro. |
+| `PottsDynamics.drives` | Return the `@drive copy => expr` expressions of a model, in declaration order. |
+| `PottsDynamics.Fibers` | A layer of straight fiber bundles at random positions and directions. |
+| `PottsDynamics.field_inputs` | Return the current values of the CPM inputs of a model's fields. |
+| `PottsDynamics.generated_code` | Return the code that PottsDynamics generates for model `sys`, as expressions. |
+| `PottsDynamics.get_potts_entity` | Return the `potts_entity` metadata of `x`. |
+| `PottsDynamics.hamiltonian` | Return the energy of a model as written. |
+| `PottsDynamics.indomain` | Return whether a site lies on the lattice and inside its domain. |
+| `PottsDynamics.inner` | Return the complete (flattened) ModelingToolkitBase `System` of a model. |
+| `PottsDynamics.is_kind` | Return the test that a site's kind is `name`, for a binding of `PottsDynamics.couple`. |
+| `PottsDynamics.isperiodic` | Return whether an axis of the layout lattice is periodic. |
+| `PottsDynamics.KindClass` | A named set of cell kinds, declared in `@kinds` as `name = (kind, …)`. |
+| `PottsDynamics.kindof` | Return the kind given to `new_cell!` for a cell. |
+| `PottsDynamics.layer_rng` | Return the random stream of a randomized layout layer or initial-state builder. |
+| `PottsDynamics.LayoutState` | The paint so far, handed to `PottsDynamics.paint!(op::LayoutState, l, lat)`. |
+| `PottsDynamics.link!` | Record a link between two cells in the operating point that `layout` returns. |
+| `PottsDynamics.ncells` | Return the number of cells allocated so far (the largest cell number). |
+| `PottsDynamics.new_cell!` | Allocate the next cell, of `kind`, and return its cell number. |
+| `PottsDynamics.owner` | Return the cell that owns a site in the paint so far. |
+| `PottsDynamics.paint!` | Paint a layer into the layout state. |
+| `PottsDynamics.points` | Return the Cartesian points of a point pattern. |
+| `PottsDynamics.PottsEntity` | The metadata key `potts_entity`. |
+| `PottsDynamics.PottsSweepSpec` | The lattice sweep of a Potts model as typed system metadata. |
+| `PottsDynamics.record!` | Set the current leaf layer's row in the layout report. |
+| `PottsDynamics.remove` | The removal rule of `@remove`, for models built without the macro. |
+| `PottsDynamics.Rod` | A straight rod of `n` segments, each `length` long and `width` wide, a shape for `InsertUntil`. |
+| `PottsDynamics.set_column!` | Record a per-cell value in a column of the operating point that `layout` returns. |
+| `PottsDynamics.transition` | The transition rule of `@transition`, for models built without the macro. |
+| `PottsDynamics.updates` | Return the update rules of a model as written. |
 
 ## CorePotts
 
@@ -156,7 +156,7 @@ it calls is experimental, as are the other CorePotts shape functions.
 
 ## Fields (LatticePDE and LatticeFields)
 
-A name that Potts also re-exports has one row, with the Potts name in parentheses.
+A name that PottsDynamics also re-exports has one row, with the PottsDynamics name in parentheses.
 
 | Name | What it is |
 |:-- | :-- |
@@ -166,27 +166,27 @@ A name that Potts also re-exports has one row, with the Potts name in parenthese
 | `LatticePDE.check_vocabulary` | Check the system against the LatticePDE surface. |
 | `LatticePDE.CompiledField` | The lowered field system, made by `symbolic_discretize`. |
 | `LatticePDE.derivation` | The computed parameters of a field system and how they derive from the others. |
-| `LatticePDE.ExplicitMap` (also `Potts.ExplicitMap`) | The field algorithm of discrete maps `Shift(t, 1)(c) ~ rhs`. |
+| `LatticePDE.ExplicitMap` (also `PottsDynamics.ExplicitMap`) | The field algorithm of discrete maps `Shift(t, 1)(c) ~ rhs`. |
 | `LatticePDE.field_jacobian_sparsity` | The sparsity pattern of the Jacobian `∂f/∂u` of the right side of `prob`, read off its IR. |
 | `LatticePDE.get_lattice_input_name` | The `lattice_input_name` metadata of the input `x`, or of its operation. |
 | `LatticePDE.get_lattice_level` | The `lattice_level` metadata of the symbolic variable `x`. |
 | `LatticePDE.get_lattice_placement` | The `lattice_placement` metadata of the symbolic variable `x`. |
 | `LatticePDE.get_lattice_spacing` | The `lattice_spacing` metadata of the parameter `x`. |
 | `LatticePDE.get_lattice_storage` | The `lattice_storage` metadata of the symbolic variable `x`. |
-| `LatticePDE.LatticeBlockSolve` (also `Potts.LatticeBlockSolve`) | The block-diagonal preconditioner of a `LatticeGMRES` solve. |
+| `LatticePDE.LatticeBlockSolve` (also `PottsDynamics.LatticeBlockSolve`) | The block-diagonal preconditioner of a `LatticeGMRES` solve. |
 | `LatticePDE.LatticeInputName` | Metadata key `lattice_input_name`. |
 | `LatticePDE.LatticeLevel` | Metadata key `lattice_level`. |
-| `LatticePDE.LatticeNewton` (also `Potts.LatticeNewton`) | The nonlinear solver of the implicit field algorithms. |
+| `LatticePDE.LatticeNewton` (also `PottsDynamics.LatticeNewton`) | The nonlinear solver of the implicit field algorithms. |
 | `LatticePDE.LatticePlacement` | Metadata key `lattice_placement`. |
 | `LatticePDE.LatticeSpacing` | Metadata key `lattice_spacing`. |
 | `LatticePDE.LatticeStorage` | Metadata key `lattice_storage`. |
 | `LatticePDE.linearity` | The class of each additive term of a right side with respect to a field. |
 | `LatticePDE.parse_bcs` | Classify every boundary condition of a system. |
-| `LatticePDE.pdesystem` (also `Potts.Fields.pdesystem`) | A plain ModelingToolkit `PDESystem` of equations and conditions. |
+| `LatticePDE.pdesystem` (also `PottsDynamics.Fields.pdesystem`) | A plain ModelingToolkit `PDESystem` of equations and conditions. |
 | `LatticePDE.stability_bound` | The `StabilityBound` of the rate fields of `cf`. |
-| `LatticePDE.steady_fields` (also `Potts.steady_fields`) | The state fields written as steady rows `0 ~ rhs`, which `QuasiSteady` solves. |
+| `LatticePDE.steady_fields` (also `PottsDynamics.steady_fields`) | The state fields written as steady rows `0 ~ rhs`, which `QuasiSteady` solves. |
 | `LatticePDE.symbolic_discretize` | Lower `pdesys` to a `CompiledField`. |
-| `LatticePDE.VCycle` (also `Potts.VCycle`) | A multigrid V-cycle with Chebyshev smoothing steps. |
+| `LatticePDE.VCycle` (also `PottsDynamics.VCycle`) | A multigrid V-cycle with Chebyshev smoothing steps. |
 | `LatticePDE.vocabulary_issues` | The refusals of the LatticePDE surface, one message per offending term, empty when the system is clean. |
 
 ## PottsModels

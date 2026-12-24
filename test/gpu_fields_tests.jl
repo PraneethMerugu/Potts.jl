@@ -64,7 +64,7 @@ end
     if PottsDevices.device_name() == "rocm"
         @testset "a coupled model on ROCm runs the plan at the device's argument \
             budget" begin
-            Exec = Potts.LatticeFields.Exec
+            Exec = PottsDynamics.LatticeFields.Exec
             backend = PottsDevices.device_backend()
             budget = Exec.kernel_argument_bytes(backend)
             @test budget == 4096
@@ -110,7 +110,7 @@ end
             σ = zeros(Int32, 12, 10)
             σ[3:5, 3:5] .= 1
             c0 = rand(StableRNG(14), 12, 10)
-            before = length(Potts.LatticeFields.Exec.FLOAT64_KERNELS)
+            before = length(PottsDynamics.LatticeFields.Exec.FLOAT64_KERNELS)
             for alg in (
                     ExplicitEuler(substeps = 8, compute_type = Float64),
                     BackwardEuler(compute_type = Float64, solver_type = Float64),
@@ -138,7 +138,7 @@ end
                 ) < 1.0e-12
             end
             # registered
-            @test length(Potts.LatticeFields.Exec.FLOAT64_KERNELS) > before
+            @test length(PottsDynamics.LatticeFields.Exec.FLOAT64_KERNELS) > before
         end
     end
 end
@@ -254,7 +254,7 @@ end
             s1 = dev.stats.fields.solves
             step!(dev)
             @test s1 > 0 && dev.stats.fields.solves > s1 &&
-                dev.stats.fields.code == Potts.SciMLBase.ReturnCode.Success
+                dev.stats.fields.code == PottsDynamics.SciMLBase.ReturnCode.Success
         end
     end
 end

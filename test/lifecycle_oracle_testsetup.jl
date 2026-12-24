@@ -6,8 +6,8 @@
 # of the matrix and the per-pair store checks.
 
 @testsetup module LifecycleOracleSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 include(joinpath(@__DIR__, "shared", "lifecycle_oracle_recount.jl"))
@@ -387,7 +387,7 @@ end
 # the refusal of the store under the lifecycle or a conversion pass (#215 lifts it): the
 # DSL's `PottsCompileError`, CorePotts' `ArgumentError`; both name the store "not rebuilt"
 function store_refused(e)
-    return (e isa Potts.PottsCompileError || e isa ArgumentError) &&
+    return (e isa PottsDynamics.PottsCompileError || e isa ArgumentError) &&
         occursin("not rebuilt", sprint(showerror, e))
 end
 

@@ -2,13 +2,13 @@
 # parameters.
 
 @testsetup module MTKNativeTests
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: LatticePDE
-using Potts.ModelingToolkitBase: ModelingToolkitBase as MTKB
-using Potts.SymbolicUtils: iscall, operation, arguments
-using Potts.Symbolics: Symbolics, unwrap
+using PottsDynamics: LatticePDE
+using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase as MTKB
+using PottsDynamics.SymbolicUtils: iscall, operation, arguments
+using PottsDynamics.Symbolics: Symbolics, unwrap
 
 function mn_error(f, E::Type{<:Exception} = ArgumentError)
     try
@@ -22,7 +22,7 @@ end
 
 has(msg, parts...) = msg !== nothing && all(p -> occursin(p, msg), parts)
 
-named(xs, n) = only(filter(x -> Potts.info(x).name === n, collect(xs)))
+named(xs, n) = only(filter(x -> PottsDynamics.info(x).name === n, collect(xs)))
 
 _strip_ast(ex::Expr) = Base.remove_linenums!(deepcopy(ex))
 _strip_ast(xs::Tuple) = map(_strip_ast, xs)
@@ -124,8 +124,8 @@ include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
 @testsetup module PottsParametersStructures
-using Potts, Test, PottsModels
-using Potts: CorePotts
+using PottsDynamics, Test, PottsModels
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using SciMLStructures: SciMLStructures as SS
 using ForwardDiff: ForwardDiff
@@ -155,13 +155,13 @@ end
 end
 
 module DoubleFunction
-    using Potts.Symbolics: Symbolics, @register_symbolic
+    using PottsDynamics.Symbolics: Symbolics, @register_symbolic
     f(x) = 2x
     @register_symbolic f(x)
 end
 
 module TripleFunction
-    using Potts.Symbolics: Symbolics, @register_symbolic
+    using PottsDynamics.Symbolics: Symbolics, @register_symbolic
     f(x) = 3x
     @register_symbolic f(x)
 end
@@ -208,12 +208,12 @@ include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
 @testsetup module MetadataSetup
-using Potts, Test, PottsModels
-using Potts: CorePotts
+using PottsDynamics, Test, PottsModels
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using SciMLStructures: SciMLStructures as SS
-using Potts.ModelingToolkitBase: ModelingToolkitBase as MTKB
-using Potts.SymbolicIndexingInterface: getp, setp
+using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase as MTKB
+using PottsDynamics.SymbolicIndexingInterface: getp, setp
 
 @potts_model WithMeta begin
     @kinds medium cell
@@ -251,7 +251,7 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-const _MN_DEFAULT_COMP = MTKB.System(Potts.Equation[], Potts.t; name = :comp)
+const _MN_DEFAULT_COMP = MTKB.System(PottsDynamics.Equation[], PottsDynamics.t; name = :comp)
 
 @potts_model ComponentRoute begin
     @structural_parameters comp_sys = _MN_DEFAULT_COMP

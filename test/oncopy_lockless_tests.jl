@@ -5,7 +5,7 @@
 # In a column with no sum, every self-reading write is a plain store (#236).
 
 @testsetup module OnCopyLocklessSetup
-using Potts, Test
+using PottsDynamics, Test
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 # The cell writes of the generated commit of `sys`. `adds`: for each call
@@ -13,7 +13,7 @@ isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "d
 # assigned to `j`, `v` and `pre`. `stores`: the columns written by a plain store
 # `st.cell.x[j] = …`
 function ocl_paths(sys)
-    code = Potts.generated_code(sys).commit!
+    code = PottsDynamics.generated_code(sys).commit!
     assigned = Dict{Symbol, Any}()
     calls = NTuple{4, Symbol}[]
     stores = Set{Symbol}()
@@ -197,8 +197,8 @@ end
            columns store (#229, #236)" setup = [OnCopyLocklessSetup] tags = [
     :potts, :cell_refs,
 ] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # The rule (D-391, amended 2026-12-10): a write is a sum when its right side is a `+`
     # call with the self-read `x[idx]` as one bare term, read through that index in no
     # other term. Symbolics stores `a - b` as `a + (-1)b`, so `-=` and `n[new] - e` keep
@@ -248,13 +248,13 @@ end
     # #229: each add reads its own cell only through `pre`, the one load of the cell. A
     # read of the column at the other cell (`cross[old]`) stays a live read
     for x in paths.adds
-        @test !ocl_contains(x.v, :(Potts._cellval(st.cell.$(x.col), $(x.j))))
+        @test !ocl_contains(x.v, :(PottsDynamics._cellval(st.cell.$(x.col), $(x.j))))
         @test ocl_contains(x.v, x.pre_name)
         @test ocl_contains(x.pre, :(st.cell.$(x.col)))
     end
     crossed = only(filter(x -> x.col === :cross, paths.adds))
     @test crossed.j === :new
-    @test ocl_contains(crossed.v, :(Potts._cellval(st.cell.cross, old)))
+    @test ocl_contains(crossed.v, :(PottsDynamics._cellval(st.cell.cross, old)))
     # One copy 2 → 1 (cell 1 gains a site of cell 2), committed once in the context of
     # SequentialCPM and once in the lockless one: in both, every form writes its value
     σ = zeros(Int32, 12, 12)
@@ -274,7 +274,7 @@ end
     prop = CorePotts.Proposal(
         t, LinearIndices(σ)[4, 3], CorePotts.coordinates(lat, t), 1, Int32(2), Int32(1)
     )
-    ctx0 = Potts._host_ctx(prob)
+    ctx0 = PottsDynamics._host_ctx(prob)
     @test !CorePotts._lockless(ctx0)
     for ctx in (ctx0, merge(ctx0, (; lockless = true)))
         u = deepcopy(prob.u0)
@@ -298,7 +298,7 @@ end
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts
+    using PottsDynamics
     # many workgroups per phase on four threads: copies into one cell commit at once
     sums = solve(ocl_counters_problem(:stripes; mcs = 40), CheckerboardCPM(); saveat = 1)
     @test Symbol(sums.retcode) === :Success
@@ -370,7 +370,7 @@ end
 @testitem "SequentialCPM commits volume and contact pairs without atomics" setup = [
     OnCopyLocklessSetup,
 ] tags = [:potts, :cell_refs] begin
-    using Potts: CorePotts
+    using PottsDynamics: CorePotts
     using InteractiveUtils: code_llvm
     C = CorePotts
     lat = C.Lattice((8, 8))
@@ -426,7 +426,7 @@ end
     else
         # `--code-coverage` adds `atomicrmw add` counter bumps to every line in `src/`,
         # matching `atomic`; inspect un-instrumented IR in a coverage-free child.
-        child = "using Potts: CorePotts\nusing InteractiveUtils: code_llvm\n" *
+        child = "using PottsDynamics: CorePotts\nusing InteractiveUtils: code_llvm\n" *
             "println(join((" * ir_check * "), ' '))"
         out = read(
             `$(Base.julia_cmd()) --startup-file=no --code-coverage=none

@@ -105,7 +105,7 @@ condition whose left side is not a field read, and a whole-array condition.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function parse_bcs(bcs, fields, ivs, ends)
     out = BC[]

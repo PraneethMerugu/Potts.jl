@@ -25,7 +25,7 @@
             u.model.z[1] == 160
         @test u.cell.cb[1] == 11 && u.cell.y[1] == 2
         # cycles of new-value reads are errors
-        @test_throws Potts.PottsCompileError mtkcompile(AuditCycle(; name = :c))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(AuditCycle(; name = :c))
         # A-60 / D-041: energy folds are per-MCS snapshots; ΔH is exact under that meaning
         p = PottsProblem(AuditEnergyPop(; name = :e), op, (0, 5))
         @test p.u0.model.__snap1[1] == 9
@@ -130,7 +130,7 @@ end
     :audit,
 ] begin
     @testset "A-31 one equation per variable" begin
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             AuditField8(; name = :d, mode = :dup)
         )
     end
@@ -180,7 +180,7 @@ end
     :potts, :audit,
 ] begin
     @testset "A-30 declared names cannot shadow built-ins or each other" begin
-        expand(body) = Potts._potts_model(:X, body, @__MODULE__)
+        expand(body) = PottsDynamics._potts_model(:X, body, @__MODULE__)
         @test_throws ArgumentError expand(
             quote
                 @kinds medium A
@@ -243,7 +243,7 @@ end
             ], (0, 3)
         )
         @test selfcheck(p) < 1.0e-9
-        @test_throws Potts.PottsCompileError mtkcompile(AuditOnCopyContact(; name = :c))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(AuditOnCopyContact(; name = :c))
     end
 end
 
@@ -292,8 +292,8 @@ end
         ).u0
         @test_throws ArgumentError reinit!(integ, bad_u0)
         # A-36: Every on on-copy updates; Every(0)
-        @test_throws Potts.PottsCompileError mtkcompile(AuditOnCopyEvery(; name = :e))
-        @test_throws ArgumentError Potts.Every(0)
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(AuditOnCopyEvery(; name = :e))
+        @test_throws ArgumentError PottsDynamics.Every(0)
     end
 end
 
@@ -301,8 +301,8 @@ end
     :potts, :audit,
 ] begin
     @testset "A-43/A-44 vector lengths; a frozen medium" begin
-        @test_throws ArgumentError Potts.vector_parameter(:d, 1:2, [5.0, 6.0, 7.0])
-        @test_throws ArgumentError Potts._potts_model(
+        @test_throws ArgumentError PottsDynamics.vector_parameter(:d, 1:2, [5.0, 6.0, 7.0])
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :X, quote
                 @kinds medium[frozen] A
             end, @__MODULE__
@@ -325,11 +325,11 @@ end
         ).u[end]
         @test u.cell.p_1[1] == 3 && u.cell.p_2[1] == 4                       # A-42
         @test u.cell.c_2[1] ≈
-            Potts._centroid_axis(
+            PottsDynamics._centroid_axis(
             Float64, u.cell,
             PottsProblem(s, [ownership => σ, kind => [1]], (0, 1)).lattice, 1, 2
         ) + 2
-        ex = Potts.rewrite(:(v[end] + sum(i * j for i in 1:2, j in 1:3)))    # A-40
+        ex = PottsDynamics.rewrite(:(v[end] + sum(i * j for i in 1:2, j in 1:3)))    # A-40
         @test eval(
             :(
                 let v = [1, 5]
@@ -360,9 +360,9 @@ end
 ] begin
     @testset "binary sums, fingerprints over all code" begin
         # a wide energy: 40 terms lower to binary `+`, allocation-free
-        ex = Potts.lower(
-            sum(Potts.B.volume^k for k in 1:40) |> Potts._unwrap,
-            Potts._cell_env(Float32, :c, Dict{Any, Symbol}())
+        ex = PottsDynamics.lower(
+            sum(PottsDynamics.B.volume^k for k in 1:40) |> PottsDynamics._unwrap,
+            PottsDynamics._cell_env(Float32, :c, Dict{Any, Symbol}())
         )
         @test ex.args[1] === (+) && length(ex.args) == 3
         # models differing only in an update block have different fingerprints
@@ -376,7 +376,7 @@ end
                 0, 1,
             )
         ).f.fingerprint == a.f.fingerprint
-        @test haskey(Potts.generated_code(AuditPopCell(; name = :a)), :phases)
+        @test haskey(PottsDynamics.generated_code(AuditPopCell(; name = :a)), :phases)
     end
 end
 
@@ -417,7 +417,7 @@ end
             prob(:none)
         ) isa
             VonNeumann
-        @test_throws ArgumentError Potts._potts_model(
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :AuditBadBranch, quote
                 @structural_parameters begin
                     flag = true
@@ -474,7 +474,7 @@ end
                         energy_change(p, u, prop) -
                             (
                             total_energy(p, a) - total_energy(p, u) +
-                                Potts._killing_credit(p, u, prop, a)
+                                PottsDynamics._killing_credit(p, u, prop, a)
                         )
                     )
                 )

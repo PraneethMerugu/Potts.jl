@@ -1,5 +1,5 @@
 # The setup of the cluster pipeline items (`lifecycle_clusters_tests.jl`, and the threaded
-# item of the Potts suite): random cluster models, the recount and the oracle comparison.
+# item of the PottsDynamics suite): random cluster models, the recount and the oracle comparison.
 # Included into a `@testsetup` module, which then includes `export_all.jl`.
 using Test, CorePotts, Random
 using CorePotts: volume_delta, EVENT_REMOVE, EVENT_NONE, EVENT_DIVIDE, EVENT_TRANSITION,

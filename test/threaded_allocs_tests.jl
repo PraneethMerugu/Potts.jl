@@ -16,8 +16,8 @@
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     @potts_model ThreadedCB begin
         @kinds medium dark light
@@ -73,7 +73,7 @@ end
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts, Test
+    using PottsDynamics, Test
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     @potts_model ThreadedLife begin
         @kinds medium A
@@ -136,8 +136,8 @@ end
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts, Test
-    using Potts: CorePotts, LatticeFields
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts, LatticeFields
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
     include(joinpath(@__DIR__, "shared", "field_pde.jl"))
     using .FieldPDE: FieldPDE

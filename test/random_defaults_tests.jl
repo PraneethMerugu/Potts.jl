@@ -7,8 +7,8 @@
 # the refusals.
 
 @testsetup module RandomDefaultsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using Statistics: mean, cor
 
@@ -196,7 +196,7 @@ function rd_compile_error(f, words)
     catch err
         e = err isa LoadError ? err.error : err
         msg = sprint(showerror, e)
-        ok = e isa Potts.PottsCompileError && occursin(words, msg)
+        ok = e isa PottsDynamics.PottsCompileError && occursin(words, msg)
         ok || @info "expected a PottsCompileError with \"$words\"" exception = e
         ok
     end
@@ -439,7 +439,7 @@ end
         # the constructor's operating point reused, with a parameter written as an
         # expression: evaluated from the raw values and rounded once, as the constructor
         # does (`Float32(0.3 / 11)` is not `0.3f0 / 11`), so accepted
-        a0 = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :a0)
+        a0 = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :a0)
         ope = [op; :a0 => 0.3; :pp => a0 / 11]
         pe = PottsProblem(sys, ope, (0, 1); seed = 1, T = Float32)
         @test pe.p.pp === Float32(0.3 / 11) && pe.p.pp != 0.3f0 / 11
@@ -466,7 +466,7 @@ end
             @sweep Metropolis(; temperature = 2.0)
         end
         tsys = RDTableF32(; name = :tf)
-        ta0 = only(x for x in Potts._p(tsys, :parameters) if Potts.info(x).name === :a0)
+        ta0 = only(x for x in PottsDynamics._p(tsys, :parameters) if PottsDynamics.info(x).name === :a0)
         opt = [rr_op(); :g => [:A => ta0 / 11]]
         pt = PottsProblem(tsys, opt, (0, 1); seed = 1, T = Float32)
         @test pt.p.g[2] === Float32(0.3 / 11)
@@ -536,7 +536,7 @@ end
             @sweep Metropolis(; temperature = 2.0)
         end
         sys = RDF32All(; name = :all)
-        c0 = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :c0)
+        c0 = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :c0)
         op = [rr_op(); :bond => [(1, 2)]; :z => c0 / 11; :rest => c0 / 11]
         kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1]
         col(prob, x) = Array(getproperty(prob.u0.cell, x))[1:9]
@@ -617,7 +617,7 @@ end
     @testset "random defaults: remake with another solver" begin
         sys = RandODE(; name = :ro)
         prob = PottsProblem(sys, rr_op(), (0, 3); seed = 1)
-        for kw in ((; ode_solver = Potts.RK4()), (; solvers = [:s => Potts.RK4()]))
+        for kw in ((; ode_solver = PottsDynamics.RK4()), (; solvers = [:s => PottsDynamics.RK4()]))
             fresh = PottsProblem(sys, rr_op(), (0, 3); seed = 2, kw...)
             for q in (
                     remake(prob; seed = 2, kw...),
@@ -629,10 +629,10 @@ end
             end
         end
         # two solver groups: the ODE scratch columns are drawn again with their variables
-        split = PottsProblem(sys, rr_op(), (0, 3); seed = 1, solvers = [:s => Potts.RK4()])
+        split = PottsProblem(sys, rr_op(), (0, 3); seed = 1, solvers = [:s => PottsDynamics.RK4()])
         @test haskey(split.u0.cell, :s__ode) && haskey(split.u0.cell, :y__ode)
         r = remake(split; seed = 5)
-        f5 = PottsProblem(sys, rr_op(), (0, 3); seed = 5, solvers = [:s => Potts.RK4()])
+        f5 = PottsProblem(sys, rr_op(), (0, 3); seed = 5, solvers = [:s => PottsDynamics.RK4()])
         @test rd_same(r.u0, f5.u0)
         @test Array(r.u0.cell.s__ode) == Array(r.u0.cell.s) != Array(split.u0.cell.s)
         @test Array(r.u0.cell.y__ode) == Array(r.u0.cell.y)
@@ -739,10 +739,10 @@ end
 @testitem "random defaults: a redraw runs the initialization as a build does" setup =
     [RandomDefaultsSetup, ImplicitSetup] tags = [:potts, :symbolic] begin
     using OrdinaryDiffEqTsit5: Tsit5
-    const SII = Potts.SymbolicIndexingInterface
+    const SII = PottsDynamics.SymbolicIndexingInterface
     # a discretization of `FsPDE.secrete()` on 24 × 24 sites (`Dt(c) ~ Δc - 0.2c + kA`, zero
     # flux); a masked model is refused under it
-    struct SecreteFD <: Potts.SciMLBase.AbstractDiscretization end
+    struct SecreteFD <: PottsDynamics.SciMLBase.AbstractDiscretization end
     struct SecreteIndex
         ins::Vector{Symbol}
     end
@@ -775,13 +775,13 @@ end
         end
         return nothing
     end
-    function Potts.SciMLBase.discretize(
-            ::Potts.ModelingToolkitBase.PDESystem, ::SecreteFD; inputs
+    function PottsDynamics.SciMLBase.discretize(
+            ::PottsDynamics.ModelingToolkitBase.PDESystem, ::SecreteFD; inputs
         )
         ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
         ix = SecreteIndex(collect(keys(ins)))
-        f = Potts.SciMLBase.ODEFunction{true}(secrete_rhs!; sys = ix)
-        return Potts.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), SecreteParams(ins))
+        f = PottsDynamics.SciMLBase.ODEFunction{true}(secrete_rhs!; sys = ix)
+        return PottsDynamics.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), SecreteParams(ins))
     end
     # the message of an `ArgumentError` thrown by `f()`
     function arg_msg(f)
@@ -1012,9 +1012,9 @@ end
         @test rd_same(q.u0, fresh.u0)
         # the host functions' cache drops the entries of dead models when it inserts
         dead = (UInt(0), :drawn, :gone)
-        Potts._HOST_DEFAULT_CACHE[dead] = (WeakRef(nothing), nothing)
+        PottsDynamics._HOST_DEFAULT_CACHE[dead] = (WeakRef(nothing), nothing)
         PottsProblem(RandReads(; name = :rr2), rr_op(; kinds), (0, 2))
-        @test !haskey(Potts._HOST_DEFAULT_CACHE, dead)
+        @test !haskey(PottsDynamics._HOST_DEFAULT_CACHE, dead)
     end
 end
 
@@ -1073,8 +1073,8 @@ end
     @testset "random defaults: threaded ensembles" begin
         sys = RandRemake(; name = :rr)
         prob = PottsProblem(sys, rr_op(), (0, 2); seed = 1)
-        vs = Potts._p(getfield(prob.f.sys.csys, :sys), :variables)
-        host(x) = Potts._HOST_DEFAULT_CACHE[(objectid(vs), :drawn, x)][2]
+        vs = PottsDynamics._p(getfield(prob.f.sys.csys, :sys), :variables)
+        host(x) = PottsDynamics._HOST_DEFAULT_CACHE[(objectid(vs), :drawn, x)][2]
         before = (host(:clock), host(:u))
         n = 4 * Threads.nthreads()
         ens = solve(
@@ -1110,7 +1110,7 @@ end
                     [clear_on_ownership_change = true]
                 iu(cell) = case === :init ? rand() : k
                 # a draw numbered among the model's (not made by the default's `rand()`)
-                ru(cell) = case === :rule ? Potts.random_uniform(Potts.Symbolics.Num(3)) :
+                ru(cell) = case === :rule ? PottsDynamics.random_uniform(PottsDynamics.Symbolics.Num(3)) :
                     0.0
                 iy(cell)
             end
@@ -1120,7 +1120,7 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
         bad(case) = () -> mtkcompile(RDBad(; name = :b, case))
-        @test mtkcompile(RDBad(; name = :b, case = :none)) isa Potts.CompiledPottsSystem
+        @test mtkcompile(RDBad(; name = :b, case = :none)) isa PottsDynamics.CompiledPottsSystem
         @test rd_compile_error(bad(:site), "only a cell variable's default may draw")
         @test rd_compile_error(bad(:model), "only a cell variable's default may draw")
         @test rd_compile_error(bad(:cellpos), "only a site variable's default may read it")
@@ -1189,17 +1189,17 @@ end
         # `NoInit()` solves nothing: the value is kept, at every key, and not refused
         ni = PottsProblem(
             alg, [ownership => σa, :a2 => 4.0], (0, 1);
-            initializealg = Potts.SciMLBase.NoInit()
+            initializealg = PottsDynamics.SciMLBase.NoInit()
         )
         @test ni.drawn == [:du]
         @test rd_same(
             remake(ni; seed = 2).u0, PottsProblem(
                 alg, [ownership => σa, :a2 => 4.0], (0, 1); seed = 2,
-                initializealg = Potts.SciMLBase.NoInit()
+                initializealg = PottsDynamics.SciMLBase.NoInit()
             ).u0
         )
         rate(case) = () -> mtkcompile(RDInitRate(; name = :ir, case))
-        @test mtkcompile(RDInitRate(; name = :ir)) isa Potts.CompiledPottsSystem
+        @test mtkcompile(RDInitRate(; name = :ir)) isa PottsDynamics.CompiledPottsSystem
         @test rd_compile_error(rate(:rate), "@initialization_equations read `du`")
         @test rd_compile_error(rate(:alg), "@initialization_equations read `du`")
         # a reference takes a cell number

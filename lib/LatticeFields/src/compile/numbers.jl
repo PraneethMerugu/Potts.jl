@@ -37,7 +37,7 @@ library `pow` is called on any backend (Base's `Float32 ^ Int` and the ROCm devi
 libraries' `pow` compute in Float64), so a float or Dual `x` keeps its type. An integer `x`
 with `n < 0` gives `inv` of an integer; convert it to the compute type first. The relative
 error grows to about `(|n| - 1) * eps` against a correctly rounded power. A leaf primitive
-of emitted bodies and of Potts' generated code.
+of emitted bodies and of PottsDynamics' generated code.
 
 # Arguments
 - `x`: the base, any number type with `*`, `one` and (for `n < 0`) `inv`.

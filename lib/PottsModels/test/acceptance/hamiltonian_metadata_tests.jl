@@ -1,7 +1,7 @@
 # Sources: D-159; research/mtk-native-plan.md §3.1, §4 route A4+, §5, §6.
-# the sweep's definition as an MTK-visible object. A public `Potts.hamiltonian(sys)`
+# the sweep's definition as an MTK-visible object. A public `PottsDynamics.hamiltonian(sys)`
 # gives the model's Hamiltonian as Symbolics expressions, and a typed metadata payload
-# `Potts.PottsSweepSpec`, read through MTK's own `getmetadata`/`hasmetadata`, tells generic
+# `PottsDynamics.PottsSweepSpec`, read through MTK's own `getmetadata`/`hasmetadata`, tells generic
 # code that a system has a lattice sweep and what that sweep is (the Hamiltonian, drives,
 # constraints, temperature and proposal neighbourhood). This is the plan §5 sentence "an
 # `AbstractSystem` whose ... Hamiltonian [is a Symbolics expression] that ModelingToolkit's
@@ -9,8 +9,8 @@
 #
 # The contract pinned here (public API only; storage, caching, the domain objects' types
 # and the payload's constructor are the implementer's):
-#  A. `Potts.hamiltonian`, `Potts.drives` and `Potts.PottsSweepSpec` are public names of
-#     Potts with docstrings. `PottsSweepSpec` is a concrete type.
+#  A. `PottsDynamics.hamiltonian`, `PottsDynamics.drives` and `PottsDynamics.PottsSweepSpec` are public names of
+#     PottsDynamics with docstrings. `PottsSweepSpec` is a concrete type.
 #  H. `hamiltonian(sys)` is an `AbstractVector` of `domain => expr` pairs, one per `@energy`
 #     term, in declaration order (`@extend` merged), on a `PottsSystem` and on a
 #     `CompiledPottsSystem`. `expr` is the term's energy density as written: a
@@ -30,7 +30,7 @@
 #       models' as written.
 #  D. `drives(sys)`: the `@drive copy => expr` expressions in declaration order (Symbolics
 #     expressions); empty for a model without drives.
-#  M. Metadata. `getmetadata(Potts.inner(sys), Potts.PottsSweepSpec, nothing)` (MTK's
+#  M. Metadata. `getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing)` (MTK's
 #     generic accessor, ModelingToolkitBase re-exports SymbolicUtils' function, on the
 #     complete System a `PottsSystem` wraps; D-256) returns a `PottsSweepSpec` on every
 #     published model and fixture, with no user action; `hasmetadata` is true. Its
@@ -46,27 +46,27 @@
 #     (`getmetadata(…, PottsSweepSpec, nothing) === nothing`, `hasmetadata` false), and
 #     builds an `ODEProblem`.
 #  X. Downstream detection: generic code that asks `hasmetadata(s, PottsSweepSpec)` of an
-#     MTK `System` (`Potts.inner(sys)` for a `PottsSystem`) tells every Potts model from a
+#     MTK `System` (`PottsDynamics.inner(sys)` for a `PottsSystem`) tells every Potts model from a
 #     plain `System`; on every published model `ODEProblem` and `JumpProblem` are still
 #     `ArgumentError`s naming `PottsProblem` (D-137 rule 5; a regression guard that passes
 #     before this item).
 #
 # Not pinned here: generated code and fingerprints. They must stay byte-identical (the
 # payload never enters code, D-137 rule 2); the pins of `abstract_system_tests.jl` and the
-# other fingerprint suites check that. `Potts.constraints` is not pinned: MTK exports
-# `constraints`, and `ModelingToolkitBase.constraints(sys)` already returns the Potts
+# other fingerprint suites check that. `PottsDynamics.constraints` is not pinned: MTK exports
+# `constraints`, and `ModelingToolkitBase.constraints(sys)` already returns the PottsDynamics
 # constraint vector through the `constraints` field (D-entry note).
 #
-# On e47f0e28 every A/H/D/M/X target errors (`Potts.hamiltonian`, `Potts.drives`,
-# `Potts.PottsSweepSpec` are undefined); the N controls and the X regression guard pass.
+# On e47f0e28 every A/H/D/M/X target errors (`PottsDynamics.hamiltonian`, `PottsDynamics.drives`,
+# `PottsDynamics.PottsSweepSpec` are undefined); the N controls and the X regression guard pass.
 
 @testsetup module HamiltonianMetadataSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
-const HAMILTONIAN_M = Potts.ModelingToolkitBase
-const HAMILTONIAN_S = Potts.Symbolics
-const SII = Potts.SymbolicIndexingInterface
+using PottsDynamics: CorePotts
+const HAMILTONIAN_M = PottsDynamics.ModelingToolkitBase
+const HAMILTONIAN_S = PottsDynamics.Symbolics
+const SII = PottsDynamics.SymbolicIndexingInterface
 hamiltonian_name(x) = SII.getname(x)
 function hamiltonian_names(e)
     return Set{Symbol}(
@@ -74,7 +74,7 @@ function hamiltonian_names(e)
             for v in HAMILTONIAN_S.get_variables(HAMILTONIAN_S.unwrap(e))
     )
 end
-symbolic(e) = HAMILTONIAN_S.unwrap(e) isa Potts.SymbolicUtils.BasicSymbolic
+symbolic(e) = HAMILTONIAN_S.unwrap(e) isa PottsDynamics.SymbolicUtils.BasicSymbolic
 # substitute numbers for every symbol of `e`, by name, and read the number back
 function evaluate_at(e, vals::AbstractDict{Symbol})
     x = HAMILTONIAN_S.unwrap(e)
@@ -84,7 +84,7 @@ function evaluate_at(e, vals::AbstractDict{Symbol})
     )
     return Float64(HAMILTONIAN_S.value(HAMILTONIAN_S.substitute(x, sub)))
 end
-# the DSL's built-in names (AUTHORING; `Potts.DSL`): the only non-declared symbols an
+# the DSL's built-in names (AUTHORING; `PottsDynamics.DSL`): the only non-declared symbols an
 # energy may read
 const BUILTINS = Set(
     [
@@ -201,10 +201,10 @@ function substituted_H(terms, σ, kinds, v)
 end
 # continuous MTK system for the negative controls
 function hamiltonian_decay()
-    t = Potts.t
+    t = PottsDynamics.t
     HAMILTONIAN_M.@variables y(t) = 1.0
     HAMILTONIAN_M.@parameters k = 0.1
-    return HAMILTONIAN_M.System([Potts.D(y) ~ -k * y], t; name = :decay)
+    return HAMILTONIAN_M.System([PottsDynamics.D(y) ~ -k * y], t; name = :decay)
 end
 struct OtherKey end
 # every published model (small lattices; construction only), with its number of `@energy`
@@ -259,8 +259,8 @@ end
 # M. The typed metadata payload
 
 # a PottsSystem keeps its metadata on the complete System it wraps (D-256)
-meta(s) = s isa PottsSystem ? Potts.inner(s) : s
-hamiltonian_spec(s) = HAMILTONIAN_M.getmetadata(meta(s), Potts.PottsSweepSpec, nothing)
+meta(s) = s isa PottsSystem ? PottsDynamics.inner(s) : s
+hamiltonian_spec(s) = HAMILTONIAN_M.getmetadata(meta(s), PottsDynamics.PottsSweepSpec, nothing)
 function same_terms(a, b)
     return length(a) == length(b) && all(
         i -> isequal(HAMILTONIAN_S.unwrap(last(a[i])), HAMILTONIAN_S.unwrap(last(b[i]))),
@@ -270,9 +270,9 @@ end
 # ---------------------------------------------------------------------------------------
 # X. Downstream detection, and the misuse refusal
 
-# what a downstream package writes: no Potts internals, only MTK's metadata API on an MTK
-# `System` (for a `PottsSystem`, the public `Potts.inner(sys)`)
-has_sweep(s) = HAMILTONIAN_M.hasmetadata(meta(s), Potts.PottsSweepSpec)
+# what a downstream package writes: no PottsDynamics internals, only MTK's metadata API on an MTK
+# `System` (for a `PottsSystem`, the public `PottsDynamics.inner(sys)`)
+has_sweep(s) = HAMILTONIAN_M.hasmetadata(meta(s), PottsDynamics.PottsSweepSpec)
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -285,10 +285,10 @@ end
     # A. Public names
     @testset "hamiltonian metadata A: public names with docstrings" begin
         for n in (:hamiltonian, :drives, :PottsSweepSpec)
-            @test isdefined(Potts, n) && Base.ispublic(Potts, n)
-            @test isdefined(Potts, n) && Base.Docs.hasdoc(Potts, n)
+            @test isdefined(PottsDynamics, n) && Base.ispublic(PottsDynamics, n)
+            @test isdefined(PottsDynamics, n) && Base.Docs.hasdoc(PottsDynamics, n)
         end
-        @test isconcretetype(Potts.PottsSweepSpec)
+        @test isconcretetype(PottsDynamics.PottsSweepSpec)
     end
 end
 
@@ -301,7 +301,7 @@ end
     # H. hamiltonian(sys)
     @testset "hamiltonian metadata H: the fixture's terms as written (oracle 1)" begin
         sys = Ham(; name = :hx)
-        H = Potts.hamiltonian(sys)
+        H = PottsDynamics.hamiltonian(sys)
         # the drive is not a term
         @test H isa AbstractVector && length(H) == 3
         @test all(t -> t isa Pair && symbolic(last(t)), H)
@@ -333,7 +333,7 @@ end
         )
         # the same on a compiled system
         for s in (c, mtkcompile(sys))
-            Hs = Potts.hamiltonian(s)
+            Hs = PottsDynamics.hamiltonian(s)
             @test length(Hs) == 3 &&
                 all(
                 i ->
@@ -353,7 +353,7 @@ end
     @testset "hamiltonian metadata H: round trip against the hand H and CorePotts H \
         (oracle 2)" begin
         sys = Ham(; name = :hx)
-        H = Potts.hamiltonian(sys)
+        H = PottsDynamics.hamiltonian(sys)
         @test hand_H(HamiltonianσA, KINDS, VALS) == 31.0     # hand counts (header)
         @test hand_H(HamiltonianσB, KINDS, VALS) == 56.5
         prob = PottsProblem(sys, [ownership => HamiltonianσA, kind => KINDS], (0, 1))
@@ -383,13 +383,13 @@ end
     @testset "hamiltonian metadata H: extend merges the terms" begin
         base = Ham(; name = :hx)
         ext = extend(Extra(; name = :extra), base)
-        H = Potts.hamiltonian(ext)
+        H = PottsDynamics.hamiltonian(ext)
         @test length(H) == 4
         got = Set(string(HAMILTONIAN_S.unwrap(last(t))) for t in H)
         want = Set(
             string(HAMILTONIAN_S.unwrap(last(t)))
                 for t in [
-                    Potts.hamiltonian(base); Potts.hamiltonian(Extra(; name = :extra))
+                    PottsDynamics.hamiltonian(base); PottsDynamics.hamiltonian(Extra(; name = :extra))
                 ]
         )
         @test got == want
@@ -405,7 +405,7 @@ end
     @testset "hamiltonian metadata H: published models" begin
         @testset "$label" for (label, build, nterms) in MODELS
             sys = build()
-            H = Potts.hamiltonian(sys)
+            H = PottsDynamics.hamiltonian(sys)
             @test H isa AbstractVector && length(H) == nterms
             @test all(t -> t isa Pair && symbolic(last(t)), H)
             declared = Set{Symbol}(
@@ -419,16 +419,16 @@ end
                         undeclared $(collect(extra))"
                 @test isempty(extra)
             end
-            @test length(Potts.hamiltonian(mtkcompile(sys))) == nterms
+            @test length(PottsDynamics.hamiltonian(mtkcompile(sys))) == nterms
         end
         # Graner–Glazier as written: λ(volume − V₀)² and J[kind, neighbor_kind]; T is not an
         # energy
-        H = Potts.hamiltonian(GranerGlazier(; name = :gg))
+        H = PottsDynamics.hamiltonian(GranerGlazier(; name = :gg))
         @test hamiltonian_names(last(H[1])) == Set([:λ, :V₀, :volume])
         @test hamiltonian_names(last(H[2])) == Set([:J, :kind, :neighbor_kind])
         @test evaluate_at(last(H[1]), Dict(:λ => 1.0, :V₀ => 40.0, :volume => 37.0)) == 9.0
         # Wortel: the act drive is not in H
-        Hw = Potts.hamiltonian(WortelAct(; name = :act, lattice = (8, 8)))
+        Hw = PottsDynamics.hamiltonian(WortelAct(; name = :act, lattice = (8, 8)))
         @test hamiltonian_names(last(Hw[1])) == Set([:λ, :V₀, :λₛ, :S₀, :volume, :surface])
         @test !any(t -> !isdisjoint(hamiltonian_names(last(t)), (:λ_act, :max_act)), Hw)
     end
@@ -440,15 +440,15 @@ end
     # --------------------------------------------------------------------------------------
     # D. drives(sys)
     @testset "hamiltonian metadata D: drives" begin
-        d = Potts.drives(Ham(; name = :hx))
+        d = PottsDynamics.drives(Ham(; name = :hx))
         @test d isa AbstractVector && length(d) == 1 && symbolic(only(d))
         @test hamiltonian_names(only(d)) == Set([:new, :μ])
-        @test isempty(Potts.drives(GranerGlazier(; name = :gg)))
-        @test isempty(Potts.drives(OpenVTChain(; name = :chain)))
-        dw = Potts.drives(WortelAct(; name = :act, lattice = (8, 8)))
+        @test isempty(PottsDynamics.drives(GranerGlazier(; name = :gg)))
+        @test isempty(PottsDynamics.drives(OpenVTChain(; name = :chain)))
+        dw = PottsDynamics.drives(WortelAct(; name = :act, lattice = (8, 8)))
         @test length(dw) == 1 && issubset((:λ_act, :max_act), hamiltonian_names(only(dw)))
-        @test length(Potts.drives(AkeebInvasion(; name = :akeeb, lattice = (60, 40)))) == 1
-        @test length(Potts.drives(mtkcompile(Ham(; name = :hx)))) == 1
+        @test length(PottsDynamics.drives(AkeebInvasion(; name = :akeeb, lattice = (60, 40)))) == 1
+        @test length(PottsDynamics.drives(mtkcompile(Ham(; name = :hx)))) == 1
     end
 end
 
@@ -459,14 +459,14 @@ end
 ] begin
     @testset "hamiltonian metadata M: the fixture's payload" begin
         sys = Ham(; name = :hx)
-        @test HAMILTONIAN_M.hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec)
+        @test HAMILTONIAN_M.hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)
         spec = hamiltonian_spec(sys)
-        @test spec isa Potts.PottsSweepSpec
-        @test same_terms(spec.hamiltonian, Potts.hamiltonian(sys))
+        @test spec isa PottsDynamics.PottsSweepSpec
+        @test same_terms(spec.hamiltonian, PottsDynamics.hamiltonian(sys))
         @test length(spec.drives) == 1 &&
             isequal(
             HAMILTONIAN_S.unwrap(only(spec.drives)),
-            HAMILTONIAN_S.unwrap(only(Potts.drives(sys)))
+            HAMILTONIAN_S.unwrap(only(PottsDynamics.drives(sys)))
         )
         @test length(spec.constraints) == 1
         @test isequal(HAMILTONIAN_S.unwrap(spec.temperature), HAMILTONIAN_S.unwrap(sys.T))
@@ -476,17 +476,17 @@ end
         # present after mtkcompile (on the compiled system and on its `.sys`)
         cs = mtkcompile(sys)
         for s in (cs, getfield(cs, :sys))
-            @test HAMILTONIAN_M.hasmetadata(meta(s), Potts.PottsSweepSpec)
-            @test hamiltonian_spec(s) isa Potts.PottsSweepSpec &&
+            @test HAMILTONIAN_M.hasmetadata(meta(s), PottsDynamics.PottsSweepSpec)
+            @test hamiltonian_spec(s) isa PottsDynamics.PottsSweepSpec &&
                 same_terms(hamiltonian_spec(s).hamiltonian, spec.hamiltonian)
         end
         # other keys are untouched: absent unless set, and set out of place as before
-        i = Potts.inner(sys)
+        i = PottsDynamics.inner(sys)
         @test HAMILTONIAN_M.getmetadata(i, OtherKey, :none) === :none &&
             !HAMILTONIAN_M.hasmetadata(i, OtherKey)
         s2 = HAMILTONIAN_M.setmetadata(i, OtherKey, 42)
         @test HAMILTONIAN_M.getmetadata(s2, OtherKey, :none) == 42 &&
-            hamiltonian_spec(s2) isa Potts.PottsSweepSpec
+            hamiltonian_spec(s2) isa PottsDynamics.PottsSweepSpec
     end
 end
 
@@ -499,10 +499,10 @@ end
         base = Ham(; name = :hx)
         ext = extend(Extra(; name = :extra), base)
         spec = hamiltonian_spec(ext)
-        @test spec isa Potts.PottsSweepSpec
+        @test spec isa PottsDynamics.PottsSweepSpec
         # not the base's 3, not the extra's 1
         @test length(spec.hamiltonian) == 4
-        @test same_terms(spec.hamiltonian, Potts.hamiltonian(ext))
+        @test same_terms(spec.hamiltonian, PottsDynamics.hamiltonian(ext))
         @test length(spec.drives) == 1 && length(spec.constraints) == 1
     end
 end
@@ -515,12 +515,12 @@ end
     @testset "hamiltonian metadata M: published models" begin
         @testset "$label" for (label, build, nterms) in MODELS
             sys = build()
-            @test HAMILTONIAN_M.hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec)
+            @test HAMILTONIAN_M.hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)
             spec = hamiltonian_spec(sys)
-            @test spec isa Potts.PottsSweepSpec
-            @test same_terms(spec.hamiltonian, Potts.hamiltonian(sys)) &&
+            @test spec isa PottsDynamics.PottsSweepSpec
+            @test same_terms(spec.hamiltonian, PottsDynamics.hamiltonian(sys)) &&
                 length(spec.hamiltonian) == nterms
-            @test length(spec.drives) == length(Potts.drives(sys))
+            @test length(spec.drives) == length(PottsDynamics.drives(sys))
             @test spec.proposal isa CorePotts.AbstractRelationSpec
         end
         gg = GranerGlazier(; name = :gg)
@@ -569,15 +569,15 @@ end
         simple = HAMILTONIAN_M.mtkcompile(mtk)
         for s in (mtk, simple)
             @test HAMILTONIAN_M.getmetadata(
-                s, isdefined(Potts, :PottsSweepSpec) ? Potts.PottsSweepSpec : OtherKey,
+                s, isdefined(PottsDynamics, :PottsSweepSpec) ? PottsDynamics.PottsSweepSpec : OtherKey,
                 nothing
             ) === nothing
             @test !HAMILTONIAN_M.hasmetadata(
-                s, isdefined(Potts, :PottsSweepSpec) ? Potts.PottsSweepSpec : OtherKey
+                s, isdefined(PottsDynamics, :PottsSweepSpec) ? PottsDynamics.PottsSweepSpec : OtherKey
             )
         end
         @test HAMILTONIAN_M.ODEProblem(simple, [], (0.0, 1.0)) isa
-            Potts.SciMLBase.ODEProblem
+            PottsDynamics.SciMLBase.ODEProblem
     end
 end
 

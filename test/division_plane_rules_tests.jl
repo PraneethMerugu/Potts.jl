@@ -8,8 +8,8 @@
 # alone).
 
 @testsetup module DivisionRulesSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # `normal = o` of a cell vector `o`, or the same plane in another form (`form`)
 @potts_model DRNormal begin
@@ -223,7 +223,7 @@ end
 @testitem "division plane: normal = v of a cell vector (square, hex, 3D)" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # (lattice, the axes of the normals, cells, the daughter's volume)
     cases = (
         ("square", (; dims = (40, 40)), (1, 2), 36, 10),
@@ -269,7 +269,7 @@ end
 @testitem "division plane: normal = v on a hex lattice, in Cartesian coordinates" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     # odd cells: e₁, whose plane in the embedded (Cartesian) coordinates is not an axial
@@ -302,7 +302,7 @@ end
 @testitem "division plane: normal = v of the centroid; zero and tiny normals" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     c₀ = (20.0, 20.0)
@@ -353,7 +353,7 @@ end
 end
 
 @testsetup module DivisionSkipSetup
-using Potts, Test
+using PottsDynamics, Test
 # a division at `when` on `normal = o` with state rules and a daughter kind; with
 # `retry = true` every cell tries to divide from MCS 1 until it has (`tag == 0`), on the
 # normal `(o_1 + [mcs ≥ 3], o_2)`, so a cell with `o = 0` divides at MCS 3, after two
@@ -396,7 +396,7 @@ end
 @testitem "division plane: a zero normal skips the division and its state rules" setup = [
     DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     # o = 0 (c % 3 == 0) or e₁, in Float64 and Float32
@@ -437,7 +437,7 @@ end
 @testitem "division plane: a skipped division divides in a later MCS; one warning" setup = [
     DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     o₁ = [c % 3 == 0 ? 0.0 : 1.0 for c in 1:n]
@@ -467,8 +467,8 @@ end
 @testitem "division plane: a NaN or Inf normal fails the run with a typed error" setup = [
     DivisionPlaneSetup, DivisionRulesSetup, DivisionSkipSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     n = 36
     σ = dp_blocks((40, 40), n)
     @testset "$(nameof(typeof(alg))) ($T), $bad" for alg in SKIP_ALGS,
@@ -506,7 +506,7 @@ end
 @testitem "division plane: a zero cluster normal skips the cluster division" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # P clusters divide on (1, 0); a Q cluster whose root has `fire = 1` divides on
     # the normal o of the root, here 0, so it is skipped. The nuclei N have their own
     # `cells(N)` division on the normal o of the nucleus.
@@ -577,7 +577,7 @@ end
 @testitem "division plane: rules of one domain, a plane and side per kind" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     kinds = [(:A, :B, :C)[1 + (c - 1) % 3] for c in 1:n]
@@ -609,7 +609,7 @@ end
 @testitem "division plane: rules of one kind, the plane of the rule that fired" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     st = dr_rule_state(n)
@@ -654,7 +654,7 @@ end
 @testitem "division plane: cluster rules on the plane of the root's rule" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 16
     σ, kinds, cl = dr_cluster_blocks(n)
     m = 2n
@@ -684,7 +684,7 @@ end
 @testitem "division plane: a cluster plane reads a model-scope variable" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # #201: the plane of a `clusters(…)` rule reads `g(model)`, `normal = (g, 1 - g)`, or
     # the site variable `u` at site 1 (a cell rule's plane reads both)
     n = 16
@@ -725,7 +725,7 @@ end
 @testitem "division plane: refusals of normal = v" setup = [
     DivisionRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     @potts_model DRBad begin
         @structural_parameters what = :components
         @kinds medium A
@@ -757,11 +757,11 @@ end
             (:ref, "cell_alive"),
         )
         sys = DRBad(; name = :b, what)
-        @test_throws Potts.PottsCompileError mtkcompile(sys)
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(sys)
         @test_throws token mtkcompile(sys)
     end
     # construction refusals: `normal` takes one vector of numbers or expressions (an
-    # empty `normal = ()`: `Potts.divide` in `division_plane_tests.jl`)
+    # empty `normal = ()`: `PottsDynamics.divide` in `division_plane_tests.jl`)
     for what in (:scalar, :two)
         @test_throws ArgumentError DRBad(; name = :b, what)
         @test_throws "`normal`" DRBad(; name = :b, what)
@@ -771,8 +771,8 @@ end
 @testitem "division plane rules: warm MCSs allocate nothing more; step! is stable" setup = [
     DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :qa] begin
-    using Potts, JET
-    using Potts: CorePotts
+    using PottsDynamics, JET
+    using PottsDynamics: CorePotts
     n = 36
     σ = dp_blocks((40, 40), n)
     kinds = [(:A, :B, :C)[1 + (c - 1) % 3] for c in 1:n]
@@ -798,7 +798,7 @@ end
             # the division MCS allocates what a fixed plane's does; the other MCSs nothing
             @test bytes == base
             Base.JLOptions().check_bounds == 1 || @test bytes[[1, 3, 4]] == zeros(Int, 3)
-            @test_opt target_modules = (CorePotts, Potts) step!(integ)
+            @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
         end
         # a cluster plane that reads a model-scope variable (#201) allocates what a fixed
         # cluster plane does
@@ -814,14 +814,14 @@ end
         @test integ.stats.lifecycle.divisions == 32
         @test bytes == cbase
         Base.JLOptions().check_bounds == 1 || @test bytes[[1, 3, 4]] == zeros(Int, 3)
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
     end
 end
 
 @testitem "division plane rules on the device (Float32)" setup = [
     GpuSetup, DivisionPlaneSetup, DivisionRulesSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
     n = 36
@@ -879,7 +879,7 @@ end
         o₂ = Float32[c == 5 ? x : 0 for c in 1:n]
         u_bad = (:o_1 => ones(Float32, n), :o_2 => o₂)
         bad = dr_problem(DRNormal(; name = :dr), σ, As; T, u = u_bad)
-        @test_throws Potts.CorePotts.DivisionNormalError solve(
+        @test_throws PottsDynamics.CorePotts.DivisionNormalError solve(
             bad, alg; backend, saveat = 1
         )
     end

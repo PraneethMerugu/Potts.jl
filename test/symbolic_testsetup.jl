@@ -3,8 +3,8 @@
 # generated total energy.
 
 @testsetup module SymbolicSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 isdefined(@__MODULE__, :stat_accept) ||
     include(joinpath(@__DIR__, "shared", "stats_helpers.jl"))
@@ -118,7 +118,7 @@ function selfcheck(prob; n = 300)
                 energy_change(prob, u, prop) -
                     (
                     total_energy(prob, a) - total_energy(prob, u) +
-                        Potts._killing_credit(prob, u, prop, a)
+                        PottsDynamics._killing_credit(prob, u, prop, a)
                 )
             )
         )
@@ -370,17 +370,17 @@ end
 # d₂.
 
 # Components: MTK systems instantiated per cell, advanced by a batched cell ODE kernel.
-using Potts.ModelingToolkitBase: System, @parameters
+using PottsDynamics.ModelingToolkitBase: System, @parameters
 
-const _tc = Potts.t
+const _tc = PottsDynamics.t
 
-Potts.ModelingToolkitBase.@variables y_c(_tc) = 1.0 m_c(_tc) = 0.0
+PottsDynamics.ModelingToolkitBase.@variables y_c(_tc) = 1.0 m_c(_tc) = 0.0
 
 @parameters k_c = 0.3 τ_c = 20.0 r_c = 1.0
 
-@named decay = System([Potts.D(y_c) ~ -k_c * y_c], _tc)
+@named decay = System([PottsDynamics.D(y_c) ~ -k_c * y_c], _tc)
 
-@named clock = System([Potts.D(m_c) ~ r_c / τ_c], _tc)
+@named clock = System([PottsDynamics.D(m_c) ~ r_c / τ_c], _tc)
 
 function component_model()
     @potts_model Decaying begin
@@ -403,11 +403,11 @@ end
 
 @parameters k_nd
 
-@named nodefault = System([Potts.D(y_c) ~ -k_nd * y_c], _tc)
+@named nodefault = System([PottsDynamics.D(y_c) ~ -k_nd * y_c], _tc)
 
 module UserFunctions
-    using Potts
-    using Potts: Symbolics
+    using PottsDynamics
+    using PottsDynamics: Symbolics
     hill(x, K) = x^2 / (K^2 + x^2)
     Symbolics.@register_symbolic hill(x, K)
     @potts_model Hill begin
@@ -564,11 +564,11 @@ end
 # The ring rule is TST's `ConnectivityPreservedP` (Merks reference), not CC3D's local
 # rule, so D-074 leaves it alone: at most one arc (zero included) or exactly two ring cells
 
-Potts.ModelingToolkitBase.@variables drug_c(_tc) = 0.0
+PottsDynamics.ModelingToolkitBase.@variables drug_c(_tc) = 0.0
 
 @parameters drug_k = 0.2 drug_dose = 0.0
 
-@named drug = System([Potts.D(drug_c) ~ drug_dose - drug_k * drug_c], _tc)
+@named drug = System([PottsDynamics.D(drug_c) ~ drug_dose - drug_k * drug_c], _tc)
 
 @potts_model Systemic begin
     @kinds medium A
@@ -673,7 +673,7 @@ function site_selfcheck(prob, rel; n = 400, dH = (u, prop) -> energy_change(prob
             abs(
                 dH(u, prop) - (
                     total_energy(prob, a) - total_energy(prob, u) +
-                        Potts._killing_credit(prob, u, prop, a)
+                        PottsDynamics._killing_credit(prob, u, prop, a)
                 )
             )
         )
@@ -738,7 +738,7 @@ end
 
 # two site terms and an on-copy write both read: each site term sees the written value
 
-# `x′` of a quantity that is not a site/field variable is a Potts error, raised when
+# `x′` of a quantity that is not a site/field variable is a PottsDynamics error, raised when
 # the constructor reads the unbound `x′`; a local named `x′` is ordinary Julia
 
 # ---------------------------------------------------------------------------------------
@@ -794,7 +794,7 @@ function _count_ast(ex, pred)
     return (pred(ex) ? 1 : 0) +
         (ex isa Expr ? sum(a -> _count_ast(a, pred), ex.args; init = 0) : 0)
 end
-_trigger_ast(sys) = Potts.generated_code(sys).lifecycle.trigger
+_trigger_ast(sys) = PottsDynamics.generated_code(sys).lifecycle.trigger
 function _has_modulo_gate(ex, n)
     return _has_ast(
         ex,
@@ -829,7 +829,7 @@ function _has_ruled_divide(sys)
         e -> e isa Expr && e.head === :(->) && e.args[1] isa Expr &&
             e.args[1].head === :tuple &&
             :daughter in e.args[1].args && :rule in e.args[1].args,
-        Potts.generated_code(sys).phases
+        PottsDynamics.generated_code(sys).phases
     )
 end
 
@@ -900,7 +900,7 @@ end
 shift_register_oracle(m) = Float64[c <= m for c in 1:6]
 
 # Array variables: one scalar slot per element, `name₊z_i` (G11)
-Potts.ModelingToolkitBase.@variables dz(_tc)[1:2]::Bool = [false, true]
+PottsDynamics.ModelingToolkitBase.@variables dz(_tc)[1:2]::Bool = [false, true]
 
 @named ring = System([dz[1](_kd) ~ !dz[2](_kd - 1), dz[2](_kd) ~ dz[1](_kd - 1)], _tc)
 
@@ -913,8 +913,8 @@ Potts.ModelingToolkitBase.@variables dz(_tc)[1:2]::Bool = [false, true]
 end
 
 # MTK's compile of a discrete component raises `PottsCompileError` naming the component; an
-# error raised in Potts' own code propagates unchanged.
-Potts.ModelingToolkitBase.@variables k2X(_tc)::Bool = false k2Y(_tc)::Bool = false
+# error raised in PottsDynamics' own code propagates unchanged.
+PottsDynamics.ModelingToolkitBase.@variables k2X(_tc)::Bool = false k2Y(_tc)::Bool = false
 
 # D-083: free slots (capacity > n; kind 1, their own cluster roots) add nothing to H
 
@@ -926,11 +926,11 @@ Potts.ModelingToolkitBase.@variables k2X(_tc)::Bool = false k2Y(_tc)::Bool = fal
 # D-107: textually equal folds over different bound variables in one statement keep
 # a canonical slot numbering (their key carries the variables' names), and integrals of
 # such folds stay distinct and are not hoisted apart from their trackers. A salted
-# `Base.hash` of the Potts operators stands for another package build (inert at salt 0).
+# `Base.hash` of the PottsDynamics operators stands for another package build (inert at salt 0).
 
 const HASH_SALT = Ref{UInt}(0)
 
-for f in (Potts.population, Potts.gather, Potts.value_at, Potts.cell_integral)
+for f in (PottsDynamics.population, PottsDynamics.gather, PottsDynamics.value_at, PottsDynamics.cell_integral)
     @eval function Base.hash(g::typeof($f), h::UInt)
         HASH_SALT[] == 0 && return invoke(hash, Tuple{Function, UInt}, g, h)
         return hash(HASH_SALT[], hash(:hash_salt, h))
@@ -965,7 +965,7 @@ function tie_code(M, solver)
             return x
         end
     end
-    g = Potts.generated_code(M(; name = :x); ode_solver = solver)
+    g = PottsDynamics.generated_code(M(; name = :x); ode_solver = solver)
     return [
         strip!(deepcopy(x)) for k in propertynames(g)
             for x in (
@@ -1083,15 +1083,15 @@ end
 
 const NS_DECAY = Ref{Any}(nothing)
 
-let t = Potts.t
-    Potts.ModelingToolkitBase.@variables y(t) = 1.0
-    Potts.ModelingToolkitBase.@parameters k = 0.1
-    NS_DECAY[] = Potts.ModelingToolkitBase.System([Potts.D(y) ~ -k * y], t; name = :decay)
+let t = PottsDynamics.t
+    PottsDynamics.ModelingToolkitBase.@variables y(t) = 1.0
+    PottsDynamics.ModelingToolkitBase.@parameters k = 0.1
+    NS_DECAY[] = PottsDynamics.ModelingToolkitBase.System([PottsDynamics.D(y) ~ -k * y], t; name = :decay)
 end
 
 struct NsKey end
 
-using Potts.ModelingToolkitBase: Setfield as NsSetfield
+using PottsDynamics.ModelingToolkitBase: Setfield as NsSetfield
 
 # D-188: the copy scope reads `direction[k]`, `position[s][k]` and `mcs`.
 # The acceptance file pins the values on the host hook and the kernel path; here: the

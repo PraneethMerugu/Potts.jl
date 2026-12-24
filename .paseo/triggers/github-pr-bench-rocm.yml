@@ -5,7 +5,7 @@ enabled: true
     connection: praneethmerugu-github
     filters:
       label: bench:ab-rocm
-      repo: PraneethMerugu/Potts.jl
+      repo: PraneethMerugu/PottsDynamics.jl
       from_users:
         - PraneethMerugu
         - 'paseo-potts-bot[bot]'
@@ -73,7 +73,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - PraneethMerugu/Potts.jl
+      - PraneethMerugu/PottsDynamics.jl
     permissions:
       contents: read
       issues: write

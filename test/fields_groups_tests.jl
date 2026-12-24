@@ -6,8 +6,8 @@
         array" begin
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        cvar = only(filter(x -> string(x) in ("c", "c(t)"), Potts.declared_variables(sys)))
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), Potts.declared_variables(sys)))
+        cvar = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
+        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
         prob = PottsProblem(
             sys, op, (0, 2); field_solver = ExplicitEuler(substeps = 2),
             solvers = [uvar => ExplicitEuler(substeps = 3)]
@@ -50,7 +50,7 @@ end
 ] tags = [:potts, :fields] begin
     @testset "fields: the coupling between solver groups is bounded (K-unsafe)" begin
         sys = FdRot(; name = :r)
-        ovar = only(filter(x -> string(x) in ("o", "o(t)"), Potts.declared_variables(sys)))
+        ovar = only(filter(x -> string(x) in ("o", "o(t)"), PottsDynamics.declared_variables(sys)))
         function two(k; n = 1)
             return PottsProblem(
                 sys, [fd_empty((6, 6)); :k => k], (0, 4);
@@ -300,7 +300,7 @@ end
             (:kind__in, :kind, Int32), (:field1__in, :zz, Float64),
             (:field2__in, :aa, Float64), (:domain__in, :dom, Bool),
         ]
-        a, b = Potts._canonical_filled(raw), Potts._canonical_filled(reverse(raw))
+        a, b = PottsDynamics._canonical_filled(raw), PottsDynamics._canonical_filled(reverse(raw))
         # the met order does not matter
         @test a == b
         @test first.(a) == [:kind__in, :field1__in, :field2__in, :domain__in] &&
@@ -315,8 +315,8 @@ end
     FieldsSetup, FieldsGroupsSetup,
 ] tags = [:potts, :fields] begin
     @testset "B FieldGroups equals a model's two groups (FdTwo, σ frozen)" begin
-        LP, Sy, SU, MTKB = Potts.LatticePDE, Potts.Symbolics, Potts.SymbolicUtils,
-            Potts.ModelingToolkitBase
+        LP, Sy, SU, MTKB = PottsDynamics.LatticePDE, PottsDynamics.Symbolics, PottsDynamics.SymbolicUtils,
+            PottsDynamics.ModelingToolkitBase
         sys = FdTwo(; name = :t)
         op = fd_source_op((12, 10))
         σ0 = copy(last(op[1]))
@@ -330,7 +330,7 @@ end
         @test Array(st.ownership) == σ0 && fd_n(integ, 1) == 2 && fd_n(integ, 2) == 3
         # the model's field system in standalone LatticePDE: zero initial values, the time
         # span of 3 MCS
-        pdesys, _ = Potts._field_system(sys; T = Float64)
+        pdesys, _ = PottsDynamics._field_system(sys; T = Float64)
         ivs = pdesys.ivs
         isin(v) = MTKB.isinput(Sy.unwrap(v))
         states = [v for v in pdesys.dvs if !isin(v)]
@@ -492,7 +492,7 @@ end
         @test substep_counts(integ) == [fd_n(integ, 1), fd_n(integ, 2)] == [2, 3]
         @test substep_counts(prob) == [2, 3]
         # one shared function
-        @test Potts.substep_counts === Potts.LatticePDE.substep_counts
+        @test PottsDynamics.substep_counts === PottsDynamics.LatticePDE.substep_counts
         # it follows a parameter write: diffusion 4× raises the automatic part of the count
         p1 = PottsProblem(
             FdClosed(; name = :c), fd_empty((12, 10)), (0, 2);
@@ -517,7 +517,7 @@ end
     FieldsSetup, FieldsGroupsSetup,
 ] tags = [:potts, :fields] begin
     @testset "mtkcompile's GroupSpec is reused (one lower_group call)" begin
-        calls() = Potts._LOWER_GROUP_CALLS[]
+        calls() = PottsDynamics._LOWER_GROUP_CALLS[]
         n0 = calls()
         c = mtkcompile(FdClosed(; name = :c))
         @test calls() == n0 + 1
@@ -700,14 +700,14 @@ end
         not" begin
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), Potts.declared_variables(sys)))
+        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
         prob = PottsProblem(
             sys, op, (0, 2); field_solver = ExplicitEuler(substeps = 2),
             solvers = [uvar => ExplicitEuler(substeps = 3)]
         )
         phs = [ph for ph in prob.f.phases.after_mcs if ph isa CorePotts.FieldPhase]
         cin, uin = (ph.group.spec.inputs for ph in phs)
-        @test all(i -> i isa Potts.LatticeFields.Problems.InputSpec, [cin; uin])
+        @test all(i -> i isa PottsDynamics.LatticeFields.Problems.InputSpec, [cin; uin])
         @test !isempty(cin) && all(i -> i.filled, cin) &&
             any(i -> occursin("kind", i.key), cin)   # `kind == A`
         # c's array
@@ -725,7 +725,7 @@ end
     FieldsSetup, FieldsGroupsSetup,
 ] tags = [:potts, :fields] begin
     @testset "FieldGroups in a model; one canonical text" begin
-        LFP, LP = Potts.LatticeFields.Problems, Potts.LatticePDE
+        LFP, LP = PottsDynamics.LatticeFields.Problems, PottsDynamics.LatticePDE
         function msg(f)
             return try
                 f()
@@ -737,8 +737,8 @@ end
         end
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        cvar = only(filter(x -> string(x) in ("c", "c(t)"), Potts.declared_variables(sys)))
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), Potts.declared_variables(sys)))
+        cvar = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
+        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
         fg = PottsProblem(
             sys,
             op,
@@ -825,8 +825,8 @@ end
         )
         # one canonical text across both routes (byte for byte)
         @test LFP.canonical(ExplicitEuler(substeps = 15, lower_bound = 0.0)) ==
-            Potts._canonical(ExplicitEuler(substeps = 15, lower_bound = 0.0))
-        # the same objects: every algorithm LatticePDE exports is Potts' own
+            PottsDynamics._canonical(ExplicitEuler(substeps = 15, lower_bound = 0.0))
+        # the same objects: every algorithm LatticePDE exports is PottsDynamics' own
         algs = [
             n
                 for n in names(LP)
@@ -834,8 +834,8 @@ end
         ]
         @test Set(algs) ⊇ Set([:ExplicitEuler, :ExplicitMap, :FieldGroups])
         @test all(
-            n -> isdefined(Potts, n) && Base.isexported(Potts, n) &&
-                getfield(Potts, n) === getfield(LP, n),
+            n -> isdefined(PottsDynamics, n) && Base.isexported(PottsDynamics, n) &&
+                getfield(PottsDynamics, n) === getfield(LP, n),
             algs
         )
     end
@@ -843,7 +843,7 @@ end
 
 # the solvers' inner algorithms are the same objects across both routes
 # (`LatticeFields.Solvers`, made public): `LatticePCG` and `LatticeMultigrid` exported,
-# `VCycle` public. Base (1079c4ff): neither Potts nor LatticePDE binds them (`UndefVarError:
+# `VCycle` public. Base (1079c4ff): neither PottsDynamics nor LatticePDE binds them (`UndefVarError:
 # DevicePCG`).
 @testitem "the inner solvers in a model and in B" setup = [
     FieldsSetup,
@@ -852,13 +852,13 @@ end
     :potts, :fields,
 ] begin
     @testset "the inner solvers in a model and in B" begin
-        S, LP = Potts.LatticeFields.Solvers, Potts.LatticePDE
+        S, LP = PottsDynamics.LatticeFields.Solvers, PottsDynamics.LatticePDE
         for n in (:LatticePCG, :LatticeMultigrid)
-            @test getfield(Potts, n) === getfield(LP, n) === getfield(S, n)
-            @test Base.isexported(Potts, n) && Base.isexported(LP, n) && Base.ispublic(S, n)
+            @test getfield(PottsDynamics, n) === getfield(LP, n) === getfield(S, n)
+            @test Base.isexported(PottsDynamics, n) && Base.isexported(LP, n) && Base.ispublic(S, n)
         end
-        @test Potts.VCycle === LP.VCycle === S.VCycle && Base.ispublic(Potts, :VCycle) &&
-            Base.ispublic(LP, :VCycle) && !Base.isexported(Potts, :VCycle)
+        @test PottsDynamics.VCycle === LP.VCycle === S.VCycle && Base.ispublic(PottsDynamics, :VCycle) &&
+            Base.ispublic(LP, :VCycle) && !Base.isexported(PottsDynamics, :VCycle)
         for n in (
                 :CellOperator, :FieldSolver, :steady!, :solve!,
                 :rebuild!, :lift!, :tangent!, :set_coefficients!,
@@ -891,16 +891,16 @@ end
         end
         @test_throws ArgumentError mk(; field_solver = LatticePCG())
         @test solve(mk(; field_solver = ExplicitEuler()), SequentialCPM()).retcode ==
-            Potts.SciMLBase.ReturnCode.Success
+            PottsDynamics.SciMLBase.ReturnCode.Success
         @test_throws ArgumentError mk(; solvers = [:c => LatticeMultigrid()])
         @test solve(mk(; solvers = [:c => ExplicitEuler()]), SequentialCPM()).retcode ==
-            Potts.SciMLBase.ReturnCode.Success
+            PottsDynamics.SciMLBase.ReturnCode.Success
         @test_throws ArgumentError mk(; field_solver = FieldGroups(:c => LatticePCG()))
         @test solve(
             mk(; field_solver = FieldGroups(:c => ExplicitEuler())),
             SequentialCPM()
         ).retcode ==
-            Potts.SciMLBase.ReturnCode.Success
+            PottsDynamics.SciMLBase.ReturnCode.Success
         @test_throws ArgumentError ExplicitEuler(; linsolve = LatticePCG())
     end
 end
@@ -909,7 +909,7 @@ end
     FieldsSetup, FieldsGroupsSetup,
 ] tags = [:potts, :fields] begin
     @testset "a model reads the status word (host: after every window)" begin
-        RC = Potts.SciMLBase.ReturnCode
+        RC = PottsDynamics.SciMLBase.ReturnCode
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
         prob(alg) = PottsProblem(sys, op, (0, 6); field_solver = alg)

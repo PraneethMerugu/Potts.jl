@@ -4,8 +4,8 @@
 # model with the constants divided out by hand, from their closed forms.
 
 @testsetup module PerLengthSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # closed forms on the square lattice: (2/π) Σ ‖o‖ over half the offsets
 const C1 = 4 / π                    # NeighborOrder(1)
@@ -164,7 +164,7 @@ end
 # spliced into the lattice
 function pl_eval_model(body::Expr; spacing = nothing)
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     sp = spacing === nothing ? () : (Expr(:kw, :spacing, spacing),)
     lat = :(
         Lattice((12, 12); boundary = Closed(), neighborhood = NeighborOrder(2), $(sp...))
@@ -202,8 +202,8 @@ end
 @testitem "per_length scale: closed forms of the Magno constants" tags = [
     :potts, :per_length,
 ] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     @testset "per_length scale: closed forms of the Magno constants" begin
         sq = Lattice((16, 16))
         s(spec, l = sq) = CorePotts.per_length_scale(spec, l)
@@ -242,8 +242,8 @@ end
 @testitem "per_length scale: Morpheus's tables, orders 1–8" tags = [
     :potts, :per_length,
 ] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     @testset "per_length scale: Morpheus's tables, orders 1–8" begin
         # `CPMShape::BoundaryLengthScaling`, Morpheus core/cpm_shape.cpp on branch `main`
         # (AUTHORING §12.9); printed to 4 significant figures, matched within 0.042 %
@@ -310,7 +310,7 @@ end
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
         @test occursin("per_length", sprint(showerror, err))
         # a 1D lattice has no boundary length for surface
         @potts_model PLLine begin
@@ -319,8 +319,8 @@ end
             @energy cells(A) => (surface(; per_length = true) - 2.0)^2
             @sweep Metropolis(; temperature = 1.0)
         end
-        @test_throws Potts.PottsCompileError mtkcompile(PLLine(; name = :l))
-        @test_throws ArgumentError Potts._surface(1, 2)
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(PLLine(; name = :l))
+        @test_throws ArgumentError PottsDynamics._surface(1, 2)
         # a pair count has no per-length form, keyword-only or with a relation
         for iter in (:(contacts(; per_length = true)), :(contacts(vn; per_length = true)))
             for body in (
@@ -372,7 +372,7 @@ end
         @test all(p -> total_energy(p) isa Float32, probs)
         @test isapprox(total_energy(probs[1]), total_energy(probs[2]); rtol = 1.0e-5)
         sols = [solve(p, CheckerboardCPM()) for p in probs]
-        @test all(Potts.SciMLBase.successful_retcode, sols)
+        @test all(PottsDynamics.SciMLBase.successful_retcode, sols)
         # the constants fold to the same Float32 model: one seed, one trajectory
         @test Array(sols[1].u[end].ownership) == Array(sols[2].u[end].ownership)
     end
@@ -394,7 +394,7 @@ end
         @test H(pl_eval_model(body; spacing = :((2.0, 2.0)))) ≈ H(pl_eval_model(body))
         # anisotropic spacing has no single lattice-unit length: refused (D-292)
         err = pl_error(() -> mtkcompile(pl_eval_model(body; spacing = :((1.0, 3.0)))))
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
         @test occursin("isotropic", sprint(showerror, err))
     end
 end

@@ -3,11 +3,11 @@
 # resolved at expansion, layouts against a model, programmatic classes.
 
 @testsetup module KindClassTests
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
-using Potts, Test
+using PottsDynamics, Test
 
 """The message of the exception `f()` throws (unwrapping a macro expansion's `LoadError`),
 or `nothing` if it throws none."""
@@ -86,7 +86,7 @@ end
                 end
             ), :KCIn
         ) === nothing
-        g = Potts.KindClass(:g, [1, 3])
+        g = PottsDynamics.KindClass(:g, [1, 3])
         @test 3 in g && !(2 in g) && collect(g) == [1, 3]
     end
 end
@@ -174,15 +174,15 @@ end
             ), "kind class `sprout`", "`endothelial`"
         )
         s = KCExt(; name = :m)
-        @test [(g.name, g.kinds) for g in Potts._p(s, :kind_classes)] ==
+        @test [(g.name, g.kinds) for g in PottsDynamics._p(s, :kind_classes)] ==
             [(:endothelial, [2, 3]), (:sprout, [2, 3, 4])]
         @potts_model KCExtOnlyClass begin
             @extend tip, stalk = base = KCBase()
             @kinds pair = (tip, stalk)           # no kind lines: the kinds are the base's
         end
         s = KCExtOnlyClass(; name = :m)
-        @test Potts._p(s, :kinds) == [:medium, :fluid, :tip, :stalk]
-        @test [(g.name, g.kinds) for g in Potts._p(s, :kind_classes)] ==
+        @test PottsDynamics._p(s, :kinds) == [:medium, :fluid, :tip, :stalk]
+        @test [(g.name, g.kinds) for g in PottsDynamics._p(s, :kind_classes)] ==
             [(:endothelial, [2, 3]), (:pair, [2, 3])]
     end
 end
@@ -216,7 +216,7 @@ end
 ] tags = [
     :potts, :kind_classes,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "kind classes: layouts against a model take kinds" begin
         sys = KCBase(; name = :m)
         tiles = Tiling((3, 3); kinds = [:tip, :stalk])
@@ -277,24 +277,24 @@ end
             return kc_error(
                 () -> PottsSystem(;
                     name = nameof(s), (
-                        f => Potts._p(s, f)
-                            for f in fieldnames(Potts.PottsPart)
+                        f => PottsDynamics._p(s, f)
+                            for f in fieldnames(PottsDynamics.PottsPart)
                     )...,
                     kind_classes = classes
                 )
             )
         end
-        @test with([Potts.KindClass(:ok, [1, 3])]) === nothing
-        @test has(with([Potts.KindClass(:volume, [1])]), "kind class `volume`", "built-in")
-        @test has(with([Potts.KindClass(:a, [1])]), "reserved")
+        @test with([PottsDynamics.KindClass(:ok, [1, 3])]) === nothing
+        @test has(with([PottsDynamics.KindClass(:volume, [1])]), "kind class `volume`", "built-in")
+        @test has(with([PottsDynamics.KindClass(:a, [1])]), "reserved")
         # a kind's name
-        @test has(with([Potts.KindClass(:tip, [1])]), "tip")
-        @test has(with([Potts.KindClass(:g, [0])]), "kind class `g`", "not a cell kind")
-        @test has(with([Potts.KindClass(:g, [4])]), "kind class `g`", "not a cell kind")
-        @test has(with([Potts.KindClass(:g, Int[])]), "empty")
-        @test has(with([Potts.KindClass(:g, [1, 1])]), "twice")
+        @test has(with([PottsDynamics.KindClass(:tip, [1])]), "tip")
+        @test has(with([PottsDynamics.KindClass(:g, [0])]), "kind class `g`", "not a cell kind")
+        @test has(with([PottsDynamics.KindClass(:g, [4])]), "kind class `g`", "not a cell kind")
+        @test has(with([PottsDynamics.KindClass(:g, Int[])]), "empty")
+        @test has(with([PottsDynamics.KindClass(:g, [1, 1])]), "twice")
         @test has(
-            with([Potts.KindClass(:g, [1]), Potts.KindClass(:g, [2])]),
+            with([PottsDynamics.KindClass(:g, [1]), PottsDynamics.KindClass(:g, [2])]),
             "declared twice"
         )
     end

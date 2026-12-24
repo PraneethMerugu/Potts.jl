@@ -1,6 +1,6 @@
 # Fields. A model's field equations `D(c) ~ rate` and their
-# conditions, from its coupled PDESystems (`@fields`, `Potts.couple`, `compose`), are a
-# ModelingToolkitBase `PDESystem` (`Potts.fields(csys)`) over
+# conditions, from its coupled PDESystems (`@fields`, `PottsDynamics.couple`, `compose`), are a
+# ModelingToolkitBase `PDESystem` (`PottsDynamics.fields(csys)`) over
 # the lattice's coordinates; LatticePDE discretizes it into a LatticeFields program and
 # `CorePotts.FieldPhase` runs the program's step plan inside the MCS.
 #
@@ -23,7 +23,7 @@ const _FIELD_X = Tuple(
 )
 # the lattice coordinates `x`, `y`, `z`, the spatial variables of the fields'
 # PDESystem: a model body binds them (an `@fields` binding may read them), and
-# `Potts.Fields` exports them. A model that declares a quantity of one of these names keeps
+# `PottsDynamics.Fields` exports them. A model that declares a quantity of one of these names keeps
 # its own.
 const FIELD_NAMES = (;
     x = Symbolics.wrap(_FIELD_X[1]),
@@ -239,7 +239,7 @@ function _field_term(x, cv)
         )
     elseif f === value_at && info(a[1]) !== nothing && info(a[1]).role === :kindtable &&
             length(a) == 2
-        # Potts kind tables include the medium at entry 1 (kind 0); the lattice table is
+        # PottsDynamics kind tables include the medium at entry 1 (kind 0); the lattice table is
         # 1-based
         push!(cv.params, _unwrap(a[1]))
         return _unwrap(
@@ -1075,7 +1075,7 @@ const _LOWER_GROUP_CALLS = Threads.Atomic{Int}(0)
     _lower_field_group(sys, names, T; known) -> NamedTuple
 
 The field group of the fields `names` of model `sys` in state type `T`, lowered once by
-`LatticePDE.lower_group` to its `GroupSpec` (`spec`), with what `Potts` binds: the
+`LatticePDE.lower_group` to its `GroupSpec` (`spec`), with what `PottsDynamics` binds: the
 parameter names of its slots (`params`), its tables by id (`tables`) and the generated
 inputs (`filled`, to print a term in the model's words). The fields of other groups are
 inputs of the group, read from their arrays (`_field_system`).
@@ -1142,7 +1142,7 @@ function _field_group_spec(c::CompiledPottsSystem, names::Vector{Symbol}, T::Typ
 end
 
 # The substep rule of a group is LatticeFields' one policy (`Problems.GroupSubsteps`: the
-# count, the refusals, the warnings and the coupling between groups). `Potts` gives
+# count, the refusals, the warnings and the coupling between groups). `PottsDynamics` gives
 # its words (`_PottsTexts`): the fields of the group, its route (`PottsProblem`
 # `field_solver`, the MCS as the window) and its terms in the model's words (`_user_text`).
 # A warning is given once per group, term and cause in a session (the group's fingerprint
@@ -1471,7 +1471,7 @@ function _user_text(term::AbstractString, cv)
         out = replace(out, Regex(string(name) * raw"\(t(, [xyz])*\)") => user)
     end
     # the model's `÷`
-    out = replace(out, r"Potts\._intdiv\(([^,()]+), ([^()]+)\)" => s"(\1 ÷ \2)")
+    out = replace(out, r"PottsDynamics\._intdiv\(([^,()]+), ([^()]+)\)" => s"(\1 ÷ \2)")
     # `laplacian(c)`, `value_at(δ, …)`, `[ux, uy]` as written
     out = LatticePDE.as_written(replace(out, "LatticePDE." => ""))
     # the clock's step index
@@ -1591,7 +1591,7 @@ function _field_groups(c::CompiledPottsSystem, T::Type, spec::SolverSpec)
             )
             continue
         end
-        # the substep rule: LatticeFields' policy phrased for Potts; with
+        # the substep rule: LatticeFields' policy phrased for PottsDynamics; with
         # several groups, the coupling of this group to the others at the whole system's
         # parameters, mapped by name (a parameter the group does not read is `NaN`: no cross
         # coefficient of its rows reads it; the read graph is the structure, so it needs no
@@ -1848,7 +1848,7 @@ end
 
 # The fields of a problem with a `discretization` other than the fused lattice one: the fill
 # phase (the CPM inputs into their site arrays), then one host phase that steps the problem
-# `discretize(Potts.fields(model), discretization; inputs)` over each MCS window with
+# `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS window with
 # `field_solver`, from the fields' site arrays and back
 function _discretized_phases(c::CompiledPottsSystem, T, spec::SolverSpec)
     sys = getfield(c, :sys)
@@ -1931,7 +1931,7 @@ function _discretized_refusal(ph::_DiscretizedFields, what)
     return ArgumentError(
         string(
             "`discretization = ", repr(ph.disc), "`: ", what,
-            ". The contract: `discretize(Potts.fields(model), d; ",
+            ". The contract: `discretize(PottsDynamics.fields(model), d; ",
             "inputs = [name => array, …])` returns a problem whose integrator reads and \
                 writes each field by name as a vector ",
             "of the lattice's sites in column-major order (`getu`, `setu`) and sets each \

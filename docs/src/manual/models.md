@@ -34,7 +34,7 @@ block are ordinary Julia, evaluated when the model is built; use them for helper
 ## Building a model
 
 ```@example models
-using Potts
+using PottsDynamics
 
 @potts_model Blobs begin
     @structural_parameters begin
@@ -62,7 +62,7 @@ arguments change structural parameters and parameter defaults:
 
 ```@example models
 big = Blobs(; name = :big, n = 80, V₀ = 50.0)
-Potts.lattice(big).dims
+PottsDynamics.lattice(big).dims
 ```
 
 **Structural parameters** are fixed when the model is built: they size the lattice or
@@ -129,13 +129,13 @@ end
 
 ## Inspecting a model
 
-Printing a model lists its parts. `Potts.declared_parameters(sys)` and
-`Potts.declared_variables(sys)` return the declared symbols, and `Potts.lookup(sys, :λ)` finds a quantity by name.
-`generated_code(sys)` returns the code Potts generates (the energy change of a copy,
+Printing a model lists its parts. `PottsDynamics.declared_parameters(sys)` and
+`PottsDynamics.declared_variables(sys)` return the declared symbols, and `PottsDynamics.lookup(sys, :λ)` finds a quantity by name.
+`generated_code(sys)` returns the code PottsDynamics generates (the energy change of a copy,
 updates, and so on) as Julia expressions, for the curious.
 
 ```@example models
-Potts.declared_parameters(sticky)
+PottsDynamics.declared_parameters(sticky)
 ```
 
 ## Description and metadata
@@ -161,7 +161,7 @@ struct Source end      # a metadata key is a type
 end
 
 @named described = Described()
-MTK = Potts.ModelingToolkitBase
+MTK = PottsDynamics.ModelingToolkitBase
 (MTK.description(described), MTK.getmetadata(described, Source, nothing))
 ```
 

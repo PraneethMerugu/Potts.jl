@@ -2,12 +2,12 @@
 # `gpu_acceptance_tests.jl`).
 
 @testsetup module GpuSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using PottsModels: PottsModels, OpenVTGrowingMonolayer, openvt_monolayer_state
 using OrdinaryDiffEqTsit5: Tsit5
-using Potts.ModelingToolkitBase: ShiftIndex, Clock
+using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock
 using StableRNGs: StableRNG
 using Statistics: mean, var
 

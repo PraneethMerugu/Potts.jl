@@ -67,7 +67,7 @@
 @testsetup module EulerTrackerSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Geometry (index space). Hex: axial offsets, listed in cyclic order round the site.
 const HEX = ((1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1))
@@ -978,7 +978,7 @@ end
                 ); T
             )
             u = prob.u0
-            ctx = Potts._host_ctx(prob)
+            ctx = PottsDynamics._host_ctx(prob)
             tol = T === Float64 ? 0.0 : 1.0e-3
             @test isapprox(
                 total_energy(prob, u), euler_energy(σ, geom; periodic);
@@ -1076,10 +1076,10 @@ end
         # drive is an ArgumentError
         @test euler_build(build_case(sqlat, :(@energy cells => surface)), σ) === nothing
         @test euler_build(build_case(sqlat, :(@drive copy => volume)), σ) isa
-            Potts.PottsCompileError
+            PottsDynamics.PottsCompileError
         # a bare `euler` in a drive is a PottsCompileError (index it, as `volume`)
         e = euler_build(build_case(sqlat, :(@drive copy => euler)), σ)
-        @test e isa Potts.PottsCompileError && occursin("euler", msg(e))
+        @test e isa PottsDynamics.PottsCompileError && occursin("euler", msg(e))
     end
 end
 

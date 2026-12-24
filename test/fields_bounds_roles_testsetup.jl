@@ -1,8 +1,8 @@
 @testsetup module FieldsBoundsRolesSetup
-using Potts, Test
+using PottsDynamics, Test
 
 module FbrPDE
-    using Potts
+    using PottsDynamics
     include(joinpath(@__DIR__, "shared", "field_pde.jl"))
     using .FieldPDE
     @variables c(..) u(..) K(..)

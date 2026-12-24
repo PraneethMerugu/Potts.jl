@@ -1,19 +1,19 @@
-# Potts.jl — Agent Working Rules
+# PottsDynamics.jl — Agent Working Rules
 
-Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-403` in [DECISIONS.md](docs/design/DECISIONS.md)). Read [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md) at the start of every session.
+Design lives in `docs/design/` (read [AUTONOMY.md](docs/design/AUTONOMY.md) first; [ROADMAP.md](docs/design/ROADMAP.md) holds milestones; [DECISIONS-INDEX.md](docs/design/DECISIONS-INDEX.md) indexes `D-001`–`D-411` in [DECISIONS.md](docs/design/DECISIONS.md)). Read [docs/agent-memory/MEMORY.md](docs/agent-memory/MEMORY.md) at the start of every session.
 
 ## Layout and Environments
 
 One Julia ≥ 1.13 workspace (`julia = "1.12 - 1.13"`): root [Project.toml](Project.toml) lists every package and test project under `[workspace]` with one gitignored `Manifest.toml`. Never add a `Manifest.toml` or nested `[workspace]` anywhere else.
 
-- `src/` — `Potts` (`ModelingToolkitBase` W-lite symbolic layer, lowering, codegen)
+- `src/` — `PottsDynamics` (`ModelingToolkitBase` W-lite symbolic layer, lowering, codegen)
 - `lib/CorePotts` — numerical solvers, lockless checkerboard, lifecycle pipeline (no Symbolics)
 - `lib/LatticeFields` — field grids, KA stencil executor, coarse folds
 - `lib/LatticePDE` — MTK `PDESystem` discretizer and explicit/implicit/steady solvers
 - `lib/CorePotts/ext/CorePottsMakieExt.jl`, `lib/LatticeFields/ext/LatticeFieldsMakieExt.jl` — plotting recipes, loaded with a Makie backend
-- `lib/PottsModels` — published paper models (`using Potts` only)
+- `lib/PottsModels` — published paper models (`using PottsDynamics` only)
 
-Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|LatticeFields|LatticePDE|PottsModels|Potts|Makie` (`POTTS_GPU=rocm`), or `julia --project=lib/<Pkg>/test lib/<Pkg>/test/runtests.jl`.
+Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|LatticeFields|LatticePDE|PottsModels|PottsDynamics|Makie` (`POTTS_GPU=rocm`), or `julia --project=lib/<Pkg>/test lib/<Pkg>/test/runtests.jl`.
 
 **Gitignored files:** `rg` and `grep_code` skip `.gitignore`d paths. Read `docs/references/`, `docs/src/status.md`, and `docs/design/research/author-questions/` explicitly when needed.
 
@@ -40,5 +40,5 @@ Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|Lattice
 ## Docs, Git & Ecosystem Context
 
 - Follow [STYLE.md](docs/design/STYLE.md) (American spelling, STE rules, glossary).
-- Repo is `PraneethMerugu/Potts.jl` targeting **`main`**. Never force-push (`D-025`). Never commit `docs/references/` or `docs/design/research/author-questions/`.
+- Repo is `PraneethMerugu/PottsDynamics.jl` targeting **`main`**. Never force-push (`D-025`). Never commit `docs/references/` or `docs/design/research/author-questions/`.
 - Ecosystem reference outside this repo: `~/PottsEcosystem/AGENTS.md`.

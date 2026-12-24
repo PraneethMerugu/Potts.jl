@@ -50,7 +50,7 @@ The value is a vector `I[2]`, with `I = site_index_type` of the lattice. Its ent
 
 The pass counts its deferred slot events and its waits in its own Int64 counters; every
 host read point adds them to `stats.lifecycle` (`conversions_deferred`,
-`conversions_waited`). Potts reports the totals once per solve.
+`conversions_waited`). PottsDynamics reports the totals once per solve.
 """
 const CONVERT_FLAGS = Symbol("#cv_flag")
 const _FLAG_CONVERTED = 1
@@ -113,7 +113,7 @@ end
 
 Construct one site conversion pass, a phase of the MCS order.
 
-Potts generates a `ConvertPass` from a `@convert_sites` block. The pass runs as
+PottsDynamics generates a `ConvertPass` from a `@convert_sites` block. The pass runs as
 `phase(st, p, ctx, key, mcs, backend)`. It needs the scratch of
 [`convert_scratch`](@ref) in the state and the moment trackers. It makes no host round
 trip on a device.

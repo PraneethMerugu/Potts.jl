@@ -16,7 +16,7 @@
 # newest 50 runs is missed. That is rare: such a run usually waits behind an in-progress
 # run of its concurrency group, which the first call counts. If gh fails (no network, no
 # auth, rate limit), it says so on stderr and only the Runner.Worker check counts.
-CI_REPO=${POTTS_CI_REPO:-PraneethMerugu/Potts.jl}
+CI_REPO=${POTTS_CI_REPO:-PraneethMerugu/PottsDynamics.jl}
 CI_PC_WORKFLOWS=${POTTS_CI_PC_WORKFLOWS:-"ci.yml docs.yml determinism-nightly.yml compat-1.12.yml check-bounds-weekly.yml cache-warm.yml compathelper.yml main-sync.yml"}
 ci_busy() {
     pgrep -x Runner.Worker > /dev/null && return 0

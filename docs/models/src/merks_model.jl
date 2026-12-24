@@ -2,12 +2,12 @@
 # each `#> name` marker, up to the next marker or `#<`) and then runs the whole file;
 # lib/PottsModels/test/tutorial_models_tests.jl checks that it compiles to the same problem
 # as `PottsModels.MerksVasculogenesis`.
-using Potts.Fields: PDESystem, Differential, @variables, @parameters, laplacian,
+using PottsDynamics.Fields: PDESystem, Differential, @variables, @parameters, laplacian,
     lattice_domain
 
 #> equation
 function chemoattractant(lattice)
-    t = Potts.t
+    t = PottsDynamics.t
     @parameters x y Dc = 0.75 σc = 5.4e-3 δc = 5.4e-3
     @variables c(..) cell(..)::Bool [input = true] ecm(..)::Bool [input = true]
     C = c(t, x, y)

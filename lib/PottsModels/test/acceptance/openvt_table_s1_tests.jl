@@ -7,7 +7,7 @@
 # ── Surface fixed here
 # ─────────────────────────────────────────────────────────────────────
 #
-# G1 (Potts DSL, general; not model-named): a CELL-SCOPE CONTACT FOLD.
+# G1 (PottsDynamics DSL, general; not model-named): a CELL-SCOPE CONTACT FOLD.
 #   In cell scope (`@before_mcs`/`@after_mcs` cell updates, division `when`, cell
 #   `@observed`), `count(pred for _ in contacts)` is the number of contact pairs (s, s′) of
 #   the cell: s a site of the cell, s′ ∈ R(s) inside the lattice (wrapping on periodic
@@ -26,7 +26,7 @@
 #   3") is f = count(neighbor_kind == medium for _ in contacts) / count(true for _ in
 #   contacts) on Moore(1).
 #
-# G2 (Potts DSL, general):
+# G2 (PottsDynamics DSL, general):
 #   `randn()`: a standard normal draw with `rand()`'s contract (vocabulary.jl:299): its
 #   own counter-based stream per occurrence, fresh per MCS and per cell, available in
 #   updates, equations, division conditions and rules; a draw depends only on (seed, MCS,
@@ -117,10 +117,10 @@
 
 @testsetup module OpenVTTableS1Setup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using Statistics: mean, var, std, cor
-using Potts: SciMLBase
+using PottsDynamics: SciMLBase
 const ReturnCode = SciMLBase.ReturnCode
 const ON_DEVICE = PottsDevices.on_device()
 const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM())
@@ -730,9 +730,9 @@ end
             :openvt_reference_state in names(PottsModels)
         if monolayer_sys() !== nothing
             sys = PottsModels.OpenVTReferenceMonolayer(; name = :default)
-            lat = Potts.lattice(sys)
+            lat = PottsDynamics.lattice(sys)
             @test lat.dims == (1400, 1400)
-            @test !Potts.isperiodic(lat, 1) && !Potts.isperiodic(lat, 2)
+            @test !PottsDynamics.isperiodic(lat, 1) && !PottsDynamics.isperiodic(lat, 2)
             prob = monolayer_prob(; tspan = (0, 1))
             @test (par(prob, :A₀), par(prob, :λ), par(prob, :T)) == (50.0, 2.0, 20.0)
             # Table S1, C16

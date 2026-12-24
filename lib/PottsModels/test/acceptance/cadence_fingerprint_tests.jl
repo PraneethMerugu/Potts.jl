@@ -53,8 +53,8 @@
 
 @testsetup module CadenceFingerprintSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters
 # ---------------------------------------------------------------------------------------
 # Fixtures: discrete components on clocks
 
@@ -62,13 +62,13 @@ using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @paramet
 const SYSTEM = Ref{Any}(nothing)
 """A per-tick counter `n(k) = n(k − 1) + 1` on ShiftIndex `k`."""
 function tick_counter(k)
-    t = Potts.t
+    t = PottsDynamics.t
     @variables n(t) = 0.0
     return System([n(k) ~ n(k - 1) + 1.0], t; name = :ctr)
 end
 """The three-node network (`boolean_network` of boolean_network_tests.jl, unordered)."""
 function tick_network(k)
-    t = Potts.t
+    t = PottsDynamics.t
     @variables A(t)::Bool = false B(t)::Bool = false C(t)::Bool = false
     @parameters wnt::Bool = false
     return System(
@@ -125,7 +125,7 @@ end
 const TICK_OP = [ownership => sigma(), kind => [:host, :host]]
 problem(sys; tspan = (0, 12), kw...) = PottsProblem(sys, TICK_OP, tspan; kw...)
 tick_fp(sys; kw...) = problem(sys; kw...).f.fingerprint
-const TICK_T = Potts.t
+const TICK_T = PottsDynamics.t
 # label => (clock, mcs_duration, resolved (every, offset) per D-077: after MCS m when
 # (m + 1 − offset) % every == 0)
 const CLOCKS = [

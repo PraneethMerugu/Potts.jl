@@ -11,7 +11,7 @@
 #   2-3   2-3,18-19      PottsModels shard 2/3  (julia -t 4)
 #   4-5   4-5,20-21      PottsModels shard 3/3  (julia -t 4)
 #   6-7   6-7,22-23      GPU group (ROCm, GROUP=GPU)
-#   8-9   8-9,24-25      Potts
+#   8-9   8-9,24-25      PottsDynamics
 #   10-11 10-11,26-27    LatticeFields, LatticePDE, CorePotts, Makie, then Multithreaded (-t 4)
 #
 # Every process writes its own log. The script waits for all of them, prints each log in a
@@ -48,10 +48,10 @@ for k in 1 2 3; do
         "$JULIA" -t 4 --project=test test/runtests.jl
 done
 launch GPU 6-7,22-23 env GROUP=GPU POTTS_GPU=rocm "$JULIA" --project=test test/runtests.jl
-launch Potts 8-9,24-25 env GROUP=Potts "$JULIA" ${COV_FLAG:+"$COV_FLAG"} --project=test test/runtests.jl
+launch PottsDynamics 8-9,24-25 env GROUP=PottsDynamics "$JULIA" ${COV_FLAG:+"$COV_FLAG"} --project=test test/runtests.jl
 budget_secs() {
     case "$1" in
-        Potts) echo 1800 ;;
+        PottsDynamics) echo 1800 ;;
         PottsModels-*|LatticePDE) echo 1200 ;;
         LatticeFields|CorePotts|Makie) echo 300 ;;
         *) echo 0 ;;

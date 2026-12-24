@@ -3,8 +3,8 @@
 # of D-256; amended under D-260).
 #
 # A `PottsSystem` is an MTK `AbstractSystem` that wraps a complete, flattened
-# ModelingToolkitBase `System` (`Potts.inner(sys)`), a field `PDESystem` or `nothing`
-# (`Potts.fields(sys)`) and the Potts payload. MTK's accessors, the metadata and `sys.x` are
+# ModelingToolkitBase `System` (`PottsDynamics.inner(sys)`), a field `PDESystem` or `nothing`
+# (`PottsDynamics.fields(sys)`) and the Potts payload. MTK's accessors, the metadata and `sys.x` are
 # the inner System's; a model is complete (`complete` returns it); MTK's `extend` merges two
 # Potts models, MTK's `compose` adds components and `rename` renames; `toggle_namespacing`
 # is refused.
@@ -14,36 +14,36 @@
 #     `inner`, `fields`, `part`; the inner System is complete and flat and carries the model
 #     name. The keyword constructor takes `checks` (default true): `checks = false` skips
 #     the construction checks (a reserved kind name `a` is accepted), `checks = true` runs
-#     them; both rebuild a model with the same fingerprint, and so does `Potts.wrap_system`.
+#     them; both rebuild a model with the same fingerprint, and so does `PottsDynamics.wrap_system`.
 #     MTK's `T(fields...; checks)` rebuild renames the model (MTK's `@set sys.name`).
-#  A. Accessors (ModelingToolkitBase's generic functions), checked against Potts' own lists:
+#  A. Accessors (ModelingToolkitBase's generic functions), checked against PottsDynamics' own lists:
 #     `equations` (the `@equations` as written, plus each component's equations flattened,
-#     `dc₊y`), `unknowns` (`Potts.declared_variables(sys)` in declaration order, plus each
+#     `dc₊y`), `unknowns` (`PottsDynamics.declared_variables(sys)` in declaration order, plus each
 #     component's unknowns, a discrete component's nodes among them; never the lattice
 #     ownership, kinds or built-in cell properties; the compiled model's PottsSystem lists
-#     the same names once), `parameters` (`Potts.declared_parameters(sys)`, plus each
+#     the same names once), `parameters` (`PottsDynamics.declared_parameters(sys)`, plus each
 #     component's), `observed` (one `name ~ expr` per `@observed` quantity; `observe(prob,
 #     lhs) == observe(prob, rhs)`), `nameof`. The sweep payload is the inner System's
 #     metadata; MTK's metadata functions on the container read and set it. The `PottsSystem`
-#     docstring names the accessors and `Potts.inner`.
+#     docstring names the accessors and `PottsDynamics.inner`.
 #  N. `sys.x` is MTK's `getproperty` on the complete inner System: the declared symbol
 #     itself for parameters, variables of each scope, `@observed` names and names merged by
 #     `@extend` (one and two levels); `sys.dc.y` is the flattened component quantity `dc₊y`;
 #     an undeclared name is an `ArgumentError`. MTK's namespaced view
-#     (`toggle_namespacing(Potts.inner(sys), true).λ`, `pr₊λ`) and the plain symbol both key
+#     (`toggle_namespacing(PottsDynamics.inner(sys), true).λ`, `pr₊λ`) and the plain symbol both key
 #     the operating point of `PottsProblem`.
-#  C. MTK's `extend` merges two models; `show` is Potts' (text/plain starts with
+#  C. MTK's `extend` merges two models; `show` is PottsDynamics' (text/plain starts with
 #     "PottsSystem <name>", names the kinds and the inner System; the two-argument form does
 #     not throw); MTK's `complete` returns the model, `toggle_namespacing` is an
 #     `ArgumentError`, and `iscomplete(sys)` is true, as for the inner System.
-#     `Potts.lattice(sys)` (public, not exported; D-137 rule 6) returns the lattice.
+#     `PottsDynamics.lattice(sys)` (public, not exported; D-137 rule 6) returns the lattice.
 #  E. MTK's `compose` adds an MTK System to a PottsSystem; a Potts model with CPM statements
 #     as a component, or a PottsSystem inside a plain System, is an `ArgumentError` (no
 #     recursion, no build); `ODEProblem`/`JumpProblem` (plain and `{iip}`) on a PottsSystem
 #     or a compiled one are `ArgumentError`s naming `PottsProblem`; MTK's `extend` between a
 #     PottsSystem and a plain `System` is an `ArgumentError` naming `extend` and
 #     `@components` either way (D-039).
-#  Q. Aqua ambiguities and piracy on Potts are clean.
+#  Q. Aqua ambiguities and piracy on PottsDynamics are clean.
 #  G. A source scan: no property read `<x>sys.<field>`, `base.<field>`, `$bname.<field>`
 #     (and per file `b.`, `m.`, `s.`, see RECEIVERS) of a PottsSystem or PottsPart field
 #     name in src/ or ext/ outside comments.
@@ -54,13 +54,13 @@
 @testsetup module AbstractSystemSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Aqua: Aqua
-const SYSTEM_M = Potts.ModelingToolkitBase
-const SII = Potts.SymbolicIndexingInterface
+const SYSTEM_M = PottsDynamics.ModelingToolkitBase
+const SII = PottsDynamics.SymbolicIndexingInterface
 system_name(x) = SII.getname(x)
 system_names(xs) = Symbol[system_name(x) for x in xs]
-named(xs, n) = only(filter(x -> Potts.info(x).name === n, collect(xs)))
+named(xs, n) = only(filter(x -> PottsDynamics.info(x).name === n, collect(xs)))
 # ---------------------------------------------------------------------------------------
 # Fixtures
 system_two(dims, a, b) = (s = zeros(Int32, dims); s[a...] .= 1; s[b...] .= 2; s)
@@ -102,16 +102,16 @@ end
 const DECAY = Ref{Any}(nothing)
 const CLOCK = Ref{Any}(nothing)
 function system_decay()
-    t = Potts.t
+    t = PottsDynamics.t
     SYSTEM_M.@variables y(t) = 1.0
     SYSTEM_M.@parameters k = 0.1
-    return SYSTEM_M.System([Potts.D(y) ~ -k * y], t; name = :decay)
+    return SYSTEM_M.System([PottsDynamics.D(y) ~ -k * y], t; name = :decay)
 end
 function system_clock()
-    t = Potts.t
+    t = PottsDynamics.t
     SYSTEM_M.@variables m(t) = 0.0
     SYSTEM_M.@parameters τ = 20.0
-    return SYSTEM_M.System([Potts.D(m) ~ 1.0 / τ], t; name = :clock)
+    return SYSTEM_M.System([PottsDynamics.D(m) ~ 1.0 / τ], t; name = :clock)
 end
 DECAY[] = system_decay()
 CLOCK[] = system_clock()
@@ -129,7 +129,7 @@ end
 # a discrete (clocked) component, coupled to a cell variable
 const NET = Ref{Any}(nothing)
 function network()
-    t = Potts.t
+    t = PottsDynamics.t
     k = SYSTEM_M.ShiftIndex(t, 0)
     SYSTEM_M.@variables A(t)::Bool = false B(t)::Bool = false C(t)::Bool = false
     SYSTEM_M.@parameters wnt::Bool = false
@@ -186,12 +186,12 @@ const OP_SPRING = [
 # a field with a drive, a frozen kind, per-kind temperature; the field `c` is a plain MTK
 # PDESystem whose input `dark` (0/1) is bound at `@fields`
 function field_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables c(..) dark(..)::Bool [input = true]
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables c(..) dark(..)::Bool [input = true]
     C = c(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(C) ~ 0.1 * L.laplacian(C) + 0.02 * dark(t, x, y) - 0.01 * C],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(C) ~ 0.1 * L.laplacian(C) + 0.02 * dark(t, x, y) - 0.01 * C],
         [c(0, x, y) ~ 0.0], L.lattice_domain(t, (x, y), (16, 16)), [t, x, y],
         [C, dark(t, x, y)], Any[]; name = :system_field
     )
@@ -327,7 +327,7 @@ const CASES = [
     ("fixture lifecycle", () -> Life(; name = :life), OP_LIFE, (;)),
     (
         "fixture ODE pair RK4", () -> SystemPair(; name = :pair),
-        OP12, (; ode_solver = Potts.RK4()),
+        OP12, (; ode_solver = PottsDynamics.RK4()),
     ),
 ]
 problem(sys, op, kw; T = Float64) = PottsProblem(sys, op, (0, 1); T, kw...)
@@ -385,7 +385,7 @@ const RECEIVERS = Dict(
     "src/observed.jl" => ["m"], "src/codegen.jl" => ["s"], "src/compose.jl" => ["s"]
 )
 function property_reads()
-    root = joinpath(pkgdir(Potts))
+    root = joinpath(pkgdir(PottsDynamics))
     hits = String[]
     for dir in ("src", "ext"), f in sort(readdir(joinpath(root, dir)))
         endswith(f, ".jl") || continue
@@ -426,28 +426,28 @@ end
         @test GranerGlazier(; name = :gg) isa SYSTEM_M.AbstractSystem
         @test fieldnames(PottsSystem) == (:name, :inner, :fields, :part)
         sys = Cell(; name = :pr)
-        inner = Potts.inner(sys)
+        inner = PottsDynamics.inner(sys)
         @test inner isa SYSTEM_M.System && SYSTEM_M.iscomplete(inner) &&
             isempty(SYSTEM_M.get_systems(inner))
-        @test nameof(inner) === :pr && Potts.fields(sys) === nothing
+        @test nameof(inner) === :pr && PottsDynamics.fields(sys) === nothing
         # the keyword constructor, with and without the construction checks (a reserved kind
         # `a`)
         part = getfield(sys, :part)
-        kw = (f => getfield(part, f) for f in fieldnames(Potts.PottsPart))
+        kw = (f => getfield(part, f) for f in fieldnames(PottsDynamics.PottsPart))
         s2 = PottsSystem(; name = :pr, kw...)
         @test s2 isa PottsSystem && nameof(s2) === :pr &&
             system_fp(s2, OP12, (;)) == system_fp(sys, OP12, (;))
         bad = (;
-            (f => getfield(part, f) for f in fieldnames(Potts.PottsPart))...,
+            (f => getfield(part, f) for f in fieldnames(PottsDynamics.PottsPart))...,
             kinds = [:medium, :a],
         )
         @test PottsSystem(; name = :pr, bad..., checks = false) isa PottsSystem
         @test_throws ArgumentError PottsSystem(; name = :pr, bad..., checks = true)
         @test_throws ArgumentError PottsSystem(; name = :pr, bad...)
-        # `Potts.wrap_system` with the same parts gives the same model
-        w = Potts.wrap_system(:pr, inner, nothing, part)
+        # `PottsDynamics.wrap_system` with the same parts gives the same model
+        w = PottsDynamics.wrap_system(:pr, inner, nothing, part)
         @test system_fp(w, OP12, (;)) == system_fp(sys, OP12, (;))
-        @test_throws ArgumentError Potts.wrap_system(:other, inner, nothing, part)
+        @test_throws ArgumentError PottsDynamics.wrap_system(:other, inner, nothing, part)
         # MTK rebuilds a system as `T(fields...; checks)` (`@set sys.name = …`): the same
         # model, renamed when the name differs
         fs = [getfield(sys, f) for f in fieldnames(PottsSystem)]
@@ -475,12 +475,12 @@ end
         @test O(gg) isa AbstractVector{SYSTEM_M.Equation} && isempty(O(gg))
         # the declared ones, in every scope
         sys = Cell(; name = :pr)
-        x = named(Potts.declared_variables(sys), :x)
-        @test length(E(sys)) == 1 && isequal(only(E(sys)), Potts.D(x) ~ -0.1 * x)
+        x = named(PottsDynamics.declared_variables(sys), :x)
+        @test length(E(sys)) == 1 && isequal(only(E(sys)), PottsDynamics.D(x) ~ -0.1 * x)
         @test system_names(U(sys)) == [:x, :g]
-        @test all(isequal.(U(sys), Potts.declared_variables(sys)))
+        @test all(isequal.(U(sys), PottsDynamics.declared_variables(sys)))
         @test Set(system_names(P(sys))) == Set([:λ, :T, :J]) && length(P(sys)) == 3
-        @test all(isequal.(P(sys), Potts.declared_parameters(sys)))
+        @test all(isequal.(P(sys), PottsDynamics.declared_parameters(sys)))
         obs = O(sys)
         @test obs isa AbstractVector{SYSTEM_M.Equation} && length(obs) == 1 &&
             system_name(only(obs).lhs) === :total
@@ -488,10 +488,10 @@ end
         # x = 1.5 on two cells
         @test observe(prob, only(obs).lhs) == observe(prob, only(obs).rhs) == 3.0
         # site and edge variables are unknowns too; the lattice, built-ins and fields are
-        # not (a field and its equation are in the model's PDESystem, `Potts.fields`)
+        # not (a field and its equation are in the model's PDESystem, `PottsDynamics.fields`)
         @test Set(system_names(U(Life(; name = :life)))) == Set([:m, :q, :act, :total])
         @test isempty(U(Field(; name = :fld))) && isempty(E(Field(; name = :fld)))
-        @test length(SYSTEM_M.equations(Potts.fields(Field(; name = :fld)))) == 1
+        @test length(SYSTEM_M.equations(PottsDynamics.fields(Field(; name = :fld)))) == 1
         @test system_names(U(Spring(; name = :sp))) == [:rest]
         @test Set(system_names(U(SpringExt2(; name = :ext2)))) == Set([:rest, :len])
         @test Set(system_names(P(SpringExt2(; name = :ext2)))) == Set([:T, :k, :χ])
@@ -525,21 +525,21 @@ end
         @test Set(system_names(U(cs))) == Set(system_names(U(sys))) &&
             length(U(cs)) == length(U(sys))
         @test Set(system_names(U(cs))) ==
-            Set(Potts.info(v).name for v in Potts.declared_variables(cs))
+            Set(PottsDynamics.info(v).name for v in PottsDynamics.declared_variables(cs))
         # a discrete component's nodes and parameter
         net = Net(; name = :net)
         @test issubset([:input, :grn₊A, :grn₊B, :grn₊C], system_names(U(net)))
         @test :grn₊wnt in system_names(P(net))
-        # the published models have no components: the accessors are Potts' own lists (the
-        # fields are in `Potts.fields`)
+        # the published models have no components: the accessors are PottsDynamics' own lists (the
+        # fields are in `PottsDynamics.fields`)
         for (label, build, _, _) in CASES[1:8]
             m = build()
             @test Set(system_names(U(m))) == Set(
-                Potts.info(v).name
-                    for v in Potts.declared_variables(m) if Potts.info(v).role !== :field
+                PottsDynamics.info(v).name
+                    for v in PottsDynamics.declared_variables(m) if PottsDynamics.info(v).role !== :field
             )
             @test Set(system_names(P(m))) ==
-                Set(Potts.info(v).name for v in Potts.declared_parameters(m))
+                Set(PottsDynamics.info(v).name for v in PottsDynamics.declared_parameters(m))
         end
     end
 end
@@ -552,19 +552,19 @@ end
     @testset "abstract system A: nameof; the metadata is the inner System's" begin
         sys = Cell(; name = :pr)
         @test nameof(sys) === :pr
-        @test SYSTEM_M.getmetadata(Potts.inner(sys), Potts.PottsSweepSpec, nothing) isa
-            Potts.PottsSweepSpec
-        @test SYSTEM_M.getmetadata(Potts.inner(sys), Key, :none) === :none
+        @test SYSTEM_M.getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing) isa
+            PottsDynamics.PottsSweepSpec
+        @test SYSTEM_M.getmetadata(PottsDynamics.inner(sys), Key, :none) === :none
         # MTK's metadata functions on the container read and set the inner System's
         @test SYSTEM_M.getmetadata(sys, Key, :none) === :none
-        @test SYSTEM_M.getmetadata(sys, Potts.PottsSweepSpec, nothing) isa
-            Potts.PottsSweepSpec
+        @test SYSTEM_M.getmetadata(sys, PottsDynamics.PottsSweepSpec, nothing) isa
+            PottsDynamics.PottsSweepSpec
         @test SYSTEM_M.getmetadata(SYSTEM_M.setmetadata(sys, Key, 42), Key, :none) == 42
         # documented
         doc = string(Base.Docs.doc(PottsSystem))
         for w in (
                 "equations", "unknowns", "parameters", "observed", "nameof",
-                "Potts.inner",
+                "PottsDynamics.inner",
             )
             @test occursin(w, doc)
         end
@@ -583,8 +583,8 @@ end
         for n in (:λ, :J, :x, :g, :total)
             @test system_name(getproperty(sys, n)) === n
         end
-        @test isequal(sys.λ, named(Potts.declared_parameters(sys), :λ)) &&
-            isequal(sys.x, named(Potts.declared_variables(sys), :x))
+        @test isequal(sys.λ, named(PottsDynamics.declared_parameters(sys), :λ)) &&
+            isequal(sys.x, named(PottsDynamics.declared_variables(sys), :x))
         @test system_name(GranerGlazier(; name = :gg).V₀) === :V₀
         @test system_name(Life(; name = :life).act) === :act
         @test system_name(Field(; name = :fld).c) === :c
@@ -600,16 +600,16 @@ end
         comp = Comp(; name = :pr)
         @test system_name(comp.dc.y) === :dc₊y && system_name(comp.dc.k) === :dc₊k &&
             system_name(comp.clk.m) === :clk₊m
-        @test any(isequal(Potts.Symbolics.unwrap(comp.dc.y)), SYSTEM_M.unknowns(comp))
+        @test any(isequal(PottsDynamics.Symbolics.unwrap(comp.dc.y)), SYSTEM_M.unknowns(comp))
         # an undeclared name
         @test_throws ArgumentError sys.nosuch
         @test_throws ArgumentError comp.dc.nosuch
         # MTK's namespaced view of the inner System
-        @test system_name(SYSTEM_M.toggle_namespacing(Potts.inner(sys), true).λ) === :pr₊λ
+        @test system_name(SYSTEM_M.toggle_namespacing(PottsDynamics.inner(sys), true).λ) === :pr₊λ
         # the symbols key the operating point, and so do the namespaced ones
         prob = PottsProblem(sys, [OP12..., sys.λ => 3.0, sys.x => 2.5], (0, 1))
         @test prob.p.λ == 3.0 && all(==(2.5), prob.u0.cell.x[1:2])
-        ns = SYSTEM_M.toggle_namespacing(Potts.inner(sys), true)
+        ns = SYSTEM_M.toggle_namespacing(PottsDynamics.inner(sys), true)
         @test PottsProblem(sys, [OP12..., ns.λ => 4.0], (0, 1)).p.λ == 4.0
     end
 end
@@ -624,7 +624,7 @@ end
     @testset "abstract system C: extend and show; MTK's complete and toggle_namespacing \
         on a PottsSystem" begin
         sys = Cell(; name = :pr)
-        @test parentmodule(which(show, Tuple{IO, MIME"text/plain", PottsSystem})) === Potts
+        @test parentmodule(which(show, Tuple{IO, MIME"text/plain", PottsSystem})) === PottsDynamics
         # extend between Potts systems: a PottsSystem with the union of the declarations
         ext = extend(Extra(; name = :extra), sys)
         @test ext isa PottsSystem && nameof(ext) === :extra
@@ -635,7 +635,7 @@ end
         @test SYSTEM_M.complete(sys) === sys
         @test SYSTEM_M.extend === extend
         @test_throws ArgumentError SYSTEM_M.toggle_namespacing(sys, false)
-        @test SYSTEM_M.iscomplete(sys) && SYSTEM_M.iscomplete(Potts.inner(sys))
+        @test SYSTEM_M.iscomplete(sys) && SYSTEM_M.iscomplete(PottsDynamics.inner(sys))
         # show
         txt = sprint(show, MIME"text/plain"(), sys)
         @test startswith(txt, "PottsSystem pr")
@@ -652,19 +652,19 @@ end
     end
 end
 
-@testitem "abstract system C: Potts.lattice, the public lattice accessor" setup = [
+@testitem "abstract system C: PottsDynamics.lattice, the public lattice accessor" setup = [
     AbstractSystemSetup,
 ] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "abstract system C: Potts.lattice, the public lattice accessor" begin
-        @test Base.ispublic(Potts, :lattice) && !Base.isexported(Potts, :lattice)
+    @testset "abstract system C: PottsDynamics.lattice, the public lattice accessor" begin
+        @test Base.ispublic(PottsDynamics, :lattice) && !Base.isexported(PottsDynamics, :lattice)
         for (label, build, _, _) in CASES[[1, 4, 9, 12]]
             s = build()
-            @test Potts.lattice(s) === getfield(getfield(s, :part), :lattice)
+            @test PottsDynamics.lattice(s) === getfield(getfield(s, :part), :lattice)
         end
-        @test Potts.lattice(GranerGlazier(; name = :gg)).dims == (72, 72)
-        @test Potts.lattice(MerksVasculogenesis(; name = :m, lattice = (8, 8))).dims ==
+        @test PottsDynamics.lattice(GranerGlazier(; name = :gg)).dims == (72, 72)
+        @test PottsDynamics.lattice(MerksVasculogenesis(; name = :m, lattice = (8, 8))).dims ==
             (8, 8)
     end
 end
@@ -699,7 +699,7 @@ end
         # the curly forms too (SciMLBase's `{iip}` constructors accept any `f`)
         @test clear(() -> SYSTEM_M.ODEProblem{true}(sys, [], (0.0, 1.0)), "PottsProblem")
         @test clear(
-            () -> Potts.SciMLBase.NonlinearProblem{true}(sys, [], (0.0, 1.0)),
+            () -> PottsDynamics.SciMLBase.NonlinearProblem{true}(sys, [], (0.0, 1.0)),
             "PottsProblem"
         )
         @test clear(() -> SYSTEM_M.extend(sys, mtk), "extend", "@components")
@@ -710,16 +710,16 @@ end
     end
 end
 
-@testitem "abstract system Q: Aqua ambiguities and piracy (Potts)" setup = [
+@testitem "abstract system Q: Aqua ambiguities and piracy (PottsDynamics)" setup = [
     AbstractSystemSetup,
 ] tags = [
     :pottsmodels, :acceptance,
 ] begin
     # --------------------------------------------------------------------------------------
-    # Q. Aqua on Potts
-    @testset "abstract system Q: Aqua ambiguities and piracy (Potts)" begin
-        Aqua.test_ambiguities(Potts)
-        Aqua.test_piracies(Potts)
+    # Q. Aqua on PottsDynamics
+    @testset "abstract system Q: Aqua ambiguities and piracy (PottsDynamics)" begin
+        Aqua.test_ambiguities(PottsDynamics)
+        Aqua.test_piracies(PottsDynamics)
     end
 end
 

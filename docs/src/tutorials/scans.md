@@ -15,7 +15,7 @@ runs up to 10⁴ of its MCS (Monte Carlo steps). Here we run 100 of its MCS, whi
 ours.
 
 ```@example scans
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 using Statistics: mean, std
 CairoMakie.activate!(type = "png") # hide
 

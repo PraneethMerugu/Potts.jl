@@ -3,7 +3,7 @@
 #
 # `Pkg.precompile()` builds every dependency of an environment and every extension whose
 # triggers are in it, so on a CPU runner it builds AMDGPU, Metal, GPUCompiler's GPU targets
-# and the AMDGPU extensions of Potts and PottsModels, which no CPU test loads
+# and the AMDGPU extensions of PottsDynamics and PottsModels, which no CPU test loads
 # (test/shared/devices.jl loads a GPU package only when POTTS_GPU names one). This script
 # passes the direct dependencies of each environment without the GPU packages to
 # `Pkg.precompile(names)`, which builds those packages, their dependencies, and only the

@@ -158,9 +158,9 @@ end
     @testset "openvt chain: OpenVTChain (Table S1, periodic strip, Moore(1))" begin
         for (n, L) in ((11, 150), (21, 250))
             sys = OpenVTChain(; name = Symbol(:chain_m, n), lattice = (L, 5))
-            lat = Potts.lattice(sys)
+            lat = PottsDynamics.lattice(sys)
             @test lat.dims == (L, 5)
-            @test Potts.isperiodic(lat, 1) && Potts.isperiodic(lat, 2)
+            @test PottsDynamics.isperiodic(lat, 1) && PottsDynamics.isperiodic(lat, 2)
             prob = PottsProblem(sys, openvt_chain(n), (0, 1); seed = 1)
             par(x) = getp(prob, x)(prob)
             @test (par(:λ), par(:T), par(:A), par(:A_c)) == (2.0, 20.0, 50.0, 25.0)
@@ -172,7 +172,7 @@ end
             prob = PottsProblem(sys, openvt_chain(11), (0, 1); seed = 1)
             @test getp(prob, :λ)(prob) == λ
         end
-        @test Potts.lattice(OpenVTChain(; name = :default)).dims == (150, 5)
+        @test PottsDynamics.lattice(OpenVTChain(; name = :default)).dims == (150, 5)
     end
 end
 

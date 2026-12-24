@@ -7,7 +7,7 @@
 #     steps allocates 0 bytes) for a cell ODE whose rate contains a gather, under
 #     `SequentialCPM` and `CheckerboardCPM`, `T = Float64` and `Float32`, with the default
 #     solver (`ExplicitEuler()`, one step per MCS), `ExplicitEuler(substeps = 4)` and
-#     `Potts.RK4()`. Three gather shapes over a site neighbourhood (the DSL has no
+#     `PottsDynamics.RK4()`. Three gather shapes over a site neighbourhood (the DSL has no
 #     cell-neighbour gather; `neighbors(c)` is a roadmap idea, not vocabulary):
 #       - `XVol`: a sum of a non-ODE cell variable over `owner[n]` of a literal site's Moore
 #         neighbourhood (the planned example);
@@ -36,17 +36,17 @@
 @testsetup module GatherODEAllocationsSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
 const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal = Moore(1)))
 const FIXED = (
     ("ExplicitEuler() (default)", (;)), (
-        "ExplicitEuler(substeps = 4)", (; ode_solver = Potts.ExplicitEuler(substeps = 4)),
+        "ExplicitEuler(substeps = 4)", (; ode_solver = PottsDynamics.ExplicitEuler(substeps = 4)),
     ),
-    ("RK4()", (; ode_solver = Potts.RK4())),
+    ("RK4()", (; ode_solver = PottsDynamics.RK4())),
 )
 const SOLVERS = (
-    FIXED..., ("Adaptive(Rodas5P())", (; ode_solver = Potts.Adaptive(Rodas5P()))),
+    FIXED..., ("Adaptive(Rodas5P())", (; ode_solver = PottsDynamics.Adaptive(Rodas5P()))),
 )
 # ---------------------------------------------------------------------------------------
 # Models: two 4×4 cells side by side (x = 3:6 and 7:10, y = 3:6) on a 12×8 lattice. Site 42
@@ -139,7 +139,7 @@ function rodas_ref(M, sol)
             σ[mod1(6 + dx, 12), mod1(4 + dy, 8)] for dx in -1:1
                 for dy in -1:1 if !(dx == 0 && dy == 0)
         ]
-        # Cross-cell reads in Potts (XCross, XPair) use the start-of-MCS Jacobi scratch
+        # Cross-cell reads in PottsDynamics (XCross, XPair) use the start-of-MCS Jacobi scratch
         # values.
         u_start = copy(u)
         rhs = if M === XVol
@@ -206,7 +206,7 @@ end
         for alg in ALGS
             @test all(v -> 1.0 < v < 2.0, final_y(XCross, alg, (;)))
         end
-        @test Potts._ode_reads_other_cells(mtkcompile(XCross(; name = :x)))
+        @test PottsDynamics._ode_reads_other_cells(mtkcompile(XCross(; name = :x)))
     end
 end
 

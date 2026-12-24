@@ -213,11 +213,11 @@ Existing guardrails keep running in every suite:
 - the denylist scan;
 - ExplicitImports;
 - the bare-module build;
-- the DSL documentation check (every `Potts.DSL` name is documented);
+- the DSL documentation check (every `PottsDynamics.DSL` name is documented);
 - one sibling per published model.
 
 A new DSL name or keyword must be documented (a docstring or the manual), and the reviewer
-must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor's signature.
+must justify it in the diff: a name in `PottsDynamics.DSL`, a keyword in its constructor's signature.
 
 ### 7.4 Parallelism and the machine
 
@@ -247,7 +247,7 @@ must justify it in the diff: a name in `Potts.DSL`, a keyword in its constructor
 - **Docs build.** `julia --project=docs docs/make.jl` is a standing suite. P6.1a's docstrings
   cross-referenced undocumented names, and only the merged-tree build caught it.
 - **Suites** (all must pass on the merged tree):
-  - `GROUP=CorePotts`, `Potts` with `POTTS_GPU=metal`, `PottsModels` and `MakiePotts`;
+  - `GROUP=CorePotts`, `PottsDynamics` with `POTTS_GPU=metal`, `PottsModels` and `MakiePotts`;
   - `benchmark/gate.jl` (allocations), plus the paired `ab.jl` A/B (§7.3.2) when the change can affect speed.
 
 ### 7.5 Checkpoints (the only times the maintainer is asked)

@@ -168,7 +168,7 @@ See also [`CPMState`](@ref), [`PottsProblem`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function initial_state(
         σ::AbstractArray{<:Integer}, kinds::AbstractVector{<:Integer};
@@ -235,7 +235,7 @@ See also [`CPMFunction`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Proposal{N}
     target::Int
@@ -279,7 +279,7 @@ See also [`CPMFunction`](@ref), [`CheckerboardCPM`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 Base.@kwdef struct Footprint
     read::Int = 1
@@ -310,7 +310,7 @@ The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 
 The per-copy functions take `(st, p, prop, ctx)`: the state, the parameters, the
 [`Proposal`](@ref) and the context, which holds the lattice and the relations. Symbolic
-models (`Potts.PottsProblem`) generate these functions; hand-written functions work the
+models (`PottsDynamics.PottsProblem`) generate these functions; hand-written functions work the
 same way. Under [`CheckerboardCPM`](@ref) the copy-step functions and `track` run in a
 kernel on every backend, the CPU included: they take plain data, constant globals, or `p`,
 and must not capture a host object or change host state.
@@ -366,7 +366,7 @@ See also [`PottsProblem`](@ref), [`Footprint`](@ref), [`Phases`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     delta_H::DH
@@ -441,7 +441,7 @@ end
 The `track` of a [`CPMFunction`](@ref) that sums the energy change ΔH of each committed
 copy.
 
-Potts sets it for `track = (:energy_change,)`. `T` is the model's scalar type.
+PottsDynamics sets it for `track = (:energy_change,)`. `T` is the model's scalar type.
 [`CheckerboardCPM`](@ref) accumulates per site in `T`, on the device, between host read
 points, which reduce into the `Float64` `stats.accepted_energy_change`.
 [`SequentialCPM`](@ref) adds into a `Float64` directly, and its sum is the exact change
@@ -586,7 +586,7 @@ update such as `pre * f`. Use it only for writes that read `a[j]` in a column th
 such a sum, and never for a column of cell ids, where `x + y - pre` is no cell that either
 copy wrote. `v` must read `a[j]` through `pre`, the same load, so that `v - pre` is this
 copy's own change. The generated commit calls it for these writes only
-(`Potts._oncopy_adds`, D-391); other cell writes are plain stores.
+(`PottsDynamics._oncopy_adds`, D-391); other cell writes are plain stores.
 
 # Arguments
 - `a::AbstractVector`: the cell column.

@@ -2,8 +2,8 @@
 # Adaptive(alg))`; the solver is a problem keyword, D-075).
 
 @testsetup module AdaptiveSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using OrdinaryDiffEqTsit5: Tsit5
 
@@ -99,7 +99,7 @@ function _sentinel_probe(prob; drop = nothing)
     foreach(_ -> step!(integ), 1:3)
     out = []
     for ph in prob.f.phases.after_mcs
-        ph isa Potts._AdaptiveODE || continue
+        ph isa PottsDynamics._AdaptiveODE || continue
         @test ph.reads !== nothing
         a, b = deepcopy(integ.state), _sentinel_state(integ.state, ph; drop)
         ph(a, integ.p, integ.ctx, integ.key, 3, CorePotts.CPU())
@@ -292,8 +292,8 @@ end
             bad,
             SequentialCPM()
         )
-        @test !Potts.SciMLBase.successful_retcode(sol_bad)
-        @test sol_bad.retcode === Potts.SciMLBase.ReturnCode.MaxIters
+        @test !PottsDynamics.SciMLBase.successful_retcode(sol_bad)
+        @test sol_bad.retcode === PottsDynamics.SciMLBase.ReturnCode.MaxIters
         @test sol_bad.t[end] == 1
         tl = Test.TestLogger(; min_level = Base.CoreLogging.Warn)
         Base.CoreLogging.with_logger(() -> solve(bad, SequentialCPM(); verbose = false), tl)
@@ -370,10 +370,10 @@ end
     :potts, :adaptive,
 ] begin
     @testset "state reads of generated host code" begin
-        R = Potts._state_reads
+        R = PottsDynamics._state_reads
         @test R([:(st.cell.r[c] * p.k)]) ==
             (; ownership = false, cell = (:r,), site = (), model = (), history = ())
-        @test R([:(Potts._cellkind(st, c) + st.model.g[1] + st.site.h[i])]).cell == (:kind,)
+        @test R([:(PottsDynamics._cellkind(st, c) + st.model.g[1] + st.site.h[i])]).cell == (:kind,)
         @test R([:(CorePotts.owner_kind(st, i))]) ==
             (; ownership = true, cell = (:kind,), site = (), model = (), history = ())
         # shape only
@@ -399,7 +399,7 @@ end
             adaptive_model(), [ownership => σ, kind => [:A, :B]],
             (0, 1); ode_solver = Adaptive(Tsit5())
         )
-        phs = [ph for ph in p.f.phases.after_mcs if ph isa Potts._AdaptiveODE]
+        phs = [ph for ph in p.f.phases.after_mcs if ph isa PottsDynamics._AdaptiveODE]
         @test Set(ph.scope for ph in phs) == Set([:cell, :model])
         for ph in phs
             @test ph.reads !== nothing && !ph.reads.ownership
@@ -450,9 +450,9 @@ end
             "CorePotts.centroid" => c -> CorePotts.centroid(Float64, c, lat, 2),
             "CorePotts.centroid_position" =>
                 c -> CorePotts.centroid_position(Float64, c, lat, 2),
-            "Potts._centroid_axis" => c -> Potts._centroid_axis(Float64, c, lat, 2, 1),
-            "Potts._displacement_axis" =>
-                c -> Potts._displacement_axis(Float64, c, lat, prop, 1, 1),
+            "PottsDynamics._centroid_axis" => c -> PottsDynamics._centroid_axis(Float64, c, lat, 2, 1),
+            "PottsDynamics._displacement_axis" =>
+                c -> PottsDynamics._displacement_axis(Float64, c, lat, prop, 1, 1),
             "CorePotts.major_length" => c -> CorePotts.major_length(Float64, c, lat, 2),
             "CorePotts.minor_length" => c -> CorePotts.minor_length(Float64, c, lat, 2),
             "CorePotts.eccentricity" => c -> CorePotts.eccentricity(Float64, c, lat, 2),
@@ -461,9 +461,9 @@ end
             "CorePotts.cluster_of" => c -> CorePotts.cluster_of(c, 1)
         )
         # every listed helper is pinned
-        @test Set(keys(calls)) == Set(keys(Potts._CELL_HELPER_READS))
+        @test Set(keys(calls)) == Set(keys(PottsDynamics._CELL_HELPER_READS))
         for (name, f) in calls
-            listed = Potts._CELL_HELPER_READS[name]
+            listed = PottsDynamics._CELL_HELPER_READS[name]
             @test isequal(f(_keep_only(cell, listed)), f(cell))
             # negative control: each listed column is really read
             for n in listed
@@ -473,7 +473,7 @@ end
         # `_cellkind` reads `kind`; `owner_kind` reads σ and `kind`
         st = CorePotts.CPMState(σ, cell)
         st_k = CorePotts.CPMState(σ, _keep_only(cell, (:kind,)))
-        @test Potts._cellkind(st_k, 2) == Potts._cellkind(st, 2) == 2
+        @test PottsDynamics._cellkind(st_k, 2) == PottsDynamics._cellkind(st, 2) == 2
         @test CorePotts.owner_kind(st_k, LinearIndices(σ)[13, 10]) ==
             CorePotts.owner_kind(st, LinearIndices(σ)[13, 10]) == 2
     end

@@ -7,8 +7,8 @@
 # made during an MCS reads its value at birth until its first boundary.
 
 @testsetup module LagEnergySetup
-using Potts, Test
-using Potts: CorePotts, PottsCompileError
+using PottsDynamics, Test
+using PottsDynamics: CorePotts, PottsCompileError
 using Random: Xoshiro
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
@@ -25,7 +25,7 @@ function lag_model(
         divide = :((mcs % 4 == 2) && (rand() < 0.5)), lattice = LATTICE, target = 25
     )
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     name = Symbol(:LagEnergy, NMODEL[] += 1)
     sched = if order === nothing
         ()
@@ -126,7 +126,7 @@ function selfcheck(prob, pairs; scale = (Hu, Ha) -> 1.0)
         dH = energy_change(prob, u, prop)
         finite &= isfinite(dH)
         Hu, Ha = total_energy(prob, u), total_energy(prob, a)
-        dtot = Ha - Hu + Potts._killing_credit(prob, u, prop, a)
+        dtot = Ha - Hu + PottsDynamics._killing_credit(prob, u, prop, a)
         worst = max(worst, abs(dH - dtot) / scale(Hu, Ha))
     end
     return (; worst, finite)
@@ -211,8 +211,8 @@ end
 @testitem "lags in energies: exact ΔH for each term kind (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     for (what, body) in (
             "cells: volume, surface, a descriptor, a cell variable" => quote
                 cells(A) => λ * (volume - lag(volume, 1))^2 +
@@ -412,13 +412,13 @@ end
 @testitem "lags in energies: link, angle and interfaces terms (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # a chain of six cells in a zigzag (`order`: the chain's links; `ordered`: a chain or a
     # plain relationship); the third cell divides at MCS 2 (its daughter has no links);
     # `extra`: more statements
     function chain(body; ordered = true, divide = true, extra = ())
         m = Module()
-        Core.eval(m, :(using Potts))
+        Core.eval(m, :(using PottsDynamics))
         name = Symbol(:LagChain, LagEnergySetup.NMODEL[] += 1)
         dv = divide ? (:(@divide cells(seg) when = (mcs == 2) && (id == 3)),) : ()
         return Core.eval(
@@ -554,7 +554,7 @@ end
 @testitem "lags in energies: the rings and the clock (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     body = quote
         cells(A) => λ * (volume - lag(volume, 2))^2
     end
@@ -620,8 +620,8 @@ end
 @testitem "lags in energies: the rings of surface and the descriptors (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # H − H(every lag at its current value) from the saved states alone, as for `volume`
     # above: Σ a (x − x two boundaries back)² over the live cells, a daughter's from its
     # birth on. `eccentricity` reads the rings of `volume`, `m1` and `m2` (a moment column
@@ -681,7 +681,7 @@ end
 @testitem "lags in energies: a cell made during the MCS (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # the lifecycle before the sweep: every A cell divides at MCS 4, and the daughters'
     # volumes change in the sweep that follows, in the same MCS
     extra = (
@@ -739,12 +739,12 @@ end
 @testitem "lags of a new cell inside `divide!` and `@create` (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # Inside `divide!` and an `@create` `init!`, a new cell's lags read its current value
     # (its free slot's ring holds zeros); its birth value is fixed when the phase that made
     # it ends. A change to this window shows here.
     sys = let m = Module()
-        Core.eval(m, :(using Potts))
+        Core.eval(m, :(using PottsDynamics))
         Core.eval(
             m, quote
                 @potts_model LagNewInPhase begin
@@ -787,7 +787,7 @@ end
 @testitem "lags in energies: what stays refused (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # quantities without a history
     for (body, token) in (
             (
@@ -850,9 +850,9 @@ end
     )
     @test says(e, "`u[3]`, read at a cell that a value names")
     # also a discrete component's Bool node (`grn.gA[3]` is `value_at(_nonzero(gA), 3)`)
-    kd = Potts.ModelingToolkitBase.ShiftIndex(Potts.t, 0)
-    Potts.ModelingToolkitBase.@variables gA(Potts.t)::Bool = false
-    grn = Potts.ModelingToolkitBase.System([gA(kd) ~ !gA(kd - 1)], Potts.t; name = :grn)
+    kd = PottsDynamics.ModelingToolkitBase.ShiftIndex(PottsDynamics.t, 0)
+    PottsDynamics.ModelingToolkitBase.@variables gA(PottsDynamics.t)::Bool = false
+    grn = PottsDynamics.ModelingToolkitBase.System([gA(kd) ~ !gA(kd - 1)], PottsDynamics.t; name = :grn)
     e = lag_refusal(
         quote
             cells(A) => lag(grn.gA[3], 2) * volume
@@ -871,13 +871,13 @@ end
 @testitem "`Pre(u[e])` at a cell that a value names: the guarded slot read" setup = [
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # `Pre(u[e])` arrives as `value_at(Pre(u), e)`. With `e` a value, not a cell of the
     # term, it reads the stored slot that `e` names (`_slot_read`), as `u[e]` does: 0 for a
     # value that names no cell (no whole number, or past the capacity), never `u[e]` read
     # unguarded
     code(rhs) = string(
-        Potts.generated_code(
+        PottsDynamics.generated_code(
             mtkcompile(
                 lag_model(
                     quote end; extra = (
@@ -907,7 +907,7 @@ end
     LagEnergySetup,
 ] tags = [:potts, :symbolic] begin
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-    using Potts
+    using PottsDynamics
     body = quote
         cells(A) => λ * (volume - lag(volume, 1))^2 +
             2.0 * lag(eccentricity, 2) * volume +
@@ -933,8 +933,8 @@ end
 @testitem "lags in energies on the device: exact ΔH bookkeeping (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     backend = PottsDevices.device_backend()
     # no division: between two boundaries the energy changes by the sweep's copies and by
     # the push. The state at boundary m with the rings (and clock) of boundary m − 1 is the
@@ -977,8 +977,8 @@ end
 @testitem "lags in energies on the device: a cell made during the MCS (D-399)" setup = [
     LagEnergySetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     backend = PottsDevices.device_backend()
     # every A cell divides at MCS 4, before the sweep (`@schedule lifecycle, sweep`): the
     # fill writes each daughter's value at birth into every slot of its rings on the

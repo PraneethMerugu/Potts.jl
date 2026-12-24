@@ -1,6 +1,6 @@
 # [Developer reference](@id fields-developer)
 
-The public names under the user-facing [API](@ref fields-api): the interface that the Potts
+The public names under the user-facing [API](@ref fields-api): the interface that the PottsDynamics
 compiler and other front ends build on, and the numerical layer, LatticeFields. A field
 model does not need them.
 
@@ -12,7 +12,7 @@ Depth = 2:3
 ## LatticePDE: interface for front ends
 
 ```@autodocs
-Modules = [Potts.LatticePDE]
+Modules = [PottsDynamics.LatticePDE]
 Private = false
 Filter = t -> Main.latticepde_section(t) === :interface
 ```

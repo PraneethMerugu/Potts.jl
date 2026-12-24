@@ -24,7 +24,7 @@
             field_solver = ExplicitEuler(; substeps = 8)
         )
         s = solve(pb, SequentialCPM())
-        @test s.retcode == Potts.SciMLBase.ReturnCode.Success
+        @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.Success
         @test 0.1 - 1.0e-6 <= minimum(s.u[end].site.c) && maximum(s.u[end].site.c) <= 0.91
     end
 end
@@ -33,7 +33,7 @@ end
     FieldsSetup, FieldsBoundsRolesSetup,
 ] tags = [:potts, :fields] begin
     @testset "declared intervals after the build in a model" begin
-        RC = Potts.SciMLBase.ReturnCode
+        RC = PottsDynamics.SciMLBase.ReturnCode
         dims = (16, 16)
         e = something(
             fd_err(
@@ -84,7 +84,7 @@ end
         # stored as `0.3f0`, which is in its bounds: the build compares in the storage type
         dims = (16, 16)
         sys = FbIvTop(; name = :f)
-        cb = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :cb)
+        cb = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :cb)
         op = [fd_empty(dims); :c => cb]
         for T in (Float32, Float64)
             prob = PottsProblem(sys, op, (0, 2); field_solver = ExplicitEuler(), T)
@@ -112,11 +112,11 @@ end
 ] tags = [:potts, :fields] begin
     @testset "the interval bound in a model (declared bounds, aux fields, coordinates, \
         advection)" begin
-        LP, MTKB = Potts.LatticePDE, Potts.ModelingToolkitBase
+        LP, MTKB = PottsDynamics.LatticePDE, PottsDynamics.ModelingToolkitBase
         tt, DD = MTKB.t_nounits, MTKB.D_nounits
         dims = (16, 16)
-        Potts.ModelingToolkitBase.@parameters x y k = 2.0
-        Potts.ModelingToolkitBase.@variables c(..) [bounds = (0.0, 1.0)] u(..) K(..)
+        PottsDynamics.ModelingToolkitBase.@parameters x y k = 2.0
+        PottsDynamics.ModelingToolkitBase.@variables c(..) [bounds = (0.0, 1.0)] u(..) K(..)
         ce, ue, Ke = c(tt, x, y), u(tt, x, y), K(tt, x, y)
         dom = [
             tt ∈ LP.Interval(0.0, 2.0), x ∈ LP.Interval(0.0, 16.0), y ∈
@@ -199,8 +199,8 @@ end
         @test occursin("field `c` starts at 1.5, outside its declared bounds (0, 1)", e)
         e = something(
             fd_err(
-                () -> Potts.variable(
-                    only(Potts.Symbolics.@variables s(Potts.t)), :site; bounds = (
+                () -> PottsDynamics.variable(
+                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :site; bounds = (
                         0, 1,
                     )
                 )
@@ -210,8 +210,8 @@ end
         @test occursin("variable `s`: `bounds` applies to fields", e)
         e = something(
             fd_err(
-                () -> Potts.variable(
-                    only(Potts.Symbolics.@variables s(Potts.t)), :field; bounds = (
+                () -> PottsDynamics.variable(
+                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :field; bounds = (
                         1, 0,
                     )
                 )
@@ -322,8 +322,8 @@ end
         # refusals in the user's words
         e = something(
             fd_err(
-                () -> Potts.variable(
-                    only(Potts.Symbolics.@variables q(Potts.t)),
+                () -> PottsDynamics.variable(
+                    only(PottsDynamics.Symbolics.@variables q(PottsDynamics.t)),
                     :field; lattice_storage = BigFloat
                 )
             ),
@@ -390,7 +390,7 @@ end
                 SequentialCPM()
             )
             ca, cb = a.u[end].site.c, b.u[end].site.c
-            @test a.retcode == Potts.SciMLBase.ReturnCode.Success && eltype(ca) == Float16
+            @test a.retcode == PottsDynamics.SciMLBase.ReturnCode.Success && eltype(ca) == Float16
             @test maximum(abs, Float64.(ca) .- cb) <= 4.0e-3 * maximum(abs, cb)
         end
         # (the Dual runs; its field carries derivative parts, its values are the primal

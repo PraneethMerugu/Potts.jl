@@ -59,7 +59,7 @@
 @testsetup module NeighborhoodFingerprintSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures: one model per lattice and `@neighborhoods` content
 const LATTICES = Dict(
@@ -272,7 +272,7 @@ function neighborhood_merks()
             ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s), kind =>
                 [:endothelial],
         ], (0, 10);
-        field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)
+        field_solver = PottsDynamics.ExplicitEuler(substeps = 2, lower_bound = 0.0)
     )
 end
 function neighborhood_openvt()

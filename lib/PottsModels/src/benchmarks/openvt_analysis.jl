@@ -78,7 +78,7 @@ See also [`openvt_metrics_line`](@ref), [`openvt_neighbor_histogram`](@ref) for
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_metrics(
         x::AbstractVector{<:Real}, y::AbstractVector{<:Real},
@@ -188,7 +188,7 @@ See also [`openvt_metrics`](@ref), [`write_openvt`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_metrics_line(m::NamedTuple)
     return join((_cpp_g(m[k]) for k in _OPENVT_METRICS), ',') * "\n"
@@ -222,7 +222,7 @@ See also [`openvt_metrics`](@ref), [`write_openvt`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_neighbor_histogram(n::AbstractVector{<:Integer})
     isempty(n) && throw(ArgumentError("openvt_neighbor_histogram: no cells"))
@@ -271,7 +271,7 @@ See also [`openvt_inhibition_fractions`](@ref),
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_inhibition_code(a::Real, f::Real; beta::Real, gamma::Real)
     return (a >= beta ? 0 : 1) + (f >= gamma ? 0 : 2)
@@ -302,7 +302,7 @@ See also [`openvt_inhibition_code`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_inhibition_fractions(i::AbstractVector{<:Integer})
     isempty(i) && throw(ArgumentError("openvt_inhibition_fractions: no cells"))
@@ -478,7 +478,7 @@ See also [`read_openvt`](@ref), [`openvt_filename`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function write_openvt(path::AbstractString, format::Symbol, data::NamedTuple)
     # validate before touching the file
@@ -614,7 +614,7 @@ See also [`write_openvt`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function read_openvt(path::AbstractString, format::Symbol)
     _openvt_format(format)
@@ -719,7 +719,7 @@ See also [`write_openvt`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_filename(format::Symbol; kw...)
     if format === :O1

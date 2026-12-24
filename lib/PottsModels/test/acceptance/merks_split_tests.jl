@@ -6,7 +6,7 @@
 # the field front end the masked condition `c ~ masked(frame, 0.0)` of the field's
 # PDESystem) and `@schedule fields, sweep` (D-145 ruling 10). Decision: D-153.
 #
-# Surface pinned here (PottsModels, exported; nothing in Potts or CorePotts is model-named):
+# Surface pinned here (PottsModels, exported; nothing in PottsDynamics or CorePotts is model-named):
 #
 #   Merks2006(; name, lattice = (500, 500), rule = :soft, <parameters>)   Variant E (01a)
 #   Merks2008(; name, lattice = (202, 202), mode = :extension_retraction, <parameters>)
@@ -65,7 +65,7 @@
 #               :allow))
 #     (TST grows with 8 neighbours whatever the CPM neighbourhood, D-141)
 #
-#   Potts.layout: a cell a `Splits` left in pieces is warned about only if it is still not
+#   PottsDynamics.layout: a cell a `Splits` left in pieces is warned about only if it is still not
 #   one piece in the final σ (a later layer may remove or fill pieces; D-141 review).
 #
 # Oracles: the parameter values are the spec's, with the unit conversions computed here; ΔH
@@ -90,7 +90,7 @@
 @testsetup module MerksSplitSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "merks_field_oracle.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 using Random: MersenneTwister
 const MERKS_SPLIT_J = [0.0 20.0 0.0; 20.0 40.0 100.0; 0.0 100.0 0.0]
@@ -229,10 +229,10 @@ end
 struct Sites <: AbstractLayout          # one cell per site list, kind :a
     cells::Vector{Vector{NTuple{2, Int}}}
 end
-function Potts.paint!(op::Potts.LayoutState, l::Sites, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Sites, lat)
     for s in l.cells
-        id = Potts.new_cell!(op, :a)
-        foreach(x -> Potts.assign!(op, x, id), s)
+        id = PottsDynamics.new_cell!(op, :a)
+        foreach(x -> PottsDynamics.assign!(op, x, id), s)
     end
     return nothing
 end
@@ -240,8 +240,8 @@ struct Join <: AbstractLayout           # assigns the sites to an existing cell 
     id::Int
     sites::Vector{NTuple{2, Int}}
 end
-function Potts.paint!(op::Potts.LayoutState, l::Join, lat)
-    foreach(x -> Potts.assign!(op, x, l.id), l.sites)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Join, lat)
+    foreach(x -> PottsDynamics.assign!(op, x, l.id), l.sites)
     return nothing
 end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
@@ -291,8 +291,8 @@ end
         ).p.L == 60.0
         # default lattices: 500² with a 1-site frame (01a Fig. 4); TST 200² plus the
         # off-lattice ring its 20-site stencil reaches, as a 2-site frame on 202²
-        @test Potts.lattice(Merks2006(; name = :m6)).dims == (500, 500)
-        @test Potts.lattice(Merks2008(; name = :m8)).dims == (202, 202)
+        @test PottsDynamics.lattice(Merks2006(; name = :m6)).dims == (500, 500)
+        @test PottsDynamics.lattice(Merks2008(; name = :m8)).dims == (202, 202)
         # contacts and copies: 8 (2006) and 20 (2008) neighbours
         function nb(prob, spec)
             return Set(

@@ -2,7 +2,7 @@
     FieldsSetup, FieldsScheduleSetup,
 ] tags = [:potts, :fields, :subprocess] begin
     @testset "fields: the threaded host loop allocates nothing" begin
-        @test 120 * 100 > Potts.CorePotts.Exec.HOST_GRAIN
+        @test 120 * 100 > PottsDynamics.CorePotts.Exec.HOST_GRAIN
         function run(t)
             return split(
                 strip(
@@ -33,7 +33,7 @@ end
         error("This testitem requires at least 2 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-    @test 120 * 100 > Potts.CorePotts.Exec.HOST_GRAIN
+    @test 120 * 100 > PottsDynamics.CorePotts.Exec.HOST_GRAIN
     @testset "$(nameof(typeof(alg)))" for alg in (SequentialCPM(), CheckerboardCPM())
         prob = PottsProblem(
             FdChemoBig(; name = :b), fd_chemo_big_op(), (0, 20);
@@ -53,7 +53,7 @@ end
 ] tags = [:potts, :fields] begin
     @testset "@schedule repeat: n passes of 1/n sweeps" begin
         sys = FdChemoInter(; name = :i)
-        @test Potts._p(sys, :schedule) == Any[Potts.ScheduleRepeat(4, [:sweep, :fields])]
+        @test PottsDynamics._p(sys, :schedule) == Any[PottsDynamics.ScheduleRepeat(4, [:sweep, :fields])]
         @test occursin(
             "repeat(4, sweep(fraction = 1//4), fields)",
             sprint(show, MIME"text/plain"(), sys)
@@ -177,7 +177,7 @@ end
     FieldsSetup, FieldsScheduleSetup,
 ] tags = [:potts, :fields] begin
     @testset "@schedule repeat: errors name the offender" begin
-        bad(ex) = fd_err(() -> Potts.schedule_repeat(ex))
+        bad(ex) = fd_err(() -> PottsDynamics.schedule_repeat(ex))
         @test occursin(
             "sweep(fraction = 1//4)",
             something(bad(:(repeat(4, sweep(fraction = 1 // 2), fields))), "")

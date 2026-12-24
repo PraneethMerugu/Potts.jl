@@ -9,8 +9,8 @@
         σ = _discrete_blocks(2)
         cs = mtkcompile(DiscreteFib(; name = :f))
         @test Set(
-            Potts.info(v).name
-                for v in Potts.declared_variables(getfield(cs, :sys))
+            PottsDynamics.info(v).name
+                for v in PottsDynamics.declared_variables(getfield(cs, :sys))
         ) ==
             Set([:fib₊fz, Symbol("fib₊fzₜ₋₁")])
         # the older lag has no MTK default: the operating point must give it
@@ -77,7 +77,7 @@ end
         # a step count, no period
         @test ticks(discrete_counter_model(_kd; mcs_duration = 0.5)) == 0:12
         for bad in (Clock(2.5), Clock(3.0; phase = 0.5), Clock(3.0; phase = 3.0))
-            @test_throws Potts.PottsCompileError mtkcompile(
+            @test_throws PottsDynamics.PottsCompileError mtkcompile(
                 discrete_counter_model(ShiftIndex(bad))
             )
         end
@@ -179,10 +179,10 @@ end
         # a node evolves only by its ticks (control: the same model without the statement
         # compiles)
         @test mtkcompile(DiscreteBad(; name = :b, case = :ok)) isa CompiledPottsSystem
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DiscreteBad(; name = :b, case = :write)
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DiscreteBad(; name = :b, case = :param)
         )
         # a Bool parameter coupled to a Real expression reads it as `!iszero`
@@ -384,8 +384,8 @@ end
     @testset "discrete components: array variables" begin
         cs = mtkcompile(DiscreteArray(; name = :a))
         @test Set(
-            Potts.info(v).name
-                for v in Potts.declared_variables(getfield(cs, :sys))
+            PottsDynamics.info(v).name
+                for v in PottsDynamics.declared_variables(getfield(cs, :sys))
         ) == Set([:ar₊dz_1, :ar₊dz_2])
         sol = solve(
             PottsProblem(cs, [ownership => _discrete_blocks(1, 8), kind => [1]], (0, 5)),
@@ -410,45 +410,45 @@ end
             @lattice Lattice((8, 8))
             @sweep Metropolis(; temperature = 1.0)
         end
-        @test_throws Potts.PottsCompileError mtkcompile(DiscreteUndetermined(; name = :u))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(DiscreteUndetermined(; name = :u))
     end
 end
 
-@testitem "discrete compile errors: MTK's relabelled, Potts' own propagate" setup = [
+@testitem "discrete compile errors: MTK's relabelled, PottsDynamics' own propagate" setup = [
     SymbolicSetup,
 ] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "discrete compile errors: MTK's relabelled, Potts' own propagate" begin
-        comp = Potts.ComponentSpec(
+    @testset "discrete compile errors: MTK's relabelled, PottsDynamics' own propagate" begin
+        comp = PottsDynamics.ComponentSpec(
             :grn, System([dA(_kd) ~ !dB(_kd - 1), dB(_kd) ~ dA(_kd - 1)], _tc; name = :grn),
             :model
         )
         # an MTK failure (an unknown with no update) names the component
-        bad = Potts.ComponentSpec(
+        bad = PottsDynamics.ComponentSpec(
             :grn, System([k2X(_kd) ~ k2Y(_kd - 1)], _tc; name = :grn),
             :model
         )
         err = try
-            Potts._compile_discrete(bad)
+            PottsDynamics._compile_discrete(bad)
             nothing
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
-        # a non-Potts error raised inside the compile call: relabelled
+        @test err isa PottsDynamics.PottsCompileError
+        # a non-PottsDynamics error raised inside the compile call: relabelled
         err = try
-            Potts._mtk_compile_call(sys -> throw(DomainError(sys, "outside Potts")), comp)
+            PottsDynamics._mtk_compile_call(sys -> throw(DomainError(sys, "outside PottsDynamics")), comp)
             nothing
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
-        # a Potts internal broken on purpose (a MethodError raised in components.jl):
+        @test err isa PottsDynamics.PottsCompileError
+        # a PottsDynamics internal broken on purpose (a MethodError raised in components.jl):
         # unchanged
         err = try
-            Potts._mtk_compile_call(
-                sys -> Potts._clock_cadence(comp, nothing, Any[], 1.0),
+            PottsDynamics._mtk_compile_call(
+                sys -> PottsDynamics._clock_cadence(comp, nothing, Any[], 1.0),
                 comp
             )
             nothing
@@ -457,7 +457,7 @@ end
         end
         @test err isa MethodError
         err = try
-            Potts._mtk_compile_call(sys -> Potts._discrete_plan(comp, nothing, 1.0), comp)
+            PottsDynamics._mtk_compile_call(sys -> PottsDynamics._discrete_plan(comp, nothing, 1.0), comp)
             nothing
         catch e
             e
@@ -466,29 +466,29 @@ end
     end
 end
 
-@testitem "stdlib frames are not Potts', brownians are rejected" setup = [
+@testitem "stdlib frames are not PottsDynamics', brownians are rejected" setup = [
     SymbolicSetup,
 ] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "stdlib frames are not Potts', brownians are rejected" begin
-        # a stdlib frame (recorded under the build machine's path) is not Potts code
+    @testset "stdlib frames are not PottsDynamics', brownians are rejected" begin
+        # a stdlib frame (recorded under the build machine's path) is not PottsDynamics code
         bt = try
             Statistics.quantile([1.0], 2.0)
         catch
             catch_backtrace()
         end
-        @test !Potts._raised_in_potts(bt)
-        Potts.ModelingToolkitBase.@variables y(Potts.t) = 1.0
-        Potts.ModelingToolkitBase.@parameters k = 0.3
-        Potts.ModelingToolkitBase.@brownians B
-        noisy = System([Potts.D(y) ~ -k * y + 5.0 * B], Potts.t; name = :noisy)
+        @test !PottsDynamics._raised_in_potts(bt)
+        PottsDynamics.ModelingToolkitBase.@variables y(PottsDynamics.t) = 1.0
+        PottsDynamics.ModelingToolkitBase.@parameters k = 0.3
+        PottsDynamics.ModelingToolkitBase.@brownians B
+        noisy = System([PottsDynamics.D(y) ~ -k * y + 5.0 * B], PottsDynamics.t; name = :noisy)
         err = try
-            Potts._reject_ignored_features(Potts.ComponentSpec(:noisy, noisy, :model))
+            PottsDynamics._reject_ignored_features(PottsDynamics.ComponentSpec(:noisy, noisy, :model))
             nothing
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
     end
 end

@@ -147,8 +147,8 @@
 @testsetup module ConvertSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "own_allocs.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using Statistics: mean
 const ON_DEVICE = PottsDevices.on_device()
 # ---------------------------------------------------------------------------------------
@@ -176,7 +176,7 @@ system(name::Symbol; sysname = :m) = Base.invokelatest(convert_model(name); name
 function build_error(ex::Expr; compile = true)
     try
         mod = Module()
-        Core.eval(mod, Expr(:toplevel, :(using Potts), ex))
+        Core.eval(mod, Expr(:toplevel, :(using PottsDynamics), ex))
         m = Base.invokelatest(getfield, mod, ex.args[3])
         compile && Base.invokelatest(mtkcompile, Base.invokelatest(m; name = :x))
         return nothing
@@ -186,7 +186,7 @@ function build_error(ex::Expr; compile = true)
 end
 vol(u) = Array(u.cell.volume)
 col(u, n) = Array(getfield(u.cell, n))
-ctx(prob) = Potts._host_ctx(prob)
+ctx(prob) = PottsDynamics._host_ctx(prob)
 const DIMS = (20, 20)
 const KINDS = (:cytoplasm, :lamellipodium, :nucleus)
 # kind indices 1, 2, 3
@@ -435,7 +435,7 @@ end
 function gap(prob, u, prop)
     a = apply(prob, u, prop)
     return energy_change(prob, u, prop) - (total_energy(prob, a) - total_energy(prob, u)) -
-        Potts._killing_credit(prob, u, prop, a)
+        PottsDynamics._killing_credit(prob, u, prop, a)
 end
 # A full recount (section B): the alive cells relabelled 1:n into a fresh convert-free
 # problem, whose trackers are computed from σ at construction.
@@ -880,11 +880,11 @@ end
         bad = Base.deepcopy(CONVERT)
         bad.args[2].args[3] = :lifecycle
         e2 = build_error(convert_src(:Canon; convert = bad))
-        @test e2 isa Potts.PottsCompileError && occursin("lifecycle", sprint(showerror, e2))
+        @test e2 isa PottsDynamics.PottsCompileError && occursin("lifecycle", sprint(showerror, e2))
         # two passes with one name
         twice = Expr(:block, CONVERT.args..., CONVERT.args...)
         e3 = build_error(convert_src(:Twice; convert = twice))
-        @test e3 isa Potts.PottsCompileError &&
+        @test e3 isa PottsDynamics.PottsCompileError &&
             occursin("protrusion", sprint(showerror, e3))
         # control: the plain source builds
         @test build_error(convert_src(:Convertk)) === nothing

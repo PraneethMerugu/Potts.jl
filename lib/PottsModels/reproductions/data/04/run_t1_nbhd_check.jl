@@ -10,7 +10,7 @@
 #
 #   julia --project=lib/PottsModels/test lib/PottsModels/reproductions/data/04/run_t1_nbhd_check.jl \
 #       --out <dir> [--threads N] [--dry-run] [--tiny N]
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using Statistics: mean, median
 
 const USAGE = "usage: --out <dir> [--threads N] [--dry-run] [--tiny N]"

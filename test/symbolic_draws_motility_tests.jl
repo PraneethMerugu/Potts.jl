@@ -61,7 +61,7 @@
             @energy cells => (volume - 10 * rand())^2
             @sweep Metropolis(; temperature = T)
         end
-        @test_throws Potts.PottsCompileError mtkcompile(RandomEnergy(; name = :r))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(RandomEnergy(; name = :r))
     end
 end
 
@@ -99,17 +99,17 @@ end
             );
             seed = 5, capacity = 12
         )
-        key = Potts.CorePotts.RNGKey(prob.seed, prob.replica, prob.repeat)
+        key = PottsDynamics.CorePotts.RNGKey(prob.seed, prob.replica, prob.repeat)
         function U(e, n, m)
-            return Potts.CorePotts.uniform(
+            return PottsDynamics.CorePotts.uniform(
                 Float64,
-                Potts.CorePotts.draw(
+                PottsDynamics.CorePotts.draw(
                     key, m, e,
-                    Potts.CorePotts.stream_id("Potts.draw.$n")
+                    PottsDynamics.CorePotts.stream_id("Potts.draw.$n")
                 )[1]
             )
         end
-        E(c, g) = Potts.CorePotts.cell_entity(c, g)
+        E(c, g) = PottsDynamics.CorePotts.cell_entity(c, g)
         for (label, alg) in (
                 ("sequential", SequentialCPM()), ("checkerboard", CheckerboardCPM()),
             )
@@ -210,7 +210,7 @@ end
             @divide cells(A) when = mcs == 2, kind => Halve()
             @sweep Metropolis(; temperature = 1.0)
         end
-        @test_throws Potts.PottsCompileError mtkcompile(SplitKind(; name = :sk))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(SplitKind(; name = :sk))
     end
 end
 
@@ -236,9 +236,9 @@ end
             σ2 = copy(σ)
             σ2[x...] = new
             for k in 1:2
-                @test Potts._displacement_axis(Float64, st.cell, lat, prop, 1, k) ≈
+                @test PottsDynamics._displacement_axis(Float64, st.cell, lat, prop, 1, k) ≈
                     mean_x(σ2, k) - mean_x(σ, k)
-                @test Potts._displacement_axis(Float64, st.cell, lat, prop, 2, k) == 0
+                @test PottsDynamics._displacement_axis(Float64, st.cell, lat, prop, 2, k) == 0
             end
         end
         s = solve(p, SequentialCPM())
@@ -270,7 +270,7 @@ end
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
     end
 end
 
@@ -295,7 +295,7 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
         for case in 1:4
-            @test_throws Potts.PottsCompileError mtkcompile(
+            @test_throws PottsDynamics.PottsCompileError mtkcompile(
                 _BadCentroidRand(; name = :b, case)
             )
         end
@@ -477,8 +477,8 @@ end
         catch e
             e
         end
-        @test err_two isa Potts.PottsCompileError
-        @test_throws ArgumentError Potts._potts_model(
+        @test err_two isa PottsDynamics.PottsCompileError
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :_BadW1, quote
                 @kinds medium A
                 @variables n(model) = 0.0
@@ -490,7 +490,7 @@ end
                 @sweep Metropolis(; temperature = 1.0)
             end, @__MODULE__
         )
-        @test_throws ArgumentError Potts._potts_model(
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :_BadInput, quote
                 @kinds medium A
                 @variables n(model) = 0.0
@@ -555,12 +555,12 @@ end
         prob = _copyclock_problem(3)
         lat = prob.lattice
         t, s = (8, 5), (7, 5)
-        prop = Potts.CorePotts.Proposal(
-            Potts.CorePotts.linear_index(lat, t), Potts.CorePotts.linear_index(lat, s), t,
+        prop = PottsDynamics.CorePotts.Proposal(
+            PottsDynamics.CorePotts.linear_index(lat, t), PottsDynamics.CorePotts.linear_index(lat, s), t,
             1,
             prob.u0.ownership[t...], prob.u0.ownership[s...]
         )
-        @test prob.f.delta_H(prob.u0, prob.p, prop, Potts._host_ctx(prob)) ==
+        @test prob.f.delta_H(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob)) ==
             energy_change(prob, prob.u0, prop)
     end
 end
@@ -576,7 +576,7 @@ end
             @kinds medium A
             @variables u(site) = 0.0
             if use_hex
-                @lattice Lattice((8, 8); geometry = Potts.CorePotts.Hexagonal())
+                @lattice Lattice((8, 8); geometry = PottsDynamics.CorePotts.Hexagonal())
             else
                 @lattice Lattice((8, 8))
             end
@@ -614,47 +614,47 @@ end
                 return sprint(showerror, e)
             end
         end
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :drive_vec, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :drive_axis3, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :drive_axis0, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :pos_axis3, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :pos_vec, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :pos_missing_site, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :energy_dir, use_hex = false
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             DirDiagProbe(;
                 name = :bad, case = :drive_pre, use_hex = false
             )
         )
-        @test_throws ArgumentError Potts._potts_model(
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :DirBadParam, quote
                 @kinds medium A
                 @parameters direction = 1.0

@@ -101,7 +101,7 @@
 #   verdicts.tsv id kind value band result
 module FortunaPolarizationProtocol
 
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using PottsModels.Analysis: Analysis
 using StableRNGs: StableRNG
 using Statistics: mean, std

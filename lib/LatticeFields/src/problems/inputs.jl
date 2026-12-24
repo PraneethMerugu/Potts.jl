@@ -320,9 +320,9 @@ function _not_input(s, ks)
     end
     cpm = if _cpm_word(string(s)) || _cpm_word(name)
         string(
-            "; `", name, "` is a name `Potts.fields(model)` gives a CPM ",
+            "; `", name, "` is a name `PottsDynamics.fields(model)` gives a CPM ",
             "input, and a coupled PDESystem's inputs are its own: \
-                `Potts.field_inputs(integ, pdesys)` gives the values of ",
+                `PottsDynamics.field_inputs(integ, pdesys)` gives the values of ",
             "exactly the inputs of `pdesys`"
         )
     else
@@ -336,7 +336,7 @@ function _not_input(s, ks)
         )
     )
 end
-# a name a Potts model's `Potts.fields` gives a CPM input: a CPM word, or a
+# a name a Potts model's `PottsDynamics.fields` gives a CPM input: a CPM word, or a
 # CPM read as the model writes it (`volume[owner]`)
 function _cpm_word(n::AbstractString)
     return n in ("kind", "domain", "owner", "position", "site", "mcs", "time") ||

@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a defect, CI failure, or numerical discrepancy in Potts.jl
+description: Report a defect, CI failure, or numerical discrepancy in PottsDynamics.jl
 title: "[Bug]: "
 labels: ["bug"]
 body:

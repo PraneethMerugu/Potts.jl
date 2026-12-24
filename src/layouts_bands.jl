@@ -41,7 +41,7 @@ See also [`Rod`](@ref), [`Fibers`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Bar
     length::Float64
@@ -87,7 +87,7 @@ See also [`Chains`](@ref), [`Bar`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Rod
     n::Int
@@ -128,7 +128,7 @@ or `number` copies are placed.
 
 `shape` is a [`Bar`](@ref), a [`Rod`](@ref) or a round shape (`Circle`, `Sphere`,
 `HyperSphere` or an [`Interior`](@ref) of one, centered at the origin). Each draw, with
-`Potts.layer_rng(seed)`, picks an anchor site uniformly from the in-domain sites of
+`PottsDynamics.layer_rng(seed)`, picks an anchor site uniformly from the in-domain sites of
 `region` and, for a bar or a rod, a direction. The copy is the shape centered at the anchor
 (at its Cartesian position) along that direction. A draw is *rejected* when the copy
 
@@ -539,7 +539,7 @@ See also [`Bar`](@ref), [`Fill`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Fibers{K} <: AbstractLayout
     kind::K
@@ -634,7 +634,7 @@ See also [`Rod`](@ref), [`link!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Chains{K} <: AbstractLayout
     paths::Vector{Vector{Point}}

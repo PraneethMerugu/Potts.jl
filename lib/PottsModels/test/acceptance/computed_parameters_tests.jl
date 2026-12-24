@@ -31,7 +31,7 @@
 
 @testsetup module ComputedParametersSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 @potts_model Chain begin
     @kinds medium P Q
     @parameters begin
@@ -228,7 +228,7 @@ end
             )
             @test computed_refused(
                 () -> PottsProblem(
-                    sys, [op; Potts.lookup(sys, :β) => 5.0], (0, 5);
+                    sys, [op; PottsDynamics.lookup(sys, :β) => 5.0], (0, 5);
                     seed = 7
                 ),
                 :β,
@@ -261,7 +261,7 @@ end
             @test total_energy(r2) == 405 + 3 * 25                # 480
             # a hand-edited object gets consistent computed values (γ follows β), never a
             # mix
-            hand = Potts._with_values(ck2.p, merge(NamedTuple(ck2.p), (γ = 1.0,)))
+            hand = PottsDynamics._with_values(ck2.p, merge(NamedTuple(ck2.p), (γ = 1.0,)))
             @test vals(remake(pβ; p = hand)).γ == 6.0
             # a continuation from the checkpoint, then a setter of another parameter
             i2 = init(remake(pβ; p = [:Jx => 20.0]), SequentialCPM(); checkpoint = ck2)

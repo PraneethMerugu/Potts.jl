@@ -16,7 +16,7 @@
 # workgroup size it chooses (D-403). If lanes did interleave, or a counter increment were
 # lost, the faithfulness checks (old owners, final ownership) would fail.
 
-const CL_CP = Potts.CorePotts
+const CL_CP = PottsDynamics.CorePotts
 
 struct CopyLog{M, V, C}
     rec::M      # 5 × capacity: target, source, dir, old, new
@@ -67,7 +67,7 @@ function cb_replay(prob, log::CopyLog, mcs::Integer, after)
             )
             a = after(prob, s, prop)
             dtot = total_energy(prob, a) - total_energy(prob, s) +
-                Potts._killing_credit(prob, s, prop, a)
+                PottsDynamics._killing_credit(prob, s, prop, a)
             worst = max(worst, abs(log.dh[k] - dtot))
             s = a
         end

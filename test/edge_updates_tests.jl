@@ -4,17 +4,17 @@
 # acceptance file leaves to the implementer, and zero warm allocations.
 
 @testsetup module EdgeUpdatesSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-const EU_CP = Potts.CorePotts
+const EU_CP = PottsDynamics.CorePotts
 
 function eu_error(f, words...)
     return try
         f()
         false
     catch err
-        err isa Union{ArgumentError, Potts.PottsCompileError}
+        err isa Union{ArgumentError, PottsDynamics.PottsCompileError}
     end
 end
 
@@ -259,7 +259,7 @@ end
             "another cadence"
         )
         # a link variable not written in the block reads its stored value (no refusal)
-        @test mtkcompile(eu_case(:stored_read)) isa Potts.CompiledPottsSystem
+        @test mtkcompile(eu_case(:stored_read)) isa PottsDynamics.CompiledPottsSystem
         # the vocabulary is that of `links(rel)` and `@unlink`: no bare cell quantities
         @test eu_error(() -> mtkcompile(eu_case(:bare_volume)), "volume", "link update")
         @test eu_error(() -> mtkcompile(eu_case(:bare_cell_var)), "g")

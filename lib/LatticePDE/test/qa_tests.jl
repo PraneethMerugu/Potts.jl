@@ -24,7 +24,7 @@ end
         qa_api_docs(
             LatticePDE;
             docs_dir = joinpath(@__DIR__, "..", "..", "..", "docs"),
-            doc_module_names = ["Potts.LatticePDE"]
+            doc_module_names = ["PottsDynamics.LatticePDE"]
         )
         # `VarDomainPairing` (what `x ∈ (a, b)` builds) is not declared public by Symbolics.
         # `get_unit` (MTK unit inference, which registered operators extend) is not declared

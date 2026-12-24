@@ -12,7 +12,7 @@
 # usage: julia --project=docs replicate.jl <outfile> <group> <ncells> <start_seed> <run_seed> <T> <Vd> <Vl> <t_end>
 #   Vd == Vl == 40 → the published `GranerGlazier` (page parameters, T as given);
 #   otherwise the per-kind target-area variant below (scan (b) only).
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 
 const PAPER_MCS = 16
 const MARGIN = 60

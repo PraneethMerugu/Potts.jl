@@ -45,7 +45,7 @@
 #
 # <<paper_run>>
 #
-# ## The model in Potts.jl
+# ## The model in PottsDynamics.jl
 #
 # The constructor's definition, abridged:
 #
@@ -88,8 +88,8 @@
 # end
 # ```
 #
-using Potts, PottsModels
-using Potts.Layouts
+using PottsDynamics, PottsModels
+using PottsDynamics.Layouts
 using CairoMakie
 mkpath("openvt") #hide
 

@@ -4,8 +4,8 @@
 # names (`kind_names`); and the build errors name the table, the entry and the fix.
 
 @testsetup module KindTableSetup
-using Potts, Test
-using Potts.Layouts
+using PottsDynamics, Test
+using PottsDynamics.Layouts
 
 """The exception `f()` throws (a macro expansion's `LoadError` unwrapped), or `nothing`."""
 function kt_error(f)

@@ -3,7 +3,7 @@
 #
 # The surface:
 #
-#   Potts._substream_seed(seed::Integer, stream::Union{Symbol, AbstractString}) -> UInt64
+#   PottsDynamics._substream_seed(seed::Integer, stream::Union{Symbol, AbstractString}) -> UInt64
 #       (internal; not exported, not `public`)
 #     The seed of sub-stream `stream` of top-level seed `seed` (0 ≤ seed ≤ typemax(UInt64)):
 #         _substream_seed(seed, stream) =
@@ -33,7 +33,7 @@
 #     still hold). The clocks keep their recipe (one cell at a time in id order; a leader
 #     draws nothing and gets −1; a follower draws u = rand(rng), −1 if u > pp, else
 #     Float64(rand(rng, 0:74))) on the stream
-#         StableRNG(Potts._substream_seed(seed, :clock))
+#         StableRNG(PottsDynamics._substream_seed(seed, :clock))
 #     instead of StableRNG(seed + 1). The clocks therefore change per seed (expected); the
 #     law does not.
 #
@@ -65,7 +65,7 @@
 
 @testsetup module SubstreamSeedsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # D-138: PottsModels no longer depends on StableRNGs
 
@@ -92,8 +92,8 @@ function ref(seed, stream)
             UInt64(fnv(stream))
     )
 end
-has() = isdefined(Potts, :_substream_seed)
-mix(seed, stream) = Potts._substream_seed(seed, stream)
+has() = isdefined(PottsDynamics, :_substream_seed)
+mix(seed, stream) = PottsDynamics._substream_seed(seed, stream)
 # ------------------------------------------------------------------------------------------
 # Statistics (no Statistics dependency in this test environment)
 # ------------------------------------------------------------------------------------------
@@ -242,7 +242,7 @@ function rng_sites(src::AbstractString)
     walk(Meta.parseall(src))
     return n[]
 end
-const ROOT = pkgdir(Potts)
+const ROOT = pkgdir(PottsDynamics)
 function substream_files()
     dirs = [
         joinpath(ROOT, "src"), joinpath(ROOT, "ext"),
@@ -289,8 +289,8 @@ end
         @test has()
         if has()
             # internal: not exported
-            @test !(:_substream_seed in names(Potts))
-            @test !Base.ispublic(Potts, :_substream_seed)                   # nor public
+            @test !(:_substream_seed in names(PottsDynamics))
+            @test !Base.ispublic(PottsDynamics, :_substream_seed)                   # nor public
             for seed in (0, 1, 2, 0x05cd2609, typemax(UInt64) - 1, typemax(UInt64)),
                     stream in (:clock, :points, :kinds, :a)
 
@@ -335,7 +335,7 @@ end
         @test isempty(hits)
         isempty(hits) || @info "substream seeds: seed derivations by arithmetic" hits
         # akeeb_state's clocks go through the mixer (directly, or through the public
-        # `Potts.layer_rng(seed, stream)` that wraps it, D-138)
+        # `PottsDynamics.layer_rng(seed, stream)` that wraps it, D-138)
         akeeb = Meta.parseall(
             read(joinpath(pkgdir(PottsModels), "src", "akeeb.jl"), String)
         )
@@ -375,7 +375,7 @@ end
         @test !isempty(scan("g(l) = StableRNG(hash(l.seed))"))
         @test !isempty(scan("g(seed) = (seed += 2; seed)"))
         @test !isempty(scan("g(rng, s) = Random.seed!(rng, s * 3)"))
-        @test isempty(scan("rng = StableRNG(Potts._substream_seed(seed, :clock))"))
+        @test isempty(scan("rng = StableRNG(PottsDynamics._substream_seed(seed, :clock))"))
         @test isempty(scan("rng = StableRNG(_substream_seed(l.seed, :points)); r2 = \
             StableRNG(l.seed); r3 = MersenneTwister(seed)"))
         @test isempty(scan("_substream_seed(seed::Integer, s) = \

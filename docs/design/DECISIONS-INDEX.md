@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-410`)
+# Decision Index (`D-001`–`D-411`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -16,6 +16,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | `D-287`, `D-290`, `D-293`, `D-294`, `D-298`, `D-371` | SciML conformance (`LinearSolve`, `InitializationProblem`, `AbstractSystem`, QA guards), behavior tests, no prose or source scans, per-PR code stats (`D-371`) | **Active** (`D-137` superseded by `D-256`/`D-259` W-lite container; `D-298` check-bounds and CompatHelper workflows target `main`). |
 | `D-393` | **v0.5 release plan**: feature freeze (exceptions only for a paper model or a named lab user, one DECISIONS line each), phases with exit criteria and no dates, fresh-modeler walkthrough as the release gate, GitHub milestones, CC3D/Morpheus layer deferred to 0.6 (#257) | **Active** (amends ROADMAP Phase 6 waves and AUTONOMY §7.2; performance guardrails set by D-395). |
 | `D-410` | **Plotting as Makie extensions**: `CorePottsMakieExt` (`pottsplot`, `pottsboundaries`, `contactmap`) and `LatticeFieldsMakieExt` (`fieldplot`), functions owned by CorePotts and LatticeFields and re-exported by Potts; stubs with no fallback method and an error hint; hooks `CorePotts._kind_names` (#309) and `LatticeFields.field_frame`; `plot(sol; idxs)` is SciML's recipe (`tslocation`, `DiffEqArray` for a list of `idxs`); `lib/MakiePotts` and the render-frame contract removed with no shims (D-254); plotting edits to the frozen 01, 09, 10 and `01_merks_page_tests.jl` item (i); `potts-inspector` deferred to 0.6 | **Active** (maintainer-approved 2026-12-24 in PR #352, with the D-172 test adaptations, protected commit `b408c9b9c`, two `data/09` re-render scripts, and `contactmap` freeze exception; amends `D-018`, `D-292`, `D-302`, `D-393`, `D-394`, `D-396`, `D-397`; freeze exception under `D-393`). |
+| `D-411` | **Root package `Potts` → `PottsDynamics`, repository `Potts.jl` → `PottsDynamics.jl`**: same UUID, no alias (D-254); General's name-distance rule; `LatticePDE`, the sibling packages, `@potts_model` and the `Potts*` types keep their names; random stream names, the saved-frame format tag and the OpenVT file names keep `Potts`; fingerprints change; `lock_rename.sh` for old Manifests; mechanical rename in the frozen files and in the `.jl` scripts under `reproductions/data/`, in two separate commits; repository renamed immediately before the merge | **Active** (maintainer-approved 2026-12-24 in PR #356; amends `D-393`, `D-394`). |
 
 ## 2. Checkerboard, Read Layer & Kernels
 

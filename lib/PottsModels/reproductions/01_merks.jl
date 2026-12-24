@@ -30,8 +30,8 @@
 # pre-registered checks pass.** V-C12, the displacement ratio, is read from MCS 0 as in the
 # paper's figure, from the record's stored snapshots without new runs.
 
-using Potts, PottsModels
-using Potts.Layouts
+using PottsDynamics, PottsModels
+using PottsDynamics.Layouts
 using CairoMakie
 using Statistics: mean, std
 using Markdown
@@ -349,14 +349,14 @@ end
 # against the record. Each cell has its own color, without outlines.
 
 # ```@raw html
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_E1_std_s1001_cells.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_E1_std_s1001_cells.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>Merks2006, 500², 282 cells, 0 to 48 h (5760 MCS), seed 1001 (01a Fig. 4).</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_C3_r0_s3101_cells.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_C3_r0_s3101_cells.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>Merks2008, contact-inhibited sprout, 202², 128 cells, to code MCS 10 100 (10⁴ MCS after relaxation), seed 3101 (01b Figs. 4, 5).</figcaption></figure>
 # ```
 #
 # The files are on the release
-# [`reproductions-2026-10-08-merks`](https://github.com/PraneethMerugu/Potts.jl/releases/tag/reproductions-2026-10-08-merks).
+# [`reproductions-2026-10-08-merks`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-08-merks).
 #
 # ### Verdicts at a glance
 

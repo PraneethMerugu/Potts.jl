@@ -2,15 +2,15 @@
 # the layout protocol `paint!(op::LayoutState, l, lat)`, the layout report,
 # `Tiling(partial)` and `splits`.
 #
-# The surface (Potts, src/layouts.jl, unless noted):
+# The surface (PottsDynamics, src/layouts.jl, unless noted):
 #
-#   Potts.paint!(op::Potts.LayoutState, l, lat)                     (public, the one method)
+#   PottsDynamics.paint!(op::PottsDynamics.LayoutState, l, lat)                     (public, the one method)
 #       The extension method of every layer. `op` is opaque: a layer reads and writes it
 #       only through the accessors below, and reads the lattice only through the lattice
 #       queries (no `LatticeSpec` field). `Tiling`, `Scattered`, `Border`, `InsertUntil`,
 #       `overlay` and PottsModels' `VoronoiBall` are rewritten on it. The return value is
 #       ignored. `paint!(σ, kinds, l, lat)` is removed with no alias (D-028): no 4-argument
-#       `paint!` method is left in Potts or PottsModels.
+#       `paint!` method is left in PottsDynamics or PottsModels.
 #   State accessors (public):
 #       new_cell!(op, kind) -> id      allocates the next id, `ncells(op) + 1`; ids are
 #                                      those of the paint so far (compaction happens after
@@ -54,7 +54,7 @@
 #       other value throws an ArgumentError). `layout` warns (a message matching
 #       r"split cell") once per cell that later layers cut into disconnected pieces, unless
 #       EVERY layer that cut that cell has `splits = :allow`.
-#   remake(l::AbstractLayout; kw...) (SciMLBase's, exported by Potts) re-runs the keyword
+#   remake(l::AbstractLayout; kw...) (SciMLBase's, exported by PottsDynamics) re-runs the keyword
 #       constructor with the layer's own keywords overridden by `kw`, so it validates.
 #
 #   PottsModels: akeeb_layout(; lattice, seed, slab, seeding) is
@@ -74,7 +74,7 @@
 
 @testsetup module LayoutProtocolSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # D-138: PottsModels no longer depends on StableRNGs
 protocol_get(op, key) = only(last(p) for p in op if isequal(first(p), key))
@@ -108,46 +108,46 @@ end
 const SEEN = Any[]
 # One cell on a column (column 1 on a periodic x axis, else column 2) over every in-domain
 # site not owned by a cell of kind `avoid`, then one 2 × 2 box cell in the upper corner.
-struct Probe <: Potts.AbstractLayout
+struct Probe <: PottsDynamics.AbstractLayout
     kind::Symbol
     avoid::Symbol
 end
-function Potts.paint!(op::Potts.LayoutState, l::Probe, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Probe, lat)
     X, Y = size(lat)
-    push!(SEEN, (Potts.ncells(op), Potts.isperiodic(lat, 1), Potts.isperiodic(lat, 2)))
-    a = Potts.new_cell!(op, l.kind)
-    x = Potts.isperiodic(lat, 1) ? 1 : 2
+    push!(SEEN, (PottsDynamics.ncells(op), PottsDynamics.isperiodic(lat, 1), PottsDynamics.isperiodic(lat, 2)))
+    a = PottsDynamics.new_cell!(op, l.kind)
+    x = PottsDynamics.isperiodic(lat, 1) ? 1 : 2
     n = 0
     for y in 1:Y
-        Potts.indomain(lat, (x, y)) || continue
-        c = Potts.owner(op, (x, y))
-        c != 0 && Potts.kindof(op, c) === l.avoid && continue
-        n += Potts.assign!(op, (x, y), a)
+        PottsDynamics.indomain(lat, (x, y)) || continue
+        c = PottsDynamics.owner(op, (x, y))
+        c != 0 && PottsDynamics.kindof(op, c) === l.avoid && continue
+        n += PottsDynamics.assign!(op, (x, y), a)
     end
-    b = Potts.new_cell!(op, l.kind)
-    m = Potts.assign!(op, ((X - 1):X, (Y - 1):Y), b)
+    b = PottsDynamics.new_cell!(op, l.kind)
+    m = PottsDynamics.assign!(op, ((X - 1):X, (Y - 1):Y), b)
     push!(SEEN, (a, b, n, m))
-    Potts.record!(op; requested = 2, painted = 2)
+    PottsDynamics.record!(op; requested = 2, painted = 2)
     return nothing
 end
 # A layer that logs a warning of its own while painting one cell at `at`.
-struct Loud <: Potts.AbstractLayout
+struct Loud <: PottsDynamics.AbstractLayout
     at::NTuple{2, Int}
 end
-function Potts.paint!(op::Potts.LayoutState, l::Loud, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Loud, lat)
     @warn "Protocol loud layer at $(l.at)"
-    Potts.assign!(op, l.at, Potts.new_cell!(op, :loud))
-    Potts.record!(op; requested = 1, painted = 1)
+    PottsDynamics.assign!(op, l.at, PottsDynamics.new_cell!(op, :loud))
+    PottsDynamics.record!(op; requested = 1, painted = 1)
     return nothing
 end
 # Negative controls for the field-access check (never painted).
-struct Peek <: Potts.AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, l::Peek, lat)
-    Potts.assign!(op, (1, 1), Potts.new_cell!(op, :p))
+struct Peek <: PottsDynamics.AbstractLayout end
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Peek, lat)
+    PottsDynamics.assign!(op, (1, 1), PottsDynamics.new_cell!(op, :p))
     return lat.dims
 end
-struct PeekAlias <: Potts.AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, l::PeekAlias, lat)
+struct PeekAlias <: PottsDynamics.AbstractLayout end
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::PeekAlias, lat)
     L = lat
     d = getfield(L, :domain)
     return d
@@ -157,7 +157,7 @@ end
 # globals into SSA values (`%1 = lat; %2 = Base.getproperty; %3 = (%2)(%1, :dims)`), so
 # operands are resolved through them.
 function lat_field_reads(T)
-    m = only(methods(Potts.paint!, (Any, T, Any)))
+    m = only(methods(PottsDynamics.paint!, (Any, T, Any)))
     ci = Base.uncompressed_ast(m)
     lat = findfirst(==(:lat), ci.slotnames)
     lat === nothing && error("the paint! method of $T has no argument named `lat`")
@@ -359,10 +359,10 @@ end
                 :LayoutState, :paint!, :new_cell!, :assign!, :owner,
                 :kindof, :ncells, :record!, :isperiodic, :indomain,
             )
-            @test isdefined(Potts, n) && Base.ispublic(Potts, n)
+            @test isdefined(PottsDynamics, n) && Base.ispublic(PottsDynamics, n)
         end
         # control: internals are not
-        @test !Base.ispublic(Potts, :_warn_split)
+        @test !Base.ispublic(PottsDynamics, :_warn_split)
         # No LatticeSpec field in the custom layers; the checker sees field reads (controls)
         @test isempty(lat_field_reads(Probe))
         @test isempty(lat_field_reads(Loud))
@@ -726,17 +726,17 @@ end
     # --------------------------------------------------------------------------------------
     @testset "layout protocol: paint!(σ, kinds, …) and layout_tally are gone" begin
         @test !(
-            isdefined(Potts, :layout_tally) && (
-                Base.ispublic(Potts, :layout_tally) ||
-                    Base.isexported(Potts, :layout_tally)
+            isdefined(PottsDynamics, :layout_tally) && (
+                Base.ispublic(PottsDynamics, :layout_tally) ||
+                    Base.isexported(PottsDynamics, :layout_tally)
             )
         )
         @test !(
             isdefined(PottsModels, :layout_tally) &&
                 Base.ispublic(PottsModels, :layout_tally)
         )
-        @test Base.ispublic(Potts, :paint!)
-        ms = [m for m in methods(Potts.paint!) if m.module in (Potts, PottsModels)]
+        @test Base.ispublic(PottsDynamics, :paint!)
+        ms = [m for m in methods(PottsDynamics.paint!) if m.module in (PottsDynamics, PottsModels)]
         # Tiling, Scattered, Border, InsertUntil, overlay, Voronoi (VoronoiBall's successor,
         # D-138)
         @test length(ms) >= 6
@@ -744,13 +744,13 @@ end
         @test all(m -> m.nargs == 4, ms)
         for T in (
                 Tiling, Scattered, Border, InsertUntil,
-                typeof(overlay(Border(:w), Border(:v))), Potts.Voronoi,
+                typeof(overlay(Border(:w), Border(:v))), PottsDynamics.Voronoi,
             )
-            @test isempty(methods(Potts.paint!, (AbstractArray, Any, T, Any)))
+            @test isempty(methods(PottsDynamics.paint!, (AbstractArray, Any, T, Any)))
             @test any(
                 m -> m.nargs == 4, methods(
-                    Potts.paint!, (
-                        Potts.LayoutState, T, Potts.LatticeSpec,
+                    PottsDynamics.paint!, (
+                        PottsDynamics.LayoutState, T, PottsDynamics.LatticeSpec,
                     )
                 )
             )
@@ -760,8 +760,8 @@ end
         # ball, lloyd = 30, kinds)`)
         ball = Circle(Point(12.5, 12.5), 8.0)
         op = layout(
-            Potts.Voronoi(
-                Potts.RandomPoints(4; region = ball, seed = 1);
+            PottsDynamics.Voronoi(
+                PottsDynamics.RandomPoints(4; region = ball, seed = 1);
                 region = ball, lloyd = 30, kinds = Int32[1, 2]
             ),
             (24, 24)

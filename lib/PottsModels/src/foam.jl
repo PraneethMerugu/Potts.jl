@@ -56,7 +56,7 @@ Differences from the paper:
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> ShearedFoam(; name = :foam, γ0 = 0.5) isa PottsSystem
 true
@@ -122,7 +122,7 @@ Brick row `r = 0, 1, …` covers `y = side·r + 1 … side·(r + 1)`; odd rows a
 `side ÷ 2` along `x`, wrapping around the periodic `x` axis. Bubble numbers run along each
 row: `r · (L_x ÷ side) + column + 1`. The lattice sides must be multiples of `side`; on
 256² that is the paper's 256 bubbles of 16². The wall is the staggered
-`Tiling((side, side); stagger = (side ÷ 2, 0), partial = :wrap)` of `Potts.Layouts`.
+`Tiling((side, side); stagger = (side ÷ 2, 0), partial = :wrap)` of `PottsDynamics.Layouts`.
 
 Throws an `ArgumentError` when a lattice side is not a multiple of `side`.
 
@@ -136,7 +136,7 @@ Throws an `ArgumentError` when a lattice side is not a multiple of `side`.
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> u0 = sheared_foam_state(; lattice = (32, 32), side = 8);
 

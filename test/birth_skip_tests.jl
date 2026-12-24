@@ -12,10 +12,10 @@
 # order).
 
 @testsetup module BirthSkipSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 using PottsModels: AkeebInvasion, akeeb_state, OpenVTGrowingMonolayer,
     openvt_monolayer_state, OpenVTReferenceMonolayer,
@@ -224,9 +224,9 @@ end
         ]
         for (label, model, divides, reads) in cases
             c = mtkcompile(model)
-            @test Potts._numbers_cells(c) == divides
+            @test PottsDynamics._numbers_cells(c) == divides
             @test getfield(c, :uses_birth) == reads
-            @test Potts._tracks_births(c) == (divides && reads)
+            @test PottsDynamics._tracks_births(c) == (divides && reads)
         end
         # the state layout follows: a column and a counter only when the serials are kept
         for (model, keep) in (
@@ -320,17 +320,17 @@ end
     @testset "post-run reads of `birth` on a birth-free dividing model are refused" begin
         prob = bs_akeeb(; tspan = (0, 3))
         sol = solve(prob, SequentialCPM())
-        @test_throws ArgumentError sol[Potts.B.birth]
+        @test_throws ArgumentError sol[PottsDynamics.B.birth]
         err = try
-            sol[Potts.B.birth]
+            sol[PottsDynamics.B.birth]
             nothing
         catch e
             e
         end
         @test err isa ArgumentError
-        @test_throws ArgumentError sol[Potts.B.birth + 1]
+        @test_throws ArgumentError sol[PottsDynamics.B.birth + 1]
         # other quantities still read
-        @test length(sol[Potts.B.volume][end]) == length(sol.u[end].cell.kind)
+        @test length(sol[PottsDynamics.B.volume][end]) == length(sol.u[end].cell.kind)
         # a state with the serial layout is a state of another model: an ArgumentError
         # naming the model
         with = bs_with_serials(prob)

@@ -93,7 +93,7 @@
 @testsetup module GlobalConnectivitySetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Geometry (index space)
 const HEX = ((1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1))
@@ -657,7 +657,7 @@ Every `step`-th copy of `u` (state of `prob`) checked against brute force; retur
 function check_dh(prob, u, geom; periodic, step = 3, tol = 0.0)
     σ = Array(u.ownership)
     dims = size(σ)
-    ctx = Potts._host_ctx(prob)
+    ctx = PottsDynamics._host_ctx(prob)
     E0 = global_energy(σ, geom; periodic)
     n = nE = nD = nnz = 0
     k = 0
@@ -898,7 +898,7 @@ end
             σ = random_σ(dims, 3, 60 + seed)
             prob = PottsProblem(M(; name = :b), [ownership => σ, kind => KINDS], (0, 1))
             u = prob.u0
-            ctx = Potts._host_ctx(prob)
+            ctx = PottsDynamics._host_ctx(prob)
             k = 0
             for I in CartesianIndices(σ), o in sources(geom)
                 x = Tuple(I)
@@ -939,7 +939,7 @@ end
             CorePotts.linear_index(prob.lattice, x),
             CorePotts.linear_index(prob.lattice, y), x, 1, σ[x...], σ[y...]
         )
-        @test round(Int, prob.f.delta_H(prob.u0, prob.p, prop, Potts._host_ctx(prob))) == 0
+        @test round(Int, prob.f.delta_H(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob))) == 0
     end
 end
 
@@ -1377,7 +1377,7 @@ end
         end
         for line in (:(@drive copy => largest_piece), :(@drive copy => 1.0 * largest_piece))
             e = global_build(case(line))
-            @test e isa Potts.PottsCompileError && occursin("largest_piece", msg(e))
+            @test e isa PottsDynamics.PottsCompileError && occursin("largest_piece", msg(e))
         end
         # a model without Global has no counter
         σ = zeros(Int32, 10, 10)

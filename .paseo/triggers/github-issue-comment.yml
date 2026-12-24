@@ -6,7 +6,7 @@ enabled: true
     filters:
       contains: '@paseo'
       exclude_contains: '<!-- paseo-issue-reply -->'
-      repo: PraneethMerugu/Potts.jl
+      repo: PraneethMerugu/PottsDynamics.jl
       from_users:
         - PraneethMerugu
 inputs:
@@ -60,7 +60,7 @@ run:
     - This is a read-only planning/Q&A run on the `main` checkout: do NOT modify repository files or switch branches. Never run `pgrep -f` or `pkill -f`.
 
     Handle this `@paseo` comment on the GitHub issue:
-    1. Read the full issue and thread comments (`gh api repos/PraneethMerugu/Potts.jl/issues/<num>` and `.../comments`) plus relevant `docs/design/DECISIONS.md`, `MEMORY.md`, and source/test files.
+    1. Read the full issue and thread comments (`gh api repos/PraneethMerugu/PottsDynamics.jl/issues/<num>` and `.../comments`) plus relevant `docs/design/DECISIONS.md`, `MEMORY.md`, and source/test files.
     2. Answer the question or revise the implementation plan / issue body (`gh issue edit <num> --body ...` if asked) cleanly and concisely, citing only observed files, lines, and decisions.
     3. If the comment author is `PraneethMerugu` and explicitly asks `@paseo build` (or `@paseo implement`) and no unresolved `blocked` / open ruling remains, swap `plan:needed`/`needs-human`/`blocked` -> `agent:build` (`gh issue edit <num>`). Otherwise never add `agent:build`.
     4. Reply in-thread via `hub.reply` (include `<!-- paseo-issue-reply -->` and NEVER include `@paseo` in your reply). Call `hub.finish_execution`.
@@ -72,7 +72,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - PraneethMerugu/Potts.jl
+      - PraneethMerugu/PottsDynamics.jl
     permissions:
       contents: read
       issues: write

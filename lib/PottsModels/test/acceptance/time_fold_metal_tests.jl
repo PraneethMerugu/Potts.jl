@@ -17,7 +17,7 @@
 #     `mcs` fold is hoisted and the `time` fold is not. (Checked through the presence of the
 #     model slot `__odepop1`, the name `_hoist_populations` gives it.)
 #  2. The values on the CPU, `T = Float64` and `Float32`, `SequentialCPM` and
-#     `CheckerboardCPM`, `ExplicitEuler()`, `ExplicitEuler(substeps = 4)` and `Potts.RK4()`,
+#     `CheckerboardCPM`, `ExplicitEuler()`, `ExplicitEuler(substeps = 4)` and `PottsDynamics.RK4()`,
 #     equal a Jacobi oracle: every cell's fold reads the cells' ODE state at the start of
 #     the MCS's ODE step (D-086), held over the stages and substeps, while the cell's own
 #     `-2y` term advances. Within the step of MCS n (1-based), `mcs` is n − 1 and `time` is
@@ -42,9 +42,9 @@ const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal =
 const SOLVERS = (
     ("ExplicitEuler()", (;), :ee, 1), (
         "ExplicitEuler(substeps = 4)",
-        (; ode_solver = Potts.ExplicitEuler(substeps = 4)), :ee, 4,
+        (; ode_solver = PottsDynamics.ExplicitEuler(substeps = 4)), :ee, 4,
     ),
-    ("RK4()", (; ode_solver = Potts.RK4()), :rk4, 1),
+    ("RK4()", (; ode_solver = PottsDynamics.RK4()), :rk4, 1),
 )
 const TIME_FOLD_M = 4
 # MCS compared

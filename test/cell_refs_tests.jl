@@ -4,12 +4,12 @@
 # reach.
 
 @testsetup module CellRefsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
-cr_ctx(prob) = Potts._host_ctx(prob)
+cr_ctx(prob) = PottsDynamics._host_ctx(prob)
 
 # every Moore(1) copy of state `u` (target t takes source s's owner)
 function cr_props(prob, u)
@@ -43,7 +43,7 @@ function cr_worst_gap(prob, u)
     for prop in cr_props(prob, u)
         a = cr_apply(prob, u, prop)
         g = energy_change(prob, u, prop) - (total_energy(prob, a) - total_energy(prob, u)) -
-            Potts._killing_credit(prob, u, prop, a)
+            PottsDynamics._killing_credit(prob, u, prop, a)
         worst = max(worst, abs(g))
     end
     return worst
@@ -89,7 +89,7 @@ function cr_oncopy_paths(sys)
         foreach(visit, x.args)
         return
     end
-    visit(Potts.generated_code(sys).commit!)
+    visit(PottsDynamics.generated_code(sys).commit!)
     return (; adds, stores)
 end
 
@@ -487,7 +487,7 @@ end
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
     end
 end
 
@@ -582,7 +582,7 @@ end
         plain = cr_dead_problem()
         tracked = cr_dead_problem(; track = (:references,))
         # off: no counters, no counting code, no warning
-        @test !haskey(plain.u0.model, Potts.REF_COUNTS)
+        @test !haskey(plain.u0.model, PottsDynamics.REF_COUNTS)
         σ0 = copy(plain.u0.ownership)
         σ0[9, 9] = 3
         @test plain.f.fingerprint == PottsProblem(
@@ -592,7 +592,7 @@ end
         @test tracked.f.fingerprint != plain.f.fingerprint
         @test_logs solve(plain, SequentialCPM())
         # on: one warning naming the energy term
-        @test haskey(tracked.u0.model, Potts.REF_COUNTS)
+        @test haskey(tracked.u0.model, PottsDynamics.REF_COUNTS)
         @test_logs (:warn, r"@energy cells read a dead referent \d+ time") solve(
             tracked,
             SequentialCPM()
@@ -608,9 +608,9 @@ end
         end
         @test a.ownership == b.ownership
         # `remake` switches it, and a state of the untracked problem fits the tracked one
-        @test haskey(remake(plain; track = (:references,)).u0.model, Potts.REF_COUNTS)
-        @test !haskey(remake(tracked; track = ()).u0.model, Potts.REF_COUNTS)
-        @test haskey(remake(tracked; u0 = plain.u0).u0.model, Potts.REF_COUNTS)
+        @test haskey(remake(plain; track = (:references,)).u0.model, PottsDynamics.REF_COUNTS)
+        @test !haskey(remake(tracked; track = ()).u0.model, PottsDynamics.REF_COUNTS)
+        @test haskey(remake(tracked; u0 = plain.u0).u0.model, PottsDynamics.REF_COUNTS)
     end
 end
 
@@ -667,7 +667,7 @@ end
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
     end
 end
 
@@ -706,7 +706,7 @@ end
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
         σ = zeros(Int32, 12, 12)
         σ[3:5, 3:5] .= 1
         σ[3:5, 6:8] .= 2
@@ -721,7 +721,7 @@ end
 
 @testitem "a number read as a cell: no whole slot reads as the medium, a dead cell as \
            stored" setup = [CellRefsSetup] tags = [:potts, :cell_refs] begin
-    using Potts
+    using PottsDynamics
     # `q[idx[new]]` reads `q` at the slot that the number `idx[new]` names (`_as_slot`)
     @potts_model CRNumberIndex begin
         @kinds medium seg
@@ -764,7 +764,7 @@ end
            both algorithms keep them in the set (#208)" setup = [
     CellRefsSetup, OrderedSetup,
 ] tags = [:potts, :cell_refs] begin
-    using Potts
+    using PottsDynamics
     # Every model below reads another cell in the copy step through a reference that a copy
     # writes, follows or picks. Each is solved on both algorithms (`cr_solve_both`); on
     # both algorithms the written references also stay in the set the update can produce:
@@ -945,7 +945,7 @@ end
 
 @testitem "values that reach a cell index: SequentialCPM is exact, CheckerboardCPM \
            runs" setup = [CellRefsSetup] tags = [:potts, :cell_refs] begin
-    using Potts
+    using PottsDynamics
     # A number read as a cell (`root`, or an index into a cell variable), a cluster root
     # read as a referent, and `ifelse` branches that name a cell. Each model is solved on
     # both algorithms (`cr_solve_both`), and the written values stay in the set the update
@@ -1089,7 +1089,7 @@ end
            checkerboard; references and other columns are stored (#208, #236)" setup = [
     CellRefsSetup,
 ] tags = [:potts, :cell_refs] begin
-    using Potts
+    using PottsDynamics
     # The lockless checkerboard adds the change of an `@on_copy` cell write
     # (`CorePotts.oncopy_cell!`) when `x` is not a `CellRef`, the write reads the written
     # cell `x[idx]`, and a write of the column is a sum with that read as a bare term.
@@ -1159,7 +1159,7 @@ end
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts
+    using PottsDynamics
     # Many workgroups per phase on four threads: copies into one cell commit at once. Every
     # saved state holds only values that a copy wrote (#208), and the counters count every
     # copy.

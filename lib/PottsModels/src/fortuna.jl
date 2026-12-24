@@ -3,9 +3,9 @@
 # the `@fields` line binds to the site predicate of Eq 6: a lamellipodium site with a face
 # neighbor in the substrate. The parameters keep the names and defaults of the model.
 module FortunaField
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
         t_nounits as t
-    using Potts.LatticePDE: laplacian, lattice_domain
+    using PottsDynamics.LatticePDE: laplacian, lattice_domain
     const Dt = Differential(t)
     @parameters x y z
     @variables F(..) source(..)::Bool [input = true]
@@ -118,7 +118,7 @@ does not give its size). Their other parameters are those of Fortuna et al. (202
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 R, φ_l = 10, 0.05
 sys = FortunaMigration(; name = :fortuna, lattice = fortuna_dims(R, φ_l))
 op = [fortuna_state(R, sys); :R => Float64(R); :φ_l => φ_l]
@@ -320,7 +320,7 @@ function fortuna_state(R::Real, sys; nucleus::Symbol = :ball)
             "fortuna_state: `nucleus` must be :ball or :cube, got $(repr(nucleus))"
         )
     )
-    L, _, Lz = Potts.lattice(sys).dims
+    L, _, Lz = PottsDynamics.lattice(sys).dims
     c = (L / 2 + 1, L / 2 + 1, R + 1.5)                    # resting on the substrate
     center = Point(c...)
     region = if nucleus === :ball

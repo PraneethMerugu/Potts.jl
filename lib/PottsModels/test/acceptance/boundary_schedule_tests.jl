@@ -31,7 +31,7 @@
 #     substep's write and any `lower` clip, before the next substep's rate is evaluated)
 #     every site where `pred` holds is set to `v`. `pred` is re-evaluated from σ at every
 #     substep, so the mask moves with the cells (api-synthesis §2.11, 06).
-#   - `Dirichlet` and `NoFlux` are DSL names (`Potts.DSL`).
+#   - `Dirichlet` and `NoFlux` are DSL names (`PottsDynamics.DSL`).
 #   - Changing a boundary VALUE through a parameter (`remake(prob; p = [:S => …])`) does not
 #     regenerate code (`remake(…).f === prob.f`); changing the boundary SPEC does
 #     (fingerprint).
@@ -123,13 +123,13 @@
 #
 # Today this fails with `UndefVarError: @boundary not defined` / `UndefVarError: @schedule
 # not defined` (raised when a model source using them is evaluated, inside each testset),
-# and `Dirichlet`/`NoFlux` missing from `Potts.DSL`. The controls (oracle against hand-built
+# and `Dirichlet`/`NoFlux` missing from `PottsDynamics.DSL`. The controls (oracle against hand-built
 # CorePotts phases; the no-`@boundary` zero-flux model; the unscheduled order and lifecycle
 # models) pass on the base.
 
 @testsetup module BoundaryScheduleSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 using OrdinaryDiffEqRosenbrock: Rodas5P
 # =======================================================================================
@@ -225,16 +225,16 @@ end
 # at the face (its ghost rule above), a zero-flux face has no condition, and a site mask is
 # the masked condition `c ~ masked(mask, v)`, its 0/1 input `mask` bound to a kind test at
 # `@fields`. Each builder declares its axes, field, inputs and parameters
-# (`Potts.ModelingToolkitBase`'s `@parameters`, `@variables`) and returns `system(…)`.
+# (`PottsDynamics.ModelingToolkitBase`'s `@parameters`, `@variables`) and returns `system(…)`.
 function system(eq, bcs, dims, xs, dvs, ps)
-    return Potts.ModelingToolkitBase.PDESystem(
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
         [eq], bcs,
-        Potts.LatticePDE.lattice_domain(Potts.t, Tuple(xs), dims), [Potts.t; xs], dvs, ps;
+        PottsDynamics.LatticePDE.lattice_domain(PottsDynamics.t, Tuple(xs), dims), [PottsDynamics.t; xs], dvs, ps;
         name = :boundary_field
     )
 end
-const boundary_laplacian = Potts.LatticePDE.laplacian
-const boundary_masked = Potts.LatticePDE.masked
+const boundary_laplacian = PottsDynamics.LatticePDE.laplacian
+const boundary_masked = PottsDynamics.LatticePDE.masked
 # --- 1. the 2D absorbing ring
 # ---------------------------------------------------------------
 const RING_BASE = quote
@@ -245,11 +245,11 @@ const RING_BASE = quote
 end
 # `D(c) ~ Dc Δc + s`; `clamp`: c = cb on the border sites after every substep
 function ring_pde(; clamp)
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.2 s = 0.05 cb = 0.0
-    Potts.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
-    C, M = c(Potts.t, x, y), mask(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.2 s = 0.05 cb = 0.0
+    PottsDynamics.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
+    C, M = c(PottsDynamics.t, x, y), mask(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C) + s, [
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C) + s, [
             c(0, x, y) ~ 0.0;
             if clamp
                 [C ~ boundary_masked(M, cb)]
@@ -288,11 +288,11 @@ end
 # --- 2. a moving sink
 # -------------------------------------------------------------------------
 function sink_pde()
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.2 s = 0.05
-    Potts.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
-    C, M = c(Potts.t, x, y), mask(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.2 s = 0.05
+    PottsDynamics.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
+    C, M = c(PottsDynamics.t, x, y), mask(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C) + s, [
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C) + s, [
             c(0, x, y) ~ 0.0, C ~ boundary_masked(M, 0.0),
         ], (16, 16), [x, y],
         [C, M], [Dc, s]
@@ -324,13 +324,13 @@ end
 # `D(c) ~ Dc Δc`; `dirichlet`: x => (Dirichlet(0.0), NoFlux()), the value 0 at the low x
 # face and zero flux at the high one (`false`: zero flux on both)
 function face2_pde(; dirichlet = false)
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.2
-    Potts.ModelingToolkitBase.@variables c(..)
-    C = c(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.2
+    PottsDynamics.ModelingToolkitBase.@variables c(..)
+    C = c(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C), [
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C), [
             c(0, x, y) ~ 0.0;
-            dirichlet ? [c(Potts.t, 0, y) ~ 0.0] : []
+            dirichlet ? [c(PottsDynamics.t, 0, y) ~ 0.0] : []
         ],
         (16, 10), [x, y], [C], [Dc]
     )
@@ -345,15 +345,15 @@ const FACE2_AXES = ((0.0, :noflux), :periodic)
 # --------------------------------------------------------------------- x =>
 # (Dirichlet(1.0), Dirichlet(0.0)), y => (NoFlux(), Dirichlet(S)) and the border sites at 0
 function face3_pde()
-    Potts.ModelingToolkitBase.@parameters x y z Dc = 0.15 S = 2.0
-    Potts.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
-    C, M, t = c(Potts.t, x, y, z), mask(Potts.t, x, y, z), Potts.t
+    PottsDynamics.ModelingToolkitBase.@parameters x y z Dc = 0.15 S = 2.0
+    PottsDynamics.ModelingToolkitBase.@variables c(..) mask(..)::Bool [input = true]
+    C, M, t = c(PottsDynamics.t, x, y, z), mask(PottsDynamics.t, x, y, z), PottsDynamics.t
     bcs = [
         c(0, x, y, z) ~ 0.0, c(t, 0, y, z) ~ 1.0, c(t, 7, y, z) ~ 0.0,
         c(t, x, 6, z) ~ S, C ~ boundary_masked(M, 0.0),
     ]
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C), bcs, (7, 6, 5), [x, y, z], [C, M], [Dc, S]
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C), bcs, (7, 6, 5), [x, y, z], [C, M], [Dc, S]
     )
 end
 SRC[:Face3] = quote
@@ -385,12 +385,12 @@ end
 # ----------------------- `D(c) ~ rate`, its input `rate` bound to the model's parameter `s`
 # (which the drive reads too)
 function order_pde()
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables c(..) rate(..) [input = true]
-    C = c(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables c(..) rate(..) [input = true]
+    C = c(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ rate(Potts.t, x, y), [c(0, x, y) ~ 0.0],
-        (12, 12), [x, y], [C, rate(Potts.t, x, y)], Any[]
+        PottsDynamics.D(C) ~ rate(PottsDynamics.t, x, y), [c(0, x, y) ~ 0.0],
+        (12, 12), [x, y], [C, rate(PottsDynamics.t, x, y)], Any[]
     )
 end
 const ORDER_BASE = quote
@@ -457,12 +457,12 @@ const ORDER_EXPECT = (
 # ----------------------------------------------------------------- `D(c) ~ src`, its input
 # `src` bound to the owner's volume on the A sites
 function life_pde()
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables c(..) src(..) [input = true]
-    C = c(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables c(..) src(..) [input = true]
+    C = c(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ src(Potts.t, x, y), [c(0, x, y) ~ 0.0],
-        (12, 12), [x, y], [C, src(Potts.t, x, y)], Any[]
+        PottsDynamics.D(C) ~ src(PottsDynamics.t, x, y), [c(0, x, y) ~ 0.0],
+        (12, 12), [x, y], [C, src(PottsDynamics.t, x, y)], Any[]
     )
 end
 const LIFE_BASE = quote
@@ -487,13 +487,13 @@ end
 # --------------------------------------- `D(c) ~ Dc Δc + σc [A] − δc c [medium]`, c = 0 on
 # the border sites
 function merks_pde()
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.2 σc = 0.3 δc = 0.05
-    Potts.ModelingToolkitBase.@variables c(..) a(..)::Bool [input = true] med(..)::Bool [
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.2 σc = 0.3 δc = 0.05
+    PottsDynamics.ModelingToolkitBase.@variables c(..) a(..)::Bool [input = true] med(..)::Bool [
         input = true,
     ] mask(..)::Bool [input = true]
-    C, X, Y, M = c(Potts.t, x, y), a(Potts.t, x, y), med(Potts.t, x, y), mask(Potts.t, x, y)
+    C, X, Y, M = c(PottsDynamics.t, x, y), a(PottsDynamics.t, x, y), med(PottsDynamics.t, x, y), mask(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C) + σc * X - δc * C * Y, [
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C) + σc * X - δc * C * Y, [
             c(0, x, y) ~ 0.0, C ~ boundary_masked(M, 0.0),
         ],
         (16, 16), [x, y], [C, X, Y, M], [Dc, σc, δc]
@@ -544,14 +544,14 @@ end
 # --- 9. one host pass: an `Adaptive` cell ODE beside the field (Metal)
 # --------------------------- `D(c) ~ Dc Δc + [A]` on the periodic 16² lattice
 function host_pde()
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.1
-    Potts.ModelingToolkitBase.@variables c(..) a(..)::Bool [input = true]
-    C = c(Potts.t, x, y)
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.1
+    PottsDynamics.ModelingToolkitBase.@variables c(..) a(..)::Bool [input = true]
+    C = c(PottsDynamics.t, x, y)
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C) + a(Potts.t, x, y), [c(0, x, y) ~ 0.0], (
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C) + a(PottsDynamics.t, x, y), [c(0, x, y) ~ 0.0], (
             16, 16,
         ), [x, y],
-        [C, a(Potts.t, x, y)], [Dc]
+        [C, a(PottsDynamics.t, x, y)], [Dc]
     )
 end
 const HOST_BASE = quote
@@ -670,33 +670,33 @@ end
 # (the lattice has no axis `z`); and a masked condition on `wbin`, an input that reads the
 # site variable `wb`, a condition that sets no field
 function face2_bad(which)
-    Potts.ModelingToolkitBase.@parameters x y z Dc = 0.2
-    Potts.ModelingToolkitBase.@variables c(..)
+    PottsDynamics.ModelingToolkitBase.@parameters x y z Dc = 0.2
+    PottsDynamics.ModelingToolkitBase.@variables c(..)
     if which === :periodic
-        C = c(Potts.t, x, y)
+        C = c(PottsDynamics.t, x, y)
         return system(
-            Potts.D(C) ~ Dc * boundary_laplacian(C),
-            [c(0, x, y) ~ 0.0, c(Potts.t, x, 0) ~ 0.0], (16, 10), [x, y], [C], [Dc]
+            PottsDynamics.D(C) ~ Dc * boundary_laplacian(C),
+            [c(0, x, y) ~ 0.0, c(PottsDynamics.t, x, 0) ~ 0.0], (16, 10), [x, y], [C], [Dc]
         )
     end
-    C = c(Potts.t, x, y, z)
-    zface = Potts.ModelingToolkitBase.Differential(z)(c(Potts.t, x, y, 0)) ~ 0.0
+    C = c(PottsDynamics.t, x, y, z)
+    zface = PottsDynamics.ModelingToolkitBase.Differential(z)(c(PottsDynamics.t, x, y, 0)) ~ 0.0
     return system(
-        Potts.D(C) ~ Dc * boundary_laplacian(C),
+        PottsDynamics.D(C) ~ Dc * boundary_laplacian(C),
         [c(0, x, y, z) ~ 0.0, zface], (16, 10, 4), [x, y, z], [C], [Dc]
     )
 end
 function wb_bad()
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables w(..) wbin(..) [
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables w(..) wbin(..) [
         input = true, lattice_input_name = "wb",
     ] a(..)::Bool [input = true]
-    W = w(Potts.t, x, y)
+    W = w(PottsDynamics.t, x, y)
     return system(
-        Potts.D(W) ~ 0.0, [
-            w(0, x, y) ~ 0.0, wbin(Potts.t, x, y) ~ boundary_masked(a(Potts.t, x, y), 0.0),
+        PottsDynamics.D(W) ~ 0.0, [
+            w(0, x, y) ~ 0.0, wbin(PottsDynamics.t, x, y) ~ boundary_masked(a(PottsDynamics.t, x, y), 0.0),
         ],
-        (12, 12), [x, y], [W, wbin(Potts.t, x, y), a(Potts.t, x, y)], Any[]
+        (12, 12), [x, y], [W, wbin(PottsDynamics.t, x, y), a(PottsDynamics.t, x, y)], Any[]
     )
 end
 # =======================================================================================
@@ -1072,7 +1072,7 @@ end
         @test problem(:Face2, face...; fkw...) isa PottsProblem
         @test order_problem(:fields_sweep) isa PottsProblem
         # removed with `@boundary`
-        @test !(:Dirichlet in keys(Potts.DSL)) && !(:NoFlux in keys(Potts.DSL))
+        @test !(:Dirichlet in keys(PottsDynamics.DSL)) && !(:NoFlux in keys(PottsDynamics.DSL))
     end
 end
 

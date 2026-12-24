@@ -26,7 +26,7 @@
 # the jobs and the cost and runs nothing but the gate. `--tiny N` (a harness check, not a
 # result) runs the first N jobs of the schedule with the cap cut to 30 paper MCS into
 # <out>/jobs-tiny/ and writes no scan.tsv.
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using Statistics: mean, median
 
 # ------------------------------------------------------------------------------------------

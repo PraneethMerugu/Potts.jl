@@ -1,21 +1,21 @@
 """
     PottsModels
 
-Published cellular Potts models written in the `Potts` authoring surface, with the initial
+Published cellular Potts models written in the `PottsDynamics` authoring surface, with the initial
 conditions used to validate them against the legacy implementations.
 Each model is an ordinary `@potts_model` constructor: `GranerGlazier(; name = :sorting)`,
 keywords override structural parameters and parameter defaults, and `@extend` builds on it.
 """
 module PottsModels
 
-using Potts: Potts, @potts_model, Closed, DiscreteCallback, Lattice, Metropolis, Moore,
+using PottsDynamics: PottsDynamics, @potts_model, Closed, DiscreteCallback, Lattice, Metropolis, Moore,
     NeighborOrder, Periodic,
     RandomPlane, VonNeumann, kind, major_length, ownership, terminate!
-using Potts.Layouts: Border, Center, Circle, Eden, Fill, Group, InsertUntil, Interior,
+using PottsDynamics.Layouts: Border, Center, Circle, Eden, Fill, Group, InsertUntil, Interior,
     Objects, Point, RandomPoints, Scattered, Sphere, Splits, Tiling, Voronoi,
     layout, overlay
 # for the compile workload (end of this file)
-using Potts: CheckerboardCPM, ExplicitEuler, PottsProblem, SequentialCPM, init, mtkcompile,
+using PottsDynamics: CheckerboardCPM, ExplicitEuler, PottsProblem, SequentialCPM, init, mtkcompile,
     step!
 using DelimitedFiles: readdlm
 using Printf: @sprintf
@@ -53,7 +53,7 @@ include("fortuna.jl")
 include("benchmarks/openvt_analysis.jl")
 
 # Precompile the models (D-047; in this file because the guardrails build every other src
-# file from `using Potts` alone): every constructor and its `mtkcompile`, and for the
+# file from `using PottsDynamics` alone): every constructor and its `mtkcompile`, and for the
 # published models the first `PottsProblem` and sequential MCS in their usual configuration
 # (Akeeb also in Float32, sequential and checkerboard; Merks and Fortuna also in Float32
 # under checkerboard), so a session's first construction, problem and MCS reuse cached

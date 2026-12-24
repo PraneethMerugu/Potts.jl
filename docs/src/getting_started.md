@@ -13,7 +13,7 @@ below first.
 
 !!! tip "Julia in five minutes"
     - Run code in the Julia REPL (type `julia` in a terminal) or in a notebook. Load packages
-      with `using Potts`.
+      with `using PottsDynamics`.
     - `x = 1.0` makes a variable. `[1, 2, 3]` is a vector, and `[1 2; 3 4]` is a 2×2 matrix
       (`;` separates the rows). Indices start at 1: `v[1]` is the first element, and `v[end]`
       is the last.
@@ -52,13 +52,13 @@ rule** decides whether to accept the copy:
 The **temperature** ``T`` sets how much the cell membranes fluctuate. One **Monte Carlo
 step** (MCS) is as many copy attempts as there are sites.
 
-In Potts.jl you write ``H`` and the copy rules as equations. Potts.jl derives the **energy
+In PottsDynamics.jl you write ``H`` and the copy rules as equations. PottsDynamics.jl derives the **energy
 change** of a copy (``\Delta H``) and generates the simulation code.
 
 ## Step 1: load the packages
 
 ```@example start
-using Potts            # the modeling language and the solvers
+using PottsDynamics    # the modeling language and the solvers
 using PottsModels      # published models and their initial states
 using CairoMakie       # the plots: a Makie backend that draws figures and videos to files
 CairoMakie.activate!(type = "png") # hide
@@ -129,7 +129,7 @@ object. Give the model a name (here `sorting`) with `@named`:
 Keywords change the defaults. For example, `CellSorting(; name = :hot, T = 20.0)` is the
 same model with a higher temperature.
 
-!!! note "This model ships with Potts"
+!!! note "This model ships with PottsDynamics"
     `PottsModels` contains this model as `GranerGlazier`, with its documentation and a
     [paper page](@ref model-graner-glazier) that follows the paper. We write it out here to
     show how to build a model. `@named sorting = GranerGlazier()` gives the same model.

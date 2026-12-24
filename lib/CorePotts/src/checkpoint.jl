@@ -229,7 +229,7 @@ function SciMLBase.reinit!(
     sync!(_stats(integ), integ.backend)            # reset below with the statistics
     # (the problem's own state: its derivative parts)
     fresh = u0 === integ.prob.u0
-    # symbolic maps; a state is laid out for the model's functions (e.g. Potts' ODE scratch)
+    # symbolic maps; a state is laid out for the model's functions (e.g. PottsDynamics' ODE scratch)
     u0 = first(_drawn_of(remake_state(integ.f.sys, integ.prob, u0)))
     _same_shape(integ.state, u0) || throw(
         ArgumentError(

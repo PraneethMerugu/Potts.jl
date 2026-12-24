@@ -28,7 +28,7 @@
                 CorePotts.linear_index(p.lattice, x),
                 CorePotts.linear_index(p.lattice, y), x, 1, σ[x...], σ[y...]
             )
-            return p.f.constraint(p.u0, p.p, prop, Potts._host_ctx(p))
+            return p.f.constraint(p.u0, p.p, prop, PottsDynamics._host_ctx(p))
         end
         σ = zeros(Int32, 12, 12)
         σ[6, 6] = 1
@@ -91,7 +91,7 @@ end
                     CorePotts.linear_index(p.lattice, x),
                     CorePotts.linear_index(p.lattice, y), x, 1, σ[x...], σ[y...]
                 )
-                return p.f.delta_H(p.u0, p.p, prop, Potts._host_ctx(p)) -
+                return p.f.delta_H(p.u0, p.p, prop, PottsDynamics._host_ctx(p)) -
                     energy_change(p, p.u0, prop)
             end
             return d((7, 5), (8, 5)), d((8, 5), (7, 5))     # (retraction, extension)
@@ -151,7 +151,7 @@ end
             return PottsProblem(sys, [ownership => σ, kind => [:cell]], (0, 1))
         end
         for rel in (:spacing, :lattice, :mobility)
-            @test_throws Potts.PottsCompileError build(rel)
+            @test_throws PottsDynamics.PottsCompileError build(rel)
         end
         # control: any other name
         @test build(:far) isa CorePotts.PottsProblem
@@ -169,7 +169,7 @@ end
     :symbolic,
 ] begin
     @testset "`a` and `b` are reserved globally" begin
-        expand(body) = Potts._potts_model(:X, body, @__MODULE__)
+        expand(body) = PottsDynamics._potts_model(:X, body, @__MODULE__)
         for decl in (
                 :(@kinds medium a), :(@kinds medium A b), :(@observed b ~ volume),
                 :(@neighborhoods a = Moore(1)),
@@ -193,25 +193,25 @@ end
                 @observed b₀ ~ volume
             end
         ) isa Expr     # control
-        V = Potts.B.volume
+        V = PottsDynamics.B.volume
         function prog(; kinds = [:medium, :cell], variables = Any[])
-            return Potts.PottsSystem(;
+            return PottsDynamics.PottsSystem(;
                 name = :prog, kinds,
-                lattice = Potts.lattice_spec((12, 12)), variables, energies = [
-                    Potts.energy(
-                        Potts.cells(1) =>
+                lattice = PottsDynamics.lattice_spec((12, 12)), variables, energies = [
+                    PottsDynamics.energy(
+                        PottsDynamics.cells(1) =>
                             (V - 16)^2
                     ),
                 ],
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0)
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
             )
         end
         # control
-        @test prog() isa Potts.PottsSystem
+        @test prog() isa PottsDynamics.PottsSystem
         @test_throws ArgumentError prog(;
             variables = Any[
-                Potts.variable(
-                    only(Potts.Symbolics.@variables b(Potts.t)), :cell;
+                PottsDynamics.variable(
+                    only(PottsDynamics.Symbolics.@variables b(PottsDynamics.t)), :cell;
                     default = 0.0
                 )
             ]
@@ -260,9 +260,9 @@ end
                     idx
             )
         end
-        code = Potts.generated_code(sys).delta_H
+        code = PottsDynamics.generated_code(sys).delta_H
         @assert has_cue_ref(code, :sn) && has_cue_ref(code, :target)
-        return Potts._rgf(swap(code))
+        return PottsDynamics._rgf(swap(code))
     end
 
     @testset "contact terms read site values: $name" for (
@@ -292,27 +292,27 @@ end
 ] begin
     @testset "x′ outside contact terms is rejected" begin
         function bad(E)
-            return Potts.PottsSystem(;
-                name = :bad, kinds = [:medium, :A], lattice = Potts.lattice_spec((8, 8)),
-                variables = [c], energies = [Potts.energy(E)],
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0)
+            return PottsDynamics.PottsSystem(;
+                name = :bad, kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
+                variables = [c], energies = [PottsDynamics.energy(E)],
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
             )
         end
-        c = Potts.variable(only(Potts.Symbolics.@variables c(Potts.t)), :site)
-        @test_throws Potts.PottsCompileError mtkcompile(
+        c = PottsDynamics.variable(only(PottsDynamics.Symbolics.@variables c(PottsDynamics.t)), :site)
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             bad(
-                Potts.SITES =>
-                    Potts._primed(c)
+                PottsDynamics.SITES =>
+                    PottsDynamics._primed(c)
             )
         )
-        @test mtkcompile(bad(Potts.CONTACTS => c * Potts._primed(c))) isa
-            Potts.CompiledPottsSystem
-        @test_throws ArgumentError Potts._primed(
-            Potts.variable(
-                only(Potts.Symbolics.@variables m(Potts.t)), :cell
+        @test mtkcompile(bad(PottsDynamics.CONTACTS => c * PottsDynamics._primed(c))) isa
+            PottsDynamics.CompiledPottsSystem
+        @test_throws ArgumentError PottsDynamics._primed(
+            PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables m(PottsDynamics.t)), :cell
             )
         )
-        @test_throws ArgumentError Potts._potts_model(
+        @test_throws ArgumentError PottsDynamics._potts_model(
             :X,
             quote
                 @kinds medium A
@@ -366,7 +366,7 @@ end
         @test site_selfcheck(nowrite, Moore(1)) < 1.0e-9 &&
             site_selfcheck(noclear, Moore(1)) < 1.0e-9
         # a write at the source changes pairs away from the target: rejected
-        @test_throws Potts.PottsCompileError mtkcompile(SourceWriteContacts(; name = :sw))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(SourceWriteContacts(; name = :sw))
     end
 end
 
@@ -469,12 +469,12 @@ end
                 (0, 4)
             )
             # the base's two terms and the extension's
-            @test length(Potts._p(sys, :energies)) == 3
+            @test length(PottsDynamics._p(sys, :energies)) == 3
             @test site_selfcheck(prob, Moore(1)) < 1.0e-9
         end
-        @test Potts.lookup(SiteContactsBase(; name = :b), :v′) isa Potts.QuantityVector
+        @test PottsDynamics.lookup(SiteContactsBase(; name = :b), :v′) isa PottsDynamics.QuantityVector
         # not a site variable
-        @test_throws ArgumentError Potts.lookup(SiteContactsBase(; name = :b), :J′)
+        @test_throws ArgumentError PottsDynamics.lookup(SiteContactsBase(; name = :b), :J′)
     end
 end
 
@@ -502,12 +502,12 @@ end
         )
         @test site_selfcheck(prob, Moore(1)) < 1.0e-9
         # names a user cannot write stay out of the error text
-        @test_throws Potts.PottsCompileError mtkcompile(
-            Potts.PottsSystem(;
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            PottsDynamics.PottsSystem(;
                 name = :bad,
-                kinds = [:medium, :A], lattice = Potts.lattice_spec((8, 8)),
-                energies = [Potts.energy(Potts.CONTACTS => Potts.B.target)],
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0)
+                kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
+                energies = [PottsDynamics.energy(PottsDynamics.CONTACTS => PottsDynamics.B.target)],
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
             )
         )
     end
@@ -534,7 +534,7 @@ end
         msg = r"`cue′` is declared, but `cue′` already means the contact-pair value of the site variable `cue`"
         @test_throws msg PrimeClashParam(; name = :pc)
         @test_throws msg PrimeClashVar(; name = :pc)
-        @test PrimeClashOk(; name = :pc) isa Potts.PottsSystem   # control
+        @test PrimeClashOk(; name = :pc) isa PottsDynamics.PottsSystem   # control
     end
 end
 
@@ -647,7 +647,7 @@ end
         @test rejects(() -> PrimeExtAnonBad(; name = :pp), "m′", "`m` is a cell variable")
         # controls: a site variable's prime builds; an unrelated unbound name gets the
         # model's undefined-name error (#265 F23)
-        @test PrimeExtSiteOk(; name = :pp) isa Potts.PottsSystem
+        @test PrimeExtSiteOk(; name = :pp) isa PottsDynamics.PottsSystem
         e = try
             PrimeProbeLocal(; name = :pp, case = 9)
             nothing
@@ -666,7 +666,7 @@ end
 
 # Component bindings (an MTK value given as an expression): an expression of the component's
 # parameters is evaluated at build (test/mtk_native.jl); any other binding is rejected by
-# name only where Potts reads it; a binding of a continuous observed variable (its equation
+# name only where PottsDynamics reads it; a binding of a continuous observed variable (its equation
 # gives its value) stays ignored
 
 @testitem "a gather in an on-copy update's index: numbered, in the footprint, same as \

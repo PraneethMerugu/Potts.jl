@@ -37,7 +37,7 @@
 @testitem "per-cell colors separate neighboring ids (D-172)" setup = [
     MakieSetup,
 ] tags = [:makie] begin
-    using CairoMakie, Potts
+    using CairoMakie, PottsDynamics
     using CairoMakie: Makie
     using .MakieSetup: site_figure, site_colors, initial_state, CorePotts
 

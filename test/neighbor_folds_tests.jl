@@ -6,8 +6,8 @@
 # as before.
 
 @testsetup module NeighborFoldsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 # Every cell reads its neighbors after the sweep (`n_*`) and before it (`b_*`, from the
@@ -534,7 +534,7 @@ end
     for alg in (SequentialCPM(), CheckerboardCPM())
         prob = PottsProblem(NFMedium(; name = :md), nf_op(σ, n), (0, 6); seed = 4)
         sol = solve(prob, alg)
-        @test Potts.SciMLBase.successful_retcode(sol)
+        @test PottsDynamics.SciMLBase.successful_retcode(sol)
         lat = prob.lattice
         rel = CorePotts.relation(Moore(1), lat)
         bests = Int[]
@@ -593,7 +593,7 @@ end
             NFMovePlane(; name = :mp), nf_op(σ, n), (0, 4); seed = 3, capacity = 2n
         )
         sol = @test_logs match_mode = :any solve(prob, alg)
-        @test Potts.SciMLBase.successful_retcode(sol)
+        @test PottsDynamics.SciMLBase.successful_retcode(sol)
         u3, u4 = sol.u[4], sol.u[5]
         pid = Int.(Array(u4.cell.pid))
         # σ after the sweep of MCS 3: each daughter's sites back to its parent
@@ -627,7 +627,7 @@ end
             NFEqLink(; name = :el), nf_life_op(σ, n), (0, 40); seed = 1, kw...
         )
         sol = solve(prob, SequentialCPM(); save_everystep = false)
-        @test Potts.SciMLBase.successful_retcode(sol)
+        @test PottsDynamics.SciMLBase.successful_retcode(sol)
         u = sol.u[end]
         pairs, med = nf_oracle(Array(u.ownership), lat, CorePotts.relation(Moore(1), lat))
         shared(c) = sum((pairs[(c, b)] for b in nf_neighbors(pairs, c)); init = 0.0)
@@ -694,7 +694,7 @@ end
 ] tags = [:potts, :neighbor_folds] begin
     function build(sections...; temp = :(4.0), contact = nothing)
         m = Module()
-        Core.eval(m, :(using Potts))
+        Core.eval(m, :(using PottsDynamics))
         rel = contact === nothing ? nothing : :(@neighborhoods contact = $contact)
         Core.eval(
             m, quote
@@ -784,8 +784,8 @@ end
     )
     plane_div = :(@divide cells(A) when = mcs == 1, normal = (1.0 * $nb, 1.0))
     trans = :(@transition cells(A) => B when = mcs == 1, x => $nb)
-    @test build(plane_div) isa Potts.CompiledPottsSystem
-    @test build(trans) isa Potts.CompiledPottsSystem
+    @test build(plane_div) isa PottsDynamics.CompiledPottsSystem
+    @test build(trans) isa PottsDynamics.CompiledPottsSystem
     # with a `@remove … sites => ref` rule, a heir that divides or changes kind in the MCS
     # replays its event in a second round, whose table still lists the removed cell:
     # refused in division planes and @transition values
@@ -798,7 +798,7 @@ end
     end
     # a retirement to the medium has no replay round
     @test build(:(@remove cells(B) when = mcs == 1), plane_div, trans) isa
-        Potts.CompiledPottsSystem
+        PottsDynamics.CompiledPottsSystem
     # a bare `common_surface_area` names the `interfaces` built-in only
     for sec in (
             :(@observed z(cell) ~ common_surface_area),
@@ -822,7 +822,7 @@ end
     p0 = PottsProblem(obs_twin, [ownership => σ0, kind => [:A]], (0, 2); seed = 1)
     @test haskey(p0.u0.cell, :contact_medium)
     s0 = solve(p0, SequentialCPM())
-    @test Potts.SciMLBase.successful_retcode(s0)
+    @test PottsDynamics.SciMLBase.successful_retcode(s0)
     @test s0.u[end].cell.x[1] == s0[obs_twin.e][end][1] > 0
     # the `#ct_` scratch follows `ContactPhase`: kept for Float16 (integer units) and for a
     # weighted relation in a float table, dropped otherwise
@@ -831,16 +831,16 @@ end
             (Float16, Moore(1), true), (Float32, Moore(1), false),
             (Float64, CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o))), true),
         )
-        cols = Potts._contact_columns(
+        cols = PottsDynamics._contact_columns(
             CorePotts.empty_contacts(4, 2; T), T, CorePotts.relation(rel, lat0)
         )
         @test haskey(cols, Symbol("#ct_acc")) == scratch
         @test haskey(cols, :contact_nbr)
     end
     # between sweeps it builds: updates, observed, lifecycle conditions
-    @test build(:(@after_mcs x ~ $fold)) isa Potts.CompiledPottsSystem
-    @test build(:(@observed z(cell) ~ $fold)) isa Potts.CompiledPottsSystem
-    @test build(:(@remove cells(A) when = $fold > 100)) isa Potts.CompiledPottsSystem
+    @test build(:(@after_mcs x ~ $fold)) isa PottsDynamics.CompiledPottsSystem
+    @test build(:(@observed z(cell) ~ $fold)) isa PottsDynamics.CompiledPottsSystem
+    @test build(:(@remove cells(A) when = $fold > 100)) isa PottsDynamics.CompiledPottsSystem
     # a body that never names the neighbor but reads the cell's own value: a warning
     @test_logs (:warn, r"never names the neighbor") match_mode = :any build(
         :(@after_mcs x ~ sum(y for n in neighbors(id)))
@@ -854,7 +854,7 @@ end
     σ1 = zeros(Int32, 12, 12)
     σ1[4:6, 4:6] .= 1
     s1 = solve(PottsProblem(empty, [ownership => σ1, kind => [:A]], (0, 2); seed = 1))
-    @test Potts.SciMLBase.successful_retcode(s1)
+    @test PottsDynamics.SciMLBase.successful_retcode(s1)
     @test s1.u[end].cell.x[1] === 0.0
     @test s1.u[end].cell.y[1] === typemax(Float64)
     @test s1[empty.z][end][1] === typemin(Float64)
@@ -881,7 +881,7 @@ end
     for alg in (SequentialCPM(), CheckerboardCPM())
         prob = PottsProblem(sys, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1)
         sol = @test_logs (:warn, r"max_neighbors") match_mode = :any solve(prob, alg)
-        @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure
+        @test sol.retcode == PottsDynamics.SciMLBase.ReturnCode.Failure
         @test any(>(0), sol.u[end].cell.contact_overflow)
     end
     # an @observed read that overflows its row throws and leaves the saved state's status
@@ -893,7 +893,7 @@ end
         )
     )
     so = solve(PottsProblem(obs2, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1))
-    @test Potts.SciMLBase.successful_retcode(so)
+    @test PottsDynamics.SciMLBase.successful_retcode(so)
     @test !haskey(so.u[end].cell, :contact_nbr)
     status = getfield(so.u[end].model, CorePotts.MODEL_STATUS)
     before = copy(status)
@@ -908,12 +908,12 @@ end
     )
     prob = PottsProblem(sys4m, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1)
     sol = solve(prob, SequentialCPM())
-    @test Potts.SciMLBase.successful_retcode(sol)
+    @test PottsDynamics.SciMLBase.successful_retcode(sol)
     @test sol.u[end].cell.x[1] == 4 + (sol.u[end].cell.contact_medium[1] > 0)
     sys4 = build(:(@after_mcs x ~ count(true for n in neighbors(id; max_neighbors = 4))))
     prob = PottsProblem(sys4, [ownership => σ, kind => fill(:A, 5)], (0, 2); seed = 1)
     sol = solve(prob, SequentialCPM())
-    @test Potts.SciMLBase.successful_retcode(sol)
+    @test PottsDynamics.SciMLBase.successful_retcode(sol)
     @test size(sol.u[end].cell.contact_nbr, 1) == 4
 end
 
@@ -925,7 +925,7 @@ end
     )
     function model(obs::Bool)
         m = Module()
-        Core.eval(m, :(using Potts))
+        Core.eval(m, :(using PottsDynamics))
         Core.eval(
             m, quote
                 @potts_model NFObs begin
@@ -944,7 +944,7 @@ end
         return Core.eval(m, :(NFObs(; name = :o)))
     end
     a, b = model(false), model(true)
-    ga, gb = Potts.generated_code(a), Potts.generated_code(b)
+    ga, gb = PottsDynamics.generated_code(a), PottsDynamics.generated_code(b)
     for k in keys(ga)
         @test isequal(ga[k], gb[k])
     end
@@ -977,7 +977,7 @@ end
 
 # The same at four threads: the lifecycle's CPU launches allocate nothing at several
 # threads either (#240; D-404). A `:multithreaded` item runs only in the Multithreaded
-# group, so the item above keeps the one-thread check in the Potts group.
+# group, so the item above keeps the one-thread check in the PottsDynamics group.
 @testitem "neighbor folds: warm step! allocates nothing at four threads" setup = [
     NeighborFoldsSetup,
 ] tags = [:multithreaded] begin
@@ -1042,7 +1042,7 @@ end
         lat = prob.lattice
         rel = CorePotts.relation(hood, lat)
         sol = solve(prob, CheckerboardCPM(); backend)
-        @test Potts.SciMLBase.successful_retcode(sol)
+        @test PottsDynamics.SciMLBase.successful_retcode(sol)
         u = sol.u[end]
         @test Array(u.ownership) != σ
         @test eltype(u.cell.contact_measure) === Float32

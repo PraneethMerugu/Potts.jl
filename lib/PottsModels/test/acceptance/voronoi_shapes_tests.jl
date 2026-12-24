@@ -4,15 +4,15 @@
 # `RandomPoints`, `Center()`), shape layers clip to the domain and report `clipped`, and
 # StableRNGs leaves PottsModels. ; decision D-138.
 #
-# Surface fixed by D-138 (Potts, src/layouts.jl unless noted):
+# Surface fixed by D-138 (PottsDynamics, src/layouts.jl unless noted):
 #
-#   Shapes (Q1). Potts imports from GeometryBasics, explicitly and only, `HyperSphere`,
+#   Shapes (Q1). PottsDynamics imports from GeometryBasics, explicitly and only, `HyperSphere`,
 #   `Circle` (= HyperSphere{2}), `Sphere` (= HyperSphere{3}) and `Point`, and exports these
-#   same bindings (Makie re-exports the same ones, so `using Potts, CairoMakie` stays
+#   same bindings (Makie re-exports the same ones, so `using PottsDynamics, CairoMakie` stays
 #   unambiguous, D-056). Nothing else of GeometryBasics is imported or exported: index boxes
 #   stay tuples of unit ranges (no `Rect`), and GeometryBasics' `volume`, `area`,
-#   `direction`, `origin`, `radius`, `widths`, `centered` never become Potts bindings.
-#   GeometryBasics is a Potts dependency; CorePotts does not depend on it.
+#   `direction`, `origin`, `radius`, `widths`, `centered` never become PottsDynamics bindings.
+#   GeometryBasics is a PottsDynamics dependency; CorePotts does not depend on it.
 #     Coordinates: a shape lives in Cartesian coordinates, the lattice's embedding of the
 #     lattice index (`CorePotts.embed`: the identity on square lattices, `(q + r/2, r√3/2)`
 #     on hexagonal ones), as CorePotts' domain predicates already are. Membership is closed
@@ -32,15 +32,15 @@
 #   RandomPoints(n; region = <whole lattice>, seed)              (exported)
 #       `n` distinct sites of `region` (a shape or a tuple of unit ranges) that lie in the
 #       domain, drawn uniformly: with the region's in-domain sites in column-major lattice
-#       order s₁…sₘ and `rng = Potts.layer_rng(seed)`, draw `i = rand(rng, 1:m)` and redraw
+#       order s₁…sₘ and `rng = PottsDynamics.layer_rng(seed)`, draw `i = rand(rng, 1:m)` and redraw
 #       while sᵢ was already drawn; points in draw order (VoronoiBall's draw rule, D-063).
 #       `ArgumentError`: n < 0, n > m, a seed outside 0:typemax(UInt64). `remake(p; seed)`
 #       works. (`replace` is `eden_splits_tests.jl`'s.)
-#   Potts.points(pattern, x) -> Vector{Point{N, Float64}}       (public, not exported)
+#   PottsDynamics.points(pattern, x) -> Vector{Point{N, Float64}}       (public, not exported)
 #       The Cartesian points of a pattern on target `x` (anything `layout` takes):
 #       `RandomPoints`, `Center()`, or a vector of `Point`s and `Center()`s.
 #   Voronoi(points; region = <whole lattice>, lloyd = 0, kinds, splits = :warn)   (exported)
-#       One cell per generator (`points` as for `Potts.points`), ids in generator order,
+#       One cell per generator (`points` as for `PottsDynamics.points`), ids in generator order,
 #       `kinds` cycled over them. It FILLS: it paints only the sites of `region` that are in
 #       the domain and still medium (Morpheus InitVoronoi's rule; an earlier layer's cells
 #       are never cut). Each such site goes to the nearest generator, Euclidean in the
@@ -61,17 +61,17 @@
 #       defaulting to the lattice centre), paints the σ and kinds
 #       `PottsModels.VoronoiBall(n; radius, center, kinds, seed, iterations = it)` painted
 #       at 8eb9d210, so `VoronoiBall` is removed with no alias (D-028), from PottsModels and
-#       not added to Potts. On a periodic lattice this holds when no periodic edge cuts the
+#       not added to PottsDynamics. On a periodic lattice this holds when no periodic edge cuts the
 #       ball (VoronoiBall clipped there, a shape wraps). `graner_glazier_aggregate(n; seed,
 #       margin)` returns the same (σ, kinds) as at 8eb9d210.
 #   Report (amends D-091): every row gains `clipped` (0 for `Tiling` with `partial = :skip`,
 #       `Scattered`, `Border`, `InsertUntil`); `record!(op; …, clipped = 0)` sets it for a
 #       custom layer.
-#   Potts.layer_rng(seed) / layer_rng(seed, stream)              (public, not exported)
-#       `StableRNG(UInt64(seed))` / `StableRNG(Potts._substream_seed(seed, stream))`
+#   PottsDynamics.layer_rng(seed) / layer_rng(seed, stream)              (public, not exported)
+#       `StableRNG(UInt64(seed))` / `StableRNG(PottsDynamics._substream_seed(seed, stream))`
 #       (D-093's planned wrapper). PottsModels' `akeeb_state` draws its clocks from
-#       `Potts.layer_rng(seed, :clock)` with byte-identical output, and StableRNGs leaves
-#       PottsModels' [deps] and [compat] (it stays a Potts dependency); no PottsModels
+#       `PottsDynamics.layer_rng(seed, :clock)` with byte-identical output, and StableRNGs leaves
+#       PottsModels' [deps] and [compat] (it stays a PottsDynamics dependency); no PottsModels
 #       source names `StableRNG`. The files that called `PottsModels.StableRNG` import it
 #       from StableRNGs in the test environment under D-138 (`substream_seeds_tests.jl`,
 #       `layout_protocol_tests.jl`, `akeeb_inventory_tests.jl`), and
@@ -81,7 +81,7 @@
 
 @testsetup module VoronoiShapesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using SHA: sha256
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -235,8 +235,8 @@ The set of Cartesian points of a region: draw all of its sites (n = m) and check
 throws.
 """
 function voronoi_region(region, target, m)
-    pts = Potts.points(RandomPoints(m; region, seed = 7), target)
-    @test_throws ArgumentError Potts.points(RandomPoints(m + 1; region, seed = 7), target)
+    pts = PottsDynamics.points(RandomPoints(m; region, seed = 7), target)
+    @test_throws ArgumentError PottsDynamics.points(RandomPoints(m + 1; region, seed = 7), target)
     return Set(Tuple(p) for p in pts)
 end
 # ------------------------------------------------------------------------------------------
@@ -350,19 +350,19 @@ end
 struct Clipper <: AbstractLayout
     clipped::Union{Nothing, Int}
 end
-function Potts.paint!(op::Potts.LayoutState, l::Clipper, lat)
-    id = Potts.new_cell!(op, :c)
-    Potts.assign!(op, (1:2, 1:2), id)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Clipper, lat)
+    id = PottsDynamics.new_cell!(op, :c)
+    PottsDynamics.assign!(op, (1:2, 1:2), id)
     if l.clipped === nothing
-        Potts.record!(op; requested = 1, painted = 1)
+        PottsDynamics.record!(op; requested = 1, painted = 1)
     else
-        Potts.record!(op; requested = 1, painted = 1, clipped = l.clipped)
+        PottsDynamics.record!(op; requested = 1, painted = 1, clipped = l.clipped)
     end
     return nothing
 end
 struct Silent <: AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, ::Silent, lat)
-    Potts.assign!(op, (3:3, 3:3), Potts.new_cell!(op, :d))
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, ::Silent, lat)
+    PottsDynamics.assign!(op, (3:3, 3:3), PottsDynamics.new_cell!(op, :d))
     return nothing
 end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
@@ -378,24 +378,24 @@ end
     @testset "voronoi shapes: surface (exports, public names, GeometryBasics \
         bindings)" begin
         for n in NEW_EXPORTS                               # the opt-in layout vocabulary
-            @test Base.isexported(Potts.Layouts, n)
+            @test Base.isexported(PottsDynamics.Layouts, n)
         end
         for n in NEW_PUBLIC
-            @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
+            @test Base.ispublic(PottsDynamics, n) && !Base.isexported(PottsDynamics, n)
         end
         GB = parentmodule(HyperSphere)
         @test nameof(GB) === :GeometryBasics
         for n in (:HyperSphere, :Circle, :Sphere, :Point)
             # the same binding as GeometryBasics' (and Makie's)
-            @test getfield(Potts.Layouts, n) === getfield(GB, n)
+            @test getfield(PottsDynamics.Layouts, n) === getfield(GB, n)
         end
         @test Circle === HyperSphere{2} && Sphere === HyperSphere{3}
         # index boxes stay ranges; no clashing GB names
         for n in GB_KEPT_OUT
-            @test !Base.isexported(Potts, n) && !Base.isexported(Potts.Layouts, n)
+            @test !Base.isexported(PottsDynamics, n) && !Base.isexported(PottsDynamics.Layouts, n)
             @test !(
-                isdefined(Potts, n) && isdefined(GB, n) &&
-                    getfield(Potts, n) === getfield(GB, n)
+                isdefined(PottsDynamics, n) && isdefined(GB, n) &&
+                    getfield(PottsDynamics, n) === getfield(GB, n)
             )
         end
         # no package of the D-056 list (Makie, SciMLBase, ModelingToolkit, Graphs; plus
@@ -414,23 +414,23 @@ end
         ]
         # SciMLBase, ModelingToolkitBase, GeometryBasics at least
         @test length(d056) >= 3
-        @test isempty(clashes(Potts.Layouts, NEW_EXPORTS, d056))
-        @test clashes(Potts.Layouts, (:Center,), [Clash]) == [(Clash, :Center)]
+        @test isempty(clashes(PottsDynamics.Layouts, NEW_EXPORTS, d056))
+        @test clashes(PottsDynamics.Layouts, (:Center,), [Clash]) == [(Clash, :Center)]
         # no DSL name: layouts are problem data (D-057)
-        @test !any(n -> n in keys(Potts.DSL), (NEW_EXPORTS..., NEW_PUBLIC...))
+        @test !any(n -> n in keys(PottsDynamics.DSL), (NEW_EXPORTS..., NEW_PUBLIC...))
         # VoronoiBall is gone (Q3: Voronoi reproduces it), with no alias (D-028)
-        @test !isdefined(PottsModels, :VoronoiBall) && !isdefined(Potts, :VoronoiBall)
+        @test !isdefined(PottsModels, :VoronoiBall) && !isdefined(PottsDynamics, :VoronoiBall)
         @test Base.isexported(PottsModels, :graner_glazier_aggregate)
     end
 end
 
-@testitem "voronoi shapes: StableRNGs leaves PottsModels; GeometryBasics is Potts's \
+@testitem "voronoi shapes: StableRNGs leaves PottsModels; GeometryBasics is PottsDynamics's \
     only" setup = [VoronoiShapesSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "voronoi shapes: StableRNGs leaves PottsModels; GeometryBasics is Potts's \
+    @testset "voronoi shapes: StableRNGs leaves PottsModels; GeometryBasics is PottsDynamics's \
         only" begin
-        root = pkgdir(Potts)
+        root = pkgdir(PottsDynamics)
         pm = TOML.parsefile(joinpath(pkgdir(PottsModels), "Project.toml"))
         @test !haskey(pm["deps"], "StableRNGs") &&
             !haskey(get(pm, "compat", Dict()), "StableRNGs")
@@ -472,17 +472,17 @@ end
 ] begin
     @testset "voronoi shapes: layer_rng and the Akeeb clocks" begin
         for s in (0, 1, 0x05cd2609, typemax(UInt64))
-            @test rand(Potts.layer_rng(s), 5) == rand(StableRNG(UInt64(s)), 5)
-            @test Potts.layer_rng(s) isa StableRNG
-            @test rand(Potts.layer_rng(s, :clock), 5) ==
-                rand(StableRNG(Potts._substream_seed(s, :clock)), 5)
-            @test rand(Potts.layer_rng(s, :clock), 5) != rand(Potts.layer_rng(s), 5)
-            @test rand(Potts.layer_rng(s, "clock"), 5) ==
-                rand(Potts.layer_rng(s, :clock), 5)
+            @test rand(PottsDynamics.layer_rng(s), 5) == rand(StableRNG(UInt64(s)), 5)
+            @test PottsDynamics.layer_rng(s) isa StableRNG
+            @test rand(PottsDynamics.layer_rng(s, :clock), 5) ==
+                rand(StableRNG(PottsDynamics._substream_seed(s, :clock)), 5)
+            @test rand(PottsDynamics.layer_rng(s, :clock), 5) != rand(PottsDynamics.layer_rng(s), 5)
+            @test rand(PottsDynamics.layer_rng(s, "clock"), 5) ==
+                rand(PottsDynamics.layer_rng(s, :clock), 5)
         end
-        @test rand(Potts.layer_rng(1), 5) != rand(Potts.layer_rng(2), 5)
-        @test_throws ArgumentError Potts.layer_rng(-1)
-        @test_throws ArgumentError Potts.layer_rng(-1, :clock)
+        @test rand(PottsDynamics.layer_rng(1), 5) != rand(PottsDynamics.layer_rng(2), 5)
+        @test_throws ArgumentError PottsDynamics.layer_rng(-1)
+        @test_throws ArgumentError PottsDynamics.layer_rng(-1, :clock)
         # akeeb_state's clock column is a draw from that seed's :clock stream: other seeds
         # differ
         clocks = [
@@ -559,11 +559,11 @@ end
         dom = Lattice((20, 20); boundary = Closed(), domain = x -> x[1] <= 10)
         @test all(p -> p[1] <= 10, voronoi_region(Circle(Point(10.0, 10.0), 3.0), dom, 18))
         # a shape with no site on the lattice
-        @test_throws ArgumentError Potts.points(
+        @test_throws ArgumentError PottsDynamics.points(
             RandomPoints(1; region = Circle(Point(-50.0, -50.0), 1.0), seed = 1), (20, 20)
         )
         # a shape of the wrong dimension
-        @test_throws ArgumentError Potts.points(
+        @test_throws ArgumentError PottsDynamics.points(
             RandomPoints(1; region = Sphere(Point(5.0, 5.0, 5.0), 2.0), seed = 1), (20, 20)
         )
     end
@@ -604,25 +604,25 @@ end
             else
                 ballsites(Tuple(region.center), region.r, target)
             end
-            pts = Potts.points(RandomPoints(n; region, seed), target)
+            pts = PottsDynamics.points(RandomPoints(n; region, seed), target)
             @test pts isa Vector{<:Point} && eltype(pts) === Point{length(dims), Float64}
             @test [Tuple(p) for p in pts] ==
                 [cart(Tuple(x), hex) for x in voronoi_draws(sites, n, seed)]
             @test allunique(pts)
             # deterministic
-            @test Potts.points(RandomPoints(n; region, seed), target) == pts
+            @test PottsDynamics.points(RandomPoints(n; region, seed), target) == pts
         end
         t = (30, 30)
-        @test Potts.points(RandomPoints(10; seed = 1), t) !=
-            Potts.points(RandomPoints(10; seed = 2), t)
-        @test Potts.points(remake(RandomPoints(10; seed = 1); seed = 2), t) ==
-            Potts.points(RandomPoints(10; seed = 2), t)
-        @test isempty(Potts.points(RandomPoints(0; seed = 1), t))
+        @test PottsDynamics.points(RandomPoints(10; seed = 1), t) !=
+            PottsDynamics.points(RandomPoints(10; seed = 2), t)
+        @test PottsDynamics.points(remake(RandomPoints(10; seed = 1); seed = 2), t) ==
+            PottsDynamics.points(RandomPoints(10; seed = 2), t)
+        @test isempty(PottsDynamics.points(RandomPoints(0; seed = 1), t))
         @test_throws ArgumentError RandomPoints(-1; seed = 1)
         @test_throws ArgumentError RandomPoints(3; seed = -1)
         # 900 sites
-        @test_throws ArgumentError Potts.points(RandomPoints(901; seed = 1), t)
-        @test length(Potts.points(RandomPoints(900; seed = 1), t)) == 900
+        @test_throws ArgumentError PottsDynamics.points(RandomPoints(901; seed = 1), t)
+        @test length(PottsDynamics.points(RandomPoints(900; seed = 1), t)) == 900
     end
 end
 
@@ -632,13 +632,13 @@ end
     :pottsmodels, :acceptance,
 ] begin
     @testset "voronoi shapes: Center() is the lattice centre (Cartesian)" begin
-        @test Potts.points(Center(), (40, 42)) == [Point(20.5, 21.5)]
-        @test Potts.points(Center(), (19, 19, 19)) == [Point(10.0, 10.0, 10.0)]
-        hx = only(Potts.points(Center(), voronoi_hex((30, 30))))
+        @test PottsDynamics.points(Center(), (40, 42)) == [Point(20.5, 21.5)]
+        @test PottsDynamics.points(Center(), (19, 19, 19)) == [Point(10.0, 10.0, 10.0)]
+        hx = only(PottsDynamics.points(Center(), voronoi_hex((30, 30))))
         @test all(
             isapprox.(Tuple(hx), (15.5 + 15.5 / 2, 15.5 * sqrt(3) / 2); atol = 1.0e-12)
         )
-        @test Potts.points([Center(), Point(1.0, 2.0)], (10, 10)) ==
+        @test PottsDynamics.points([Center(), Point(1.0, 2.0)], (10, 10)) ==
             [Point(5.5, 5.5), Point(1.0, 2.0)]
     end
 end
@@ -673,7 +673,7 @@ end
         if it != 0
             dims, _, hex, _ = meta(target)
             ci = c === nothing ? map(d -> (d + 1) / 2, dims) : Float64.(Tuple(c))
-            gens = Potts.points(as_voronoi(n, r, c, kinds, it, target, 1).points, target)
+            gens = PottsDynamics.points(as_voronoi(n, r, c, kinds, it, target, 1).points, target)
             sites = ballsites(cart(ci, hex), Float64(r), target)
             @test voronoi_σ(layout(as_voronoi(n, r, c, kinds, it, target, 1), target)) ==
                 lloyd_oracle(gens, target, sites, it)
@@ -805,7 +805,7 @@ end
                 @test split_cells(σ, steps, per) == 0
                 # the plain nearest-generator labelling is not always one piece, so the
                 # repair is tested
-                gens = Potts.points(RandomPoints(n; region, seed), target)
+                gens = PottsDynamics.points(RandomPoints(n; region, seed), target)
                 sites = findall(!=(0), σ)
                 raw_split += split_cells(voronoi_oracle(gens, target, sites), steps, per) >
                     0

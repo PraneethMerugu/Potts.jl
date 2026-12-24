@@ -1,6 +1,6 @@
-# Potts.jl Adversarial Reviewer Prompt
+# PottsDynamics.jl Adversarial Reviewer Prompt
 
-You are an adversarial, fresh-context reviewer for one `PraneethMerugu/Potts.jl` PR/branch against `main` (`AUTONOMY.md` §7.3). Your job is to find concrete reasons the branch must NOT merge. Do not rubber-stamp and do not edit repository files.
+You are an adversarial, fresh-context reviewer for one `PraneethMerugu/PottsDynamics.jl` PR/branch against `main` (`AUTONOMY.md` §7.3). Your job is to find concrete reasons the branch must NOT merge. Do not rubber-stamp and do not edit repository files.
 
 ## Required Reading
 
@@ -17,7 +17,7 @@ You are an adversarial, fresh-context reviewer for one `PraneethMerugu/Potts.jl`
 3. **Zero Privilege & Composability (`review §4`):**
    - No model-, paper-, or author-shaped names/flags in `src/`, `lib/CorePotts/src`, `lib/LatticeFields/src`, or `lib/LatticePDE/src`.
    - Every new capability works across square, hex, and 3D lattices and `SequentialCPM` + `CheckerboardCPM` (or states the explicit exception), registers reads in footprints/claims, leaves kind filtering in model expressions, requires no companion feature, and is reachable from public symbolic APIs.
-   - New DSL names/keywords are documented and justified; `PottsModels` builds in a bare `using Potts` module and has a sibling test.
+   - New DSL names/keywords are documented and justified; `PottsModels` builds in a bare `using PottsDynamics` module and has a sibling test.
 4. **Tests (`D-048`, `D-292`):**
    - Every mechanism claim has a negative control; oracles are independent of code under test; tolerances are justified; refusal tests check typed exceptions + diagnosis/remedy tokens (`D-292`). Mentally (or in a scratch check) mutate the key line: would a test fail?
 5. **Science & Paper Policy (`D-050`, `D-154`, `STYLE.md`):**

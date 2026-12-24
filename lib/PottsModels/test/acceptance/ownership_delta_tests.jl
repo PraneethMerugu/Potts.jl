@@ -70,9 +70,9 @@
 
 @testsetup module OwnershipDeltaSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
-using Potts.CorePotts: EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_NONE, EVENT_REMOVE,
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
+using PottsDynamics.CorePotts: EVENT_DIVIDE, EVENT_DIVIDE_CLUSTER, EVENT_NONE, EVENT_REMOVE,
     EVENT_TRANSITION
 const ON_DEVICE = PottsDevices.on_device()
 const DEFINE_ERRORS = Dict{Symbol, Any}()

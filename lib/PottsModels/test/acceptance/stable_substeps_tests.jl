@@ -70,8 +70,8 @@
 
 @testsetup module StableSubstepsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-const substep_EE = Potts.ExplicitEuler
+using PottsDynamics: CorePotts
+const substep_EE = PottsDynamics.ExplicitEuler
 const EDGE = 2.0
 const MARGIN = 0.9 * EDGE
 # (M): ρ ≤ 1.8
@@ -80,9 +80,9 @@ const NMAX = 20_000
 # `Dc Δc − k c` (`:uniform`), `Dc Δc − k c [medium]` (`:offcell`, its 0/1 input `medium`
 # bound at `@fields`) or `Dc Δc` (`:none`); its parameters are `Dc` and `k` in every case
 function field_pde(dims, h, reaction)
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y z Dc = 0.5 k = 0.0
-    Potts.ModelingToolkitBase.@variables c(..) medium(..)::Bool [input = true]
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y z Dc = 0.5 k = 0.0
+    PottsDynamics.ModelingToolkitBase.@variables c(..) medium(..)::Bool [input = true]
     xs = (x, y, z)[1:length(dims)]
     C, M = c(t, xs...), medium(t, xs...)
     rate = if reaction === :uniform
@@ -92,8 +92,8 @@ function field_pde(dims, h, reaction)
     else
         Dc * L.laplacian(C)
     end
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(C) ~ rate], [c(0, xs...) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(C) ~ rate], [c(0, xs...) ~ 0.0],
         L.lattice_domain(t, xs, dims; spacing = h), [t, xs...], if reaction === :offcell
             [C, M]
         else

@@ -1,7 +1,7 @@
 # canonical term order in generated code (D-105).
 # Symbolics stores a sum or product as a dictionary of terms and hands its operands to
 # `lower` in that dictionary's order, which follows the terms' hashes. The hash of a term
-# includes the hash of its function, and the hash of a Potts-registered operator
+# includes the hash of its function, and the hash of a PottsDynamics-registered operator
 # (`population`, `gather`, `value_at`) is derived from its type, so it changes with each
 # package build's module id. The generated arithmetic of a rate with several terms therefore
 # changes order between builds of identical source, and its floating-point result by a few
@@ -19,7 +19,7 @@
 # Measured on the code before the change (feat/p6-0ah at b011b772, Julia 1.12, Symbolics
 # 7.41.1, SymbolicUtils 4.48.0; this file run alone):
 #   - item 1: salts 1–4 change the generated code of every fixture except `CanonicalSum16`
-#     under the Potts operators, and of every fixture under `sin`/`cos`/`exp`
+#     under the PottsDynamics operators, and of every fixture under `sin`/`cos`/`exp`
 #     (`CanonicalModelPop` in 18 of 24 cases; 162 of 192 code comparisons fail); final
 #     states move by a few ulp (e.g. `Mix` z by 4.4e-16) in 30 of 64 state comparisons;
 #     `Mix`'s fingerprint changes under 2 of 8 salted builds: the numbering of hoisted
@@ -28,7 +28,7 @@
 #     fully canonical today for models with several hoisted folds;
 #   - item 2: `CanonicalSum16`'s code changes between rounds (3 of 18 fail; two operands of
 #     a sum swap, as in `14tt + y_1` → `y_1 + 14tt`); its states are equal;
-#   - item 3 (two fresh Potts builds, different module ids and `hash(population)`): 48 of 96
+#   - item 3 (two fresh PottsDynamics builds, different module ids and `hash(population)`): 48 of 96
 #     report entries differ: the code of 20 of 24 fixture × solver × T cases (all four
 #     fixtures) and 28 of 48 final states (by a few ulp); no fingerprint differs between
 #     them;
@@ -36,25 +36,25 @@
 #
 # Pinned here:
 #  1. Generated code is independent of operator hashes. For each fixture, each solver
-#     (`ExplicitEuler()`, `Potts.RK4()`, `Adaptive(Rodas5P())`) and T ∈ {Float64, Float32},
-#     every expression of `Potts.generated_code` (line numbers stripped) under salts 1–4 of
-#     the Potts operators, and separately of `sin`/`cos`/`exp`, is identical to the unsalted
+#     (`ExplicitEuler()`, `PottsDynamics.RK4()`, `Adaptive(Rodas5P())`) and T ∈ {Float64, Float32},
+#     every expression of `PottsDynamics.generated_code` (line numbers stripped) under salts 1–4 of
+#     the PottsDynamics operators, and separately of `sin`/`cos`/`exp`, is identical to the unsalted
 #     one; the problem fingerprint and the final state (σ and every cell and model column,
 #     RK4, both algorithms, Float64 and Float32, 10 MCS, seed 7) are bitwise identical too.
 #     Negative control: the salt does reorder Symbolics' operands of a sum of Potts terms.
 #  2. Within one session, four rounds of (`generated_code`, problem build, solve, GC) give
 #     identical code, fingerprints and states.
 #  3. Across package builds (opt-in, `POTTS_CROSSBUILD=1`): two Julia processes, each with a
-#     fresh first depot in which it recompiles Potts (`Base.compilecache`), so the two load
-#     Potts builds with different module ids (checked, as is that `hash(population)`
+#     fresh first depot in which it recompiles PottsDynamics (`Base.compilecache`), so the two load
+#     PottsDynamics builds with different module ids (checked, as is that `hash(population)`
 #     differs). Both report the generated code, fingerprint and final states of every
 #     fixture × solver × T × algorithm; they must be identical. Run at merge with
 #       POTTS_CROSSBUILD=1 julia --project=lib/PottsModels/test \
-#           -e 'using Test, Potts, PottsModels;
+#           -e 'using Test, PottsDynamics, PottsModels;
 #           include("lib/PottsModels/test/acceptance/canonical_term_order_tests.jl")'
 #     from the repository root (the worker processes take about 3.5 minutes, the whole file
 #     about 5; the temporary depots are deleted afterwards). Skipped by default (it compiles
-#     Potts twice).
+#     PottsDynamics twice).
 #  4. Salt invariance: the fingerprint of every fixture (including `CanonicalAt`, gather,
 #     `value_at` and Base terms in a cell rate, and the multi-fold models `Mix`,
 #     `CanonicalModelPop`) is the same under every operator-hash salt (item 1). No
@@ -62,8 +62,8 @@
 
 @testsetup module CanonicalTermOrderSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using TOML: TOML
 # ---------------------------------------------------------------------------------------
 # Fixtures and helpers, shared verbatim with the cross-build worker processes (item 3).
@@ -131,8 +131,8 @@ eval(quote
 end)
 
 const MODELS = (Mix, CanonicalModelPop, CanonicalAt, CanonicalSum16)
-const SOLVERS = (("ExplicitEuler()", Potts.ExplicitEuler()), ("RK4()", Potts.RK4()),
-    ("Adaptive(Rodas5P())", Potts.Adaptive(Rodas5P())))
+const SOLVERS = (("ExplicitEuler()", PottsDynamics.ExplicitEuler()), ("RK4()", PottsDynamics.RK4()),
+    ("Adaptive(Rodas5P())", PottsDynamics.Adaptive(Rodas5P())))
 const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal = Moore(1)))
 const CANONICAL_N = 10
 
@@ -157,7 +157,7 @@ str(ex) = string(strip_lines!(deepcopy(ex)))
 
 # Every expression of `generated_code` as text: `name => text` (phases numbered).
 function canonical_code(M, solver; T = Float64)
-    g = Potts.generated_code(M(; name = :x); T, ode_solver = solver)
+    g = PottsDynamics.generated_code(M(; name = :x); T, ode_solver = solver)
     out = Pair{String, String}[]
     for k in propertynames(g)
         v = getproperty(g, k)
@@ -212,11 +212,11 @@ include_string(@__MODULE__, SHARED)
 include(joinpath(@__DIR__, "..", "shared", "salted_hashes.jl"))
 const canonical_salted = salted
 const SALTS = 1:4
-const OPSETS = (("Potts operators", POTTS_OPS), ("sin, cos, exp", BASE_OPS))
+const OPSETS = (("PottsDynamics operators", POTTS_OPS), ("sin, cos, exp", BASE_OPS))
 # ---------------------------------------------------------------------------------------
 # 3. Across package builds (opt-in)
-"""Run the shared fixtures in a fresh Julia process that recompiles Potts into its own first
-depot; return the report and the loaded Potts build's id and `hash(population)`."""
+"""Run the shared fixtures in a fresh Julia process that recompiles PottsDynamics into its own first
+depot; return the report and the loaded PottsDynamics build's id and `hash(population)`."""
 function canonical_worker(dir)
     depot = mkpath(joinpath(dir, "depot"))
     shared = joinpath(dir, "shared.jl")
@@ -225,14 +225,14 @@ function canonical_worker(dir)
     script = joinpath(dir, "worker.jl")
     write(
         script, """
-        Base.compilecache(Base.identify_package("Potts"))   # a new Potts build in this \
+        Base.compilecache(Base.identify_package("PottsDynamics"))   # a new PottsDynamics build in this \
         depot
-        using Potts, TOML
+        using PottsDynamics, TOML
         include_string(Main, read($(repr(shared)), String))
         r = canonical_report()
-        r["build id"] = string(Base.module_build_id(Potts))
-        r["hash(population)"] = string(hash(Potts.population))
-        r["cache"] = Base.pkgorigins[Base.PkgId(Potts)].cachepath
+        r["build id"] = string(Base.module_build_id(PottsDynamics))
+        r["hash(population)"] = string(hash(PottsDynamics.population))
+        r["cache"] = Base.pkgorigins[Base.PkgId(PottsDynamics)].cachepath
         open(io -> TOML.print(io, r), $(repr(outfile)), "w")
         """
     )
@@ -284,13 +284,13 @@ end
         for f in (POTTS_OPS..., BASE_OPS...)
             @test hash(f, UInt(17)) == invoke(hash, Tuple{Function, UInt}, f, UInt(17))
         end
-        Potts.Symbolics.@variables a b
+        PottsDynamics.Symbolics.@variables a b
         function sx()
             return string.(
-                Potts.SymbolicUtils.arguments(
-                    Potts.Symbolics.unwrap(
-                        Potts.population(a, b, true) + Potts.gather(a, b, a, b) +
-                            Potts.value_at(a, b) + Potts.population(b, a, true) + sin(a)
+                PottsDynamics.SymbolicUtils.arguments(
+                    PottsDynamics.Symbolics.unwrap(
+                        PottsDynamics.population(a, b, true) + PottsDynamics.gather(a, b, a, b) +
+                            PottsDynamics.value_at(a, b) + PottsDynamics.population(b, a, true) + sin(a)
                     )
                 )
             )
@@ -337,11 +337,11 @@ end
             (opl, ops) in OPSETS
 
         for T in (Float64, Float32)
-            prob = canonical_problem(M, Potts.RK4(); T)
+            prob = canonical_problem(M, PottsDynamics.RK4(); T)
             want = [digest(solve(prob, alg).u[end]) for alg in ALGS]
             for s in SALTS
                 fp, got = canonical_salted(ops, s) do
-                    p = canonical_problem(M, Potts.RK4(); T)
+                    p = canonical_problem(M, PottsDynamics.RK4(); T)
                     p.f.fingerprint, [digest(solve(p, alg).u[end]) for alg in ALGS]
                 end
                 @test fp == prob.f.fingerprint

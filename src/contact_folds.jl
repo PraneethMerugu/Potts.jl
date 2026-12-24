@@ -21,8 +21,8 @@ const _CONTACT_PARTNER = _tag(
 """
     count_contacts(contact_partner, pred, relation)
 
-A contact fold as [`Potts.updates`](@ref), [`Potts.hamiltonian`](@ref) and
-[`Potts.drives`](@ref) print it.
+A contact fold as [`PottsDynamics.updates`](@ref), [`PottsDynamics.hamiltonian`](@ref) and
+[`PottsDynamics.drives`](@ref) print it.
 
 The fold is `count(pred for _ in contacts(neighborhood))` in cell scope: the number of the
 cell's contact pairs over `relation` whose partner satisfies `pred`. It is symbolic only:
@@ -36,11 +36,11 @@ it describes the fold, and a call on numbers throws an `ArgumentError`.
 # Returns
 - A symbolic term (on symbolic arguments).
 
-See also [`Potts.updates`](@ref).
+See also [`PottsDynamics.updates`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 count_contacts(n, pred, rel) = throw(ArgumentError("`count_contacts` is symbolic-only"))
 # `rel::Symbol`, so that a literal `pred = true` still builds the symbolic term

@@ -8,9 +8,9 @@
 # is slow, and it adds methods to the plot functions of the process.
 
 @testsetup module MakieSetup
-using Test, Potts, CairoMakie
-using Potts: CorePotts, LatticeFields, LatticePDE
-using Potts.CorePotts: Closed, Hexagonal, Lattice, Periodic, initial_state
+using Test, PottsDynamics, CairoMakie
+using PottsDynamics: CorePotts, LatticeFields, LatticePDE
+using PottsDynamics.CorePotts: Closed, Hexagonal, Lattice, Periodic, initial_state
 using CairoMakie: Makie
 
 CairoMakie.activate!(type = "png")
@@ -228,7 +228,7 @@ function same_color(a, b; tol = 2 / 255)
 end
 same_colors(A, B; kw...) = size(A) == size(B) && all(same_color.(A, B; kw...))
 
-# Colors of the oracles: no two are close, and none is a default of Makie or Potts
+# Colors of the oracles: no two are close, and none is a default of Makie or PottsDynamics
 const MEDIUM = Makie.RGBf(0.9, 0.9, 0.2)
 const OBSTACLE = Makie.RGBf(0.1, 0.6, 0.6)
 const DARK = Makie.RGBf(0.1, 0.1, 0.7)

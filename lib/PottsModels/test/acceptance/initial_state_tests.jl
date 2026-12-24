@@ -55,7 +55,7 @@
 #     `Group` (directly or through an `overlay`), as `Splits`' inner layer, or inside a
 #     custom layer's `paint!` it is an `ArgumentError`. `Group()` is an `ArgumentError`;
 #     `remake` of a `Group` is the existing "does not support remake" `ArgumentError`.
-# A5. `Potts.set_column!(op::LayoutState, name::Symbol, id::Integer, value)` (public, NOT
+# A5. `PottsDynamics.set_column!(op::LayoutState, name::Symbol, id::Integer, value)` (public, NOT
 #     exported). Records `value` for cell `id` (must be in 1:ncells(op), else an
 #     `ArgumentError` naming the id and ncells); `name ∈ (:ownership, :kind)` is an
 #     `ArgumentError`; setting twice overwrites; a call outside a layer's `paint!` is an
@@ -100,8 +100,8 @@
 
 @testsetup module InitialStateSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # ---------------------------------------------------------------------------------------
 # 0. Helpers (independent of the code under test)
@@ -112,7 +112,7 @@ function entry(op, key)
     i = findfirst(p -> isequal(p.first, key), op)
     return i === nothing ? nothing : op[i].second
 end
-initial_cluster(op) = entry(op, Potts.cluster)
+initial_cluster(op) = entry(op, PottsDynamics.cluster)
 sites(σ, id) = Set(Tuple.(findall(==(id), σ)))
 # the partition of 1:n into classes of equal label
 partition(labels) = Set(Set(findall(==(l), labels)) for l in unique(labels))
@@ -157,7 +157,7 @@ const ROW_KEYS = (
 # `y`, starting at column `x0`, and, for each non-`nothing` label, calls
 # `set_column!(op, name, id, label)`. `twice`: set the first cell's value twice (the second
 # value must win).
-struct Labels <: Potts.AbstractLayout
+struct Labels <: PottsDynamics.AbstractLayout
     name::Symbol
     labels::Vector{Any}
     y::Int
@@ -170,55 +170,55 @@ function Labels(name, labels; y = 1, x0 = 1, kind = :a, twice = false)
         name, Any[labels...], y, x0, kind, twice
     )
 end
-function Potts.paint!(op::Potts.LayoutState, l::Labels, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Labels, lat)
     for (k, lab) in enumerate(l.labels)
-        id = Potts.new_cell!(op, l.kind)
-        Potts.assign!(op, (l.x0 + k - 1, l.y), id)
+        id = PottsDynamics.new_cell!(op, l.kind)
+        PottsDynamics.assign!(op, (l.x0 + k - 1, l.y), id)
         if lab !== nothing
-            l.twice && k == 1 && Potts.set_column!(op, l.name, id, :overwritten_value)
-            Potts.set_column!(op, l.name, id, lab)
+            l.twice && k == 1 && PottsDynamics.set_column!(op, l.name, id, :overwritten_value)
+            PottsDynamics.set_column!(op, l.name, id, lab)
         end
     end
-    Potts.record!(op; requested = length(l.labels), painted = length(l.labels))
+    PottsDynamics.record!(op; requested = length(l.labels), painted = length(l.labels))
     return nothing
 end
 # custom layers that misuse `set_column!` (each call must throw)
-struct adColumn <: Potts.AbstractLayout
+struct adColumn <: PottsDynamics.AbstractLayout
     mode::Symbol
 end
-function Potts.paint!(op::Potts.LayoutState, l::adColumn, lat)
-    id = Potts.new_cell!(op, :a)
-    Potts.assign!(op, (1, 1), id)
-    l.mode === :kind && Potts.set_column!(op, :kind, id, :b)
-    l.mode === :ownership && Potts.set_column!(op, :ownership, id, 3)
-    l.mode === :unallocated && Potts.set_column!(op, :V_target, id + 1, 1.0)
-    l.mode === :zero && Potts.set_column!(op, :V_target, 0, 1.0)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::adColumn, lat)
+    id = PottsDynamics.new_cell!(op, :a)
+    PottsDynamics.assign!(op, (1, 1), id)
+    l.mode === :kind && PottsDynamics.set_column!(op, :kind, id, :b)
+    l.mode === :ownership && PottsDynamics.set_column!(op, :ownership, id, 3)
+    l.mode === :unallocated && PottsDynamics.set_column!(op, :V_target, id + 1, 1.0)
+    l.mode === :zero && PottsDynamics.set_column!(op, :V_target, 0, 1.0)
     return nothing
 end
 # a custom layer setting `:q` (Int), then `:cluster` and `:r` (String) on three cells
-struct Multi <: Potts.AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, ::Multi, lat)
-    ids = [Potts.new_cell!(op, :a) for _ in 1:3]
-    foreach(k -> Potts.assign!(op, (k, 1), ids[k]), 1:3)
-    foreach(k -> Potts.set_column!(op, :q, ids[k], k), 1:3)
-    Potts.set_column!(op, :cluster, ids[1], :x)
-    Potts.set_column!(op, :cluster, ids[3], :x)
-    foreach(k -> Potts.set_column!(op, :r, ids[k], ("s", "t", "u")[k]), 1:3)
+struct Multi <: PottsDynamics.AbstractLayout end
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, ::Multi, lat)
+    ids = [PottsDynamics.new_cell!(op, :a) for _ in 1:3]
+    foreach(k -> PottsDynamics.assign!(op, (k, 1), ids[k]), 1:3)
+    foreach(k -> PottsDynamics.set_column!(op, :q, ids[k], k), 1:3)
+    PottsDynamics.set_column!(op, :cluster, ids[1], :x)
+    PottsDynamics.set_column!(op, :cluster, ids[3], :x)
+    foreach(k -> PottsDynamics.set_column!(op, :r, ids[k], ("s", "t", "u")[k]), 1:3)
     return nothing
 end
 # a custom layer that keeps its `op` (to call `set_column!` after the layout is painted)
 const KEPT = Ref{Any}(nothing)
-struct Keep <: Potts.AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, ::Keep, lat)
-    id = Potts.new_cell!(op, :a)
-    Potts.assign!(op, (1, 1), id)
+struct Keep <: PottsDynamics.AbstractLayout end
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, ::Keep, lat)
+    id = PottsDynamics.new_cell!(op, :a)
+    PottsDynamics.assign!(op, (1, 1), id)
     KEPT[] = op
     return nothing
 end
 # a custom layer that paints a `Group` inside its own `paint!` (must throw)
-struct PaintsGroup <: Potts.AbstractLayout end
-function Potts.paint!(op::Potts.LayoutState, ::PaintsGroup, lat)
-    return Potts.paint!(op, Group(Fill(:a; region = (1:2, 1:2))), lat)
+struct PaintsGroup <: PottsDynamics.AbstractLayout end
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, ::PaintsGroup, lat)
+    return PottsDynamics.paint!(op, Group(Fill(:a; region = (1:2, 1:2))), lat)
 end
 # the error message of `f()` ("" if it does not throw an ArgumentError)
 function initial_msg(f)
@@ -380,17 +380,17 @@ end
     # 1. Names
     @testset "initial state: the new names are exported, `set_column!` is public" begin
         for n in (:Interior, :Fill, :Objects, :Group)
-            @test Base.isexported(Potts.Layouts, n)                  # DEFECT CHECK
+            @test Base.isexported(PottsDynamics.Layouts, n)                  # DEFECT CHECK
         end
-        @test Base.ispublic(Potts, :set_column!)                     # DEFECT CHECK
+        @test Base.ispublic(PottsDynamics, :set_column!)                     # DEFECT CHECK
         # public, not exported (control today: absent)
-        @test !Base.isexported(Potts, :set_column!)
+        @test !Base.isexported(PottsDynamics, :set_column!)
         # D-087: no named aliases for the replaced layers; D-138: no `Rect`
         for n in (:Plane, :Spheres, :Rect)
-            @test !isdefined(Potts, n)                               # control
+            @test !isdefined(PottsDynamics, n)                               # control
         end
-        @test Base.isexported(Potts.Layouts, :Sphere) &&
-            Base.isexported(Potts.Layouts, :Circle)   # control (D-138)
+        @test Base.isexported(PottsDynamics.Layouts, :Sphere) &&
+            Base.isexported(PottsDynamics.Layouts, :Circle)   # control (D-138)
     end
 end
 
@@ -484,9 +484,9 @@ end
         @test oracle_sites((12, 12), (6.0, 6.0), strict_int(4)) == block
         # RandomPoints draws only strict sites: 9 distinct points exist, 10 do not
         # DEFECT CHECK
-        pts = Potts.points(RandomPoints(9; region = reg, seed = 3), (12, 12))
+        pts = PottsDynamics.points(RandomPoints(9; region = reg, seed = 3), (12, 12))
         @test Set(map(p -> (round(Int, p[1]), round(Int, p[2])), pts)) == block
-        @test_throws ArgumentError Potts.points(
+        @test_throws ArgumentError PottsDynamics.points(
             RandomPoints(10; region = reg, seed = 3), (
                 12, 12,
             )
@@ -871,12 +871,12 @@ end
         )
         # copy 1: 5; copy 2 at (2,1): its y = 0 row (3 sites)
         @test only(rows2).clipped == 5 + 3
-        # RandomPoints: reproducible, and the copies sit at `Potts.points` of the pattern
+        # RandomPoints: reproducible, and the copies sit at `PottsDynamics.points` of the pattern
         shp = Interior(Circle(Point(0.0, 0.0), 2.0))
         o = Objects(shp, RandomPoints(3; seed = 7); kinds = [:a])
         a1, a2 = layout(o, (20, 20)), layout(o, (20, 20))
         @test isequal(a1, a2)
-        pts = Potts.points(RandomPoints(3; seed = 7), (20, 20))
+        pts = PottsDynamics.points(RandomPoints(3; seed = 7), (20, 20))
         want = falses(20, 20)
         for p in pts, x in 1:20, y in 1:20
             (x - p[1])^2 + (y - p[2])^2 < 4 && (want[x, y] = true)
@@ -885,7 +885,7 @@ end
         # remake(o; points) changes the layout
         b = layout(remake(o; points = RandomPoints(3; seed = 8)), (20, 20))
         @test initial_σ(b) != initial_σ(a1)
-        @test Potts.points(RandomPoints(3; seed = 8), (20, 20)) != pts       # control
+        @test PottsDynamics.points(RandomPoints(3; seed = 8), (20, 20)) != pts       # control
     end
 end
 
@@ -935,7 +935,7 @@ end
         @test count(==(1), σ) == 21 && count(==(2), σ) == 4 && count(==(3), σ) == 10
         @test sites(σ, 2) == Set((x, y) for x in 5:6, y in 5:6)
         @test length(op) == 3
-        @test isequal(op[3].first, Potts.cluster)
+        @test isequal(op[3].first, PottsDynamics.cluster)
         @test initial_cluster(op) == [1, 1, 3]
         # the report: three leaf rows, the schema unchanged, no row for the group
         @test [r.type for r in rows] == [:Objects, :Fill, :Fill]
@@ -1123,7 +1123,7 @@ end
         # set_column!; `identity.` element types
         o2 = layout(Multi(), (10, 10))
         @test length(o2) == 5
-        @test isequal(o2[3].first, Potts.cluster) && o2[3].second == [1, 2, 1]
+        @test isequal(o2[3].first, PottsDynamics.cluster) && o2[3].second == [1, 2, 1]
         @test o2[4].first === :q && o2[4].second == [1, 2, 3] &&
             o2[4].second isa Vector{Int}
         @test o2[5].first === :r && o2[5].second == ["s", "t", "u"] &&
@@ -1205,8 +1205,8 @@ end
         @test occursin("ncells", msg)
         # outside a layer's paint!
         layout(Keep(), (10, 10))
-        @test KEPT[] isa Potts.LayoutState                      # control
-        @test_throws ArgumentError Potts.set_column!(KEPT[], :V_target, 1, 1.0)
+        @test KEPT[] isa PottsDynamics.LayoutState                      # control
+        @test_throws ArgumentError PottsDynamics.set_column!(KEPT[], :V_target, 1, 1.0)
     end
 end
 
@@ -1233,7 +1233,7 @@ end
         ph = PottsProblem(
             sys,
             [
-                ownership => hand_σ(), kind => [:cyto, :nuc, :wall], Potts.cluster =>
+                ownership => hand_σ(), kind => [:cyto, :nuc, :wall], PottsDynamics.cluster =>
                     [1, 1, 3],
             ],
             (0, 1)
@@ -1264,7 +1264,7 @@ end
         # control
         @test count(==(1), σ) == 21 && count(==(2), σ) == 4 && count(==(3), σ) == 10
         ph = PottsProblem(
-            sys, [ownership => σ, kind => [:cyto, :nuc, :wall], Potts.cluster => [1, 1, 3]],
+            sys, [ownership => σ, kind => [:cyto, :nuc, :wall], PottsDynamics.cluster => [1, 1, 3]],
             (0, 1)
         )
         cl = Array(ph.u0.cell.cluster)[1:3]
@@ -1279,7 +1279,7 @@ end
                     plain,
                     [
                         ownership => σ, kind => [:cyto, :nuc, :wall],
-                        Potts.cluster => [1, 1, 3],
+                        PottsDynamics.cluster => [1, 1, 3],
                     ],
                     (0, 1)
                 )

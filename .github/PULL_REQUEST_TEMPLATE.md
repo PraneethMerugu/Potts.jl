@@ -7,7 +7,7 @@
 - Disjoint write set verified:
 
 ## Verification (Fresh Process / `pueue` / Kaimon `run_tests`)
-- [ ] Formatting (`Runic`) & QA (`CorePotts_qa`, `Potts_qa`, etc.)
+- [ ] Formatting (`Runic`) & QA (`CorePotts_qa`, `PottsDynamics_qa`, etc.)
 - [ ] CPU tests (Kaimon `profile=` runs / the gate, `GROUP=Gate`: paste `summary.txt`)
 - [ ] ROCm GPU + `DeviceIRScan` (`GROUP=GPU` when touching `src/`, `lib/CorePotts/src/`, `lib/LatticeFields/src/`, or `ext/`)
 - [ ] Performance (`benchmark/gate.jl`, or `benchmark/ab.jl` if `bench:ab`)

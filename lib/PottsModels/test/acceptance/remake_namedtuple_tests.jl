@@ -44,8 +44,8 @@
 
 @testsetup module RemakeNamedTupleSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 @potts_model Chain begin
     @kinds medium P Q
     @parameters begin
@@ -120,7 +120,7 @@ end
 
         @testset "a NamedTuple is a partial parameter map" begin
             q = remake(prob; p = (λ = 3.0,))
-            @test q.p isa Potts.PottsParameters
+            @test q.p isa PottsDynamics.PottsParameters
             @test typeof(q.p) === typeof(prob.p)
             v = vals(q)
             @test (v.α, v.β, v.γ, v.λ, v.Jx) == (4.0, 8.0, 9.0, 3.0, 16.0)
@@ -217,10 +217,10 @@ end
         @testset "other parameter maps and non-maps" begin
             # a vector or tuple of Pairs is a map, whatever its element type
             a = remake(prob; p = Any[:λ => 3.0])
-            @test a.p isa Potts.PottsParameters && vals(a).λ == 3.0
+            @test a.p isa PottsDynamics.PottsParameters && vals(a).λ == 3.0
             @test total_energy(a) == 324.0
             t = remake(prob; p = (:λ => 3.0, :Jx => 20.0))
-            @test t.p isa Potts.PottsParameters && vals(t).J == remake_Jf(20.0)
+            @test t.p isa PottsDynamics.PottsParameters && vals(t).J == remake_Jf(20.0)
             @test total_energy(t) == 405 + 3                        # 408
             # a whole parameter object (as today)
             @test remake(prob; p = remake(prob; p = (λ = 2.0,)).p).p ==

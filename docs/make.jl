@@ -14,7 +14,7 @@
 # `[…](@ref model-merks)` reaches the paper's page in both builds.
 # `POTTS_FULL_REPRODUCTION=true` makes the reproduction pages run their full-size ensembles.
 using Documenter, Literate, TOML
-using Potts, CorePotts, PottsModels, LatticePDE, LatticeFields
+using PottsDynamics, CorePotts, PottsModels, LatticePDE, LatticeFields
 using CairoMakie: CairoMakie   # loads the Makie extensions of CorePotts and LatticeFields
 
 const SRC = joinpath(@__DIR__, "src")
@@ -142,7 +142,7 @@ function corepotts_interface(x)
     return any(n -> getfield(CorePotts, n) === x, CorePotts.MODEL_COMPILER_INTERFACE)
 end
 
-# the CorePotts names that `using Potts` brings in (Potts re-exports the CorePotts exports)
+# the CorePotts names that `using PottsDynamics` brings in (PottsDynamics re-exports the CorePotts exports)
 function corepotts_exported(x)
     return any(names(CorePotts)) do n
         Base.isexported(CorePotts, n) && isdefined(CorePotts, n) &&
@@ -335,9 +335,9 @@ append!(
 )
 
 makedocs(;
-    sitename = "Potts.jl",
+    sitename = "PottsDynamics.jl",
     modules = [
-        Potts, CorePotts, LatticePDE, LatticeFields, PottsModels, PottsModels.Analysis,
+        PottsDynamics, CorePotts, LatticePDE, LatticeFields, PottsModels, PottsModels.Analysis,
     ],
     remotes = nothing,
     format = Documenter.HTML(;

@@ -5,7 +5,7 @@
 ] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Eden fills its connected component, and only it" begin
         # enough rounds fill every site reachable from the seed: one cell owning the lattice
         σ = _op(
@@ -50,7 +50,7 @@ end
 @testitem "layouts: Eden's neighbourhood sets its reach" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Eden's neighbourhood sets its reach" begin
         # growth moves one neighbourhood step per round: within R of the seed in the graph
         # metric of the growth neighbourhood (L1 for VonNeumann(1), Chebyshev for Moore(1))
@@ -101,7 +101,7 @@ end
 ] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Splits passes on a strip (recursive oracle)" begin
         for (n, k) in ((16, 4), (13, 3), (7, 5), (1, 2))
             op, rep = layout(
@@ -132,7 +132,7 @@ end
 ] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Splits cuts across the long axis (eigen oracle, $name)" for (
             name,
             target, emb,
@@ -158,7 +158,7 @@ end
 @testitem "layouts: Splits delegates one report row" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Splits delegates one report row" begin
         # an overlay inside Splits paints into the Splits row: 2 boxes, 2 passes → 8 cells
         inner = overlay(
@@ -192,12 +192,12 @@ end
 ] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: RandomPoints(replace = true) with Voronoi and Eden" begin
         # coinciding generators: the later one ties every site to the lower one and is
         # dropped
         p = RandomPoints(12; region = (2:4, 2:4), replace = true, seed = 5)
-        pts = Potts.points(p, (8, 8))
+        pts = PottsDynamics.points(p, (8, 8))
         @test length(unique(pts)) < 12
         op, rep = layout(Voronoi(p; kinds = [:a]), (8, 8); report = true)
         @test only(rep).painted == 12 && only(rep).dropped == 12 - length(unique(pts))
@@ -222,7 +222,7 @@ end
     [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Splits keeps sites on the plane with the mother (exact oracle)" begin
         # the review's reproducer: (4, 4) lies exactly on the plane, the inexact centroid
         # (23/5, 19/5) and axis would put it at ±1e-16
@@ -265,7 +265,7 @@ end
 ] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "layouts: Splits names the cell by its id in the result" begin
         # the review's reproducer: on a periodic 10 × 3 lattice the cell spans more than
         # half of x, so it is unwrapped about (9, 1) and torn; an earlier one-site cell is

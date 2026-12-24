@@ -86,7 +86,7 @@
 
 @testsetup module GatherEnergySetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Random: Xoshiro
 using SHA: sha256
 # ---------------------------------------------------------------------------------------
@@ -507,7 +507,7 @@ function compile_error(label)
     end
 end
 """Is `e` the refusal of a cell-dependent gather in a statement in domain `dom`?"""
-is_refusal(e, dom) = e isa Potts.PottsCompileError && occursin("$dom", e.msg)
+is_refusal(e, dom) = e isa PottsDynamics.PottsCompileError && occursin("$dom", e.msg)
 """ΔH oracle: a Metropolis chain driven by `dH(u, p, prop, ctx)` (default the generated
 `delta_H`), `nsteps` copy attempts (unlike pairs, Moore(1) source) each compared with
 total_energy(after) − total_energy(before) + the killing credit. Returns (attempts compared,
@@ -517,7 +517,7 @@ function gather_energy_oracle(
     )
     u = deepcopy(prob.u0)
     p = prob.p
-    ctx = Potts._host_ctx(prob)
+    ctx = PottsDynamics._host_ctx(prob)
     lat = prob.lattice
     moore = CorePotts.relation(Moore(1), lat)
     n = bad = acc = tries = 0
@@ -536,7 +536,7 @@ function gather_energy_oracle(
         a.ownership[t] = prop.new
         prob.f.commit!(a, p, prop, ctx)
         dtrue = total_energy(prob, a) - total_energy(prob, u) +
-            Potts._killing_credit(prob, u, prop, a)
+            PottsDynamics._killing_credit(prob, u, prop, a)
         err = abs(d - dtrue)
         n += 1
         bad += err > 1.0e-9
@@ -550,7 +550,7 @@ function gather_energy_oracle(
 end
 """Relations of `names` that the generated ΔH of `label` reads (`ctx.<name>`)."""
 function dh_reads(label, names)
-    return Potts._ctx_reads!(
+    return PottsDynamics._ctx_reads!(
         Set{Symbol}(),
         generated_code(system(label)).delta_H, names
     )
@@ -584,7 +584,7 @@ end
     @testset "gather energy: controls — the fixtures build their models" begin
         for (label, _) in [REFUSED; ACCEPTED]
             # the macro and the constructor accept every form
-            @test system(label) isa Potts.PottsSystem
+            @test system(label) isa PottsDynamics.PottsSystem
         end
         @test LinearIndices((12, 12))[4, 4] == 40
     end
@@ -602,7 +602,7 @@ end
             @testset "$label" begin
                 dom = DOMAIN[label]
                 e = compile_error(label)
-                @test e isa Potts.PottsCompileError
+                @test e isa PottsDynamics.PottsCompileError
                 ok = is_refusal(e, dom)
                 @test ok
                 ok ||
@@ -732,16 +732,16 @@ end
                 dom = DOMAIN[label]
                 bare = BARE[label]
                 # the model is built; the refusal is the compiler's
-                @test system(label) isa Potts.PottsSystem
+                @test system(label) isa PottsDynamics.PottsSystem
                 e = compile_error(label)
-                @test e isa Potts.PottsCompileError
+                @test e isa PottsDynamics.PottsCompileError
                 ok = is_refusal(e, dom)
                 @test ok
                 ok ||
                     @info "gather energy: `$label` at \
                         mtkcompile: $(e === nothing ? "compiles" : sprint(showerror, e))"
                 bare === nothing ||
-                    @test e isa Potts.PottsCompileError && occursin("`$bare`", e.msg)
+                    @test e isa PottsDynamics.PottsCompileError && occursin("`$bare`", e.msg)
                 e2 = try
                     problem(label)
                     nothing
@@ -789,9 +789,9 @@ end
         for (label, _) in SITE
             @testset "$label" begin
                 dom = DOMAIN[label]
-                @test system(label) isa Potts.PottsSystem
+                @test system(label) isa PottsDynamics.PottsSystem
                 e = compile_error(label)
-                @test e isa Potts.PottsCompileError
+                @test e isa PottsDynamics.PottsCompileError
                 ok = is_refusal(e, dom)
                 @test ok
                 ok ||
@@ -808,9 +808,9 @@ end
         end
         @testset "indexed kind[id]: refused, with a hint to read it bare" begin
             e = compile_error("indexed kind[id] == A")
-            @test e isa Potts.PottsCompileError
-            @test e isa Potts.PottsCompileError && occursin("bare", e.msg)
-            e isa Potts.PottsCompileError ||
+            @test e isa PottsDynamics.PottsCompileError
+            @test e isa PottsDynamics.PottsCompileError && occursin("bare", e.msg)
+            e isa PottsDynamics.PottsCompileError ||
                 @info "indexed `kind[id]` at \
                     mtkcompile: $(e === nothing ? "compiles" : sprint(showerror, e))"
         end

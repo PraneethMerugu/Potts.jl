@@ -40,7 +40,7 @@
 #     times 5 consecutive steps; the two models alternate over 10 rounds and each keeps its
 #     minimum (robust to load from other processes). Up to 3 attempts; the check passes
 #     if one attempt is within 1.2× (noise can only spoil an attempt, never rescue a 22×).
-#  3. Names stay canonical (D-107). Under salted hashes of the Potts operators
+#  3. Names stay canonical (D-107). Under salted hashes of the PottsDynamics operators
 #     (`population`, `gather`, `value_at`) and separately of `sin`, `cos`, `exp` (salts 1–4,
 #     the `canonical_term_order_tests.jl` mechanism), the unfactored model's
 #     `generated_code` (line numbers stripped), its problem fingerprint and its state layout
@@ -59,7 +59,7 @@
 
 @testsetup module IntegralFoldHoistSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 # ---------------------------------------------------------------------------------------
 # Fixtures
 @potts_model Unfactored begin
@@ -171,7 +171,7 @@ end
 str(ex) = string(strip_lines!(deepcopy(ex)))
 """Generated code (as text), fingerprint and state layout of a model."""
 function build(M)
-    g = Potts.generated_code(M(; name = :x))
+    g = PottsDynamics.generated_code(M(; name = :x))
     code = Pair{String, String}[]
     for k in propertynames(g)
         v = getproperty(g, k)
@@ -268,7 +268,7 @@ end
 ] begin
     @testset "integral fold hoist: names stay canonical ($opl)" for (opl, ops) in (
             (
-                "Potts operators", HOIST_POTTS_OPS,
+                "PottsDynamics operators", HOIST_POTTS_OPS,
             ), ("sin, cos, exp", HOIST_BASE_OPS),
         )
         base = build(Unfactored)

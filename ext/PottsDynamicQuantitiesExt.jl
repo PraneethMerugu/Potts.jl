@@ -1,12 +1,12 @@
 # Units: dimensional analysis of `@potts_model`s whose parameters or variables carry
-# `[unit = …]` metadata, on ModelingToolkitBase's DynamicQuantities unit inference. Potts'
+# `[unit = …]` metadata, on ModelingToolkitBase's DynamicQuantities unit inference. PottsDynamics'
 # symbolic operations get their unit rules here; `mtkcompile` calls `_check_units`.
 module PottsDynamicQuantitiesExt
 
 using DynamicQuantities: DynamicQuantities as DQ
 using ModelingToolkitBase: ModelingToolkitBase as MTK, get_unit, VariableUnit,
     ValidationError
-using Potts: Potts, PottsSystem, Halve, info
+using PottsDynamics: PottsDynamics, PottsSystem, Halve, info
 using Symbolics: Symbolics
 using SymbolicUtils: SymbolicUtils
 using TermInterface: TermInterface
@@ -15,20 +15,20 @@ const UNITLESS = DQ.Quantity(1.0)
 _isunitless(u) = iszero(DQ.dimension(u))
 _same(a, b) = DQ.dimension(a) == DQ.dimension(b)
 
-# unit rules for Potts' symbolic operations
-function MTK.get_unit(::Union{typeof(Potts.history_lag), typeof(Potts.cell_integral)}, args)
+# unit rules for PottsDynamics' symbolic operations
+function MTK.get_unit(::Union{typeof(PottsDynamics.history_lag), typeof(PottsDynamics.cell_integral)}, args)
     return get_unit(args[1])
 end
 function MTK.get_unit(
         ::Union{
-            typeof(Potts.cell_centroid), typeof(Potts.copy_displacement),
-            typeof(Potts.random_uniform),
+            typeof(PottsDynamics.cell_centroid), typeof(PottsDynamics.copy_displacement),
+            typeof(PottsDynamics.random_uniform),
         }, args
     )
     return UNITLESS
 end                    # lattice units
-MTK.get_unit(::typeof(Potts.gather), args) = _fold_unit(args[1], args[3])
-MTK.get_unit(::typeof(Potts.population), args) = _fold_unit(args[1], args[2])
+MTK.get_unit(::typeof(PottsDynamics.gather), args) = _fold_unit(args[1], args[3])
+MTK.get_unit(::typeof(PottsDynamics.population), args) = _fold_unit(args[1], args[2])
 
 # a fresh symbol of type `T` whose unit is `u`
 function _with_unit(u, ::Type{T}) where {T}
@@ -53,7 +53,7 @@ end
 
 # A literal zero takes any unit: `ifelse(c, x, 0)`, `max(x, 0)`, `min(0, x)` have x's unit.
 _iszeroconst(x) = SymbolicUtils.isconst(x) && iszero(SymbolicUtils.unwrap_const(x))
-# The rewrite before MTK's `get_unit` (Potts' own unit rules for operations that MTK owns,
+# The rewrite before MTK's `get_unit` (PottsDynamics' own unit rules for operations that MTK owns,
 # so the extension adds no method to MTK's function for MTK's types, which would be piracy):
 # `Pre(x)` has x's unit, so it is a fresh symbol with that unit (not `x` itself, which would
 # cancel in `x - Pre(x)`); a logic operation (`&`, `|`, `!`, `xor`) takes dimensionless
@@ -98,7 +98,7 @@ function _unit(label, x)
             nothing
         end
         msg === nothing && rethrow()
-        throw(Potts.PottsCompileError("units: in $label$msg"))
+        throw(PottsDynamics.PottsCompileError("units: in $label$msg"))
     end
 end
 
@@ -107,18 +107,18 @@ _literal_zero(x) = (x isa Number && iszero(x)) || _iszeroconst(Symbolics.unwrap(
 
 function _require(label, u, want, what)
     _same(u, want) ||
-        throw(Potts.PottsCompileError("units: in $label, $what has units [$u], expected \
+        throw(PottsDynamics.PottsCompileError("units: in $label, $what has units [$u], expected \
             [$want]"))
     return nothing
 end
 
-function Potts._check_units(sys::PottsSystem)
-    any(_hasunit, Potts._p(sys, :parameters)) || any(_hasunit, Potts._p(sys, :variables)) ||
+function PottsDynamics._check_units(sys::PottsSystem)
+    any(_hasunit, PottsDynamics._p(sys, :parameters)) || any(_hasunit, PottsDynamics._p(sys, :variables)) ||
         return nothing
     # H: every energy term, drive and the temperature share one unit
-    terms = Any[(Potts._describe(e), e.expr) for e in Potts._p(sys, :energies)]
-    append!(terms, [(Potts._describe(d), d.expr) for d in Potts._p(sys, :drives)])
-    push!(terms, ("@sweep temperature", Potts._p(sys, :sweep).temperature))
+    terms = Any[(PottsDynamics._describe(e), e.expr) for e in PottsDynamics._p(sys, :energies)]
+    append!(terms, [(PottsDynamics._describe(d), d.expr) for d in PottsDynamics._p(sys, :drives)])
+    push!(terms, ("@sweep temperature", PottsDynamics._p(sys, :sweep).temperature))
     first_term = nothing
     for (label, x) in terms
         u = _unit(label, x)
@@ -127,15 +127,15 @@ function Potts._check_units(sys::PottsSystem)
             first_term = (label, u)
         else
             _same(u, first_term[2]) || throw(
-                Potts.PottsCompileError(
+                PottsDynamics.PottsCompileError(
                     "units: the terms of H disagree: [$(first_term[2])] \
                         in $(first_term[1]), [$u] in $label"
                 )
             )
         end
     end
-    for u in Potts._p(sys, :updates)
-        label = Potts._describe(u)
+    for u in PottsDynamics._p(sys, :updates)
+        label = PottsDynamics._describe(u)
         _literal_zero(u.eq.rhs) ||
             _require(label, _unit(label, u.eq.rhs), _unit(label, u.eq.lhs), "the right \
                 side")
@@ -143,8 +143,8 @@ function Potts._check_units(sys::PottsSystem)
     # `D(x) ~ rhs`: the clock is the MCS (`mcs_duration` is a plain number), so a rate has
     # x's units per unit of time in whatever time unit its parameters use: [rhs]/[x] must be
     # dimensionless or a pure inverse time
-    for eq in Potts._p(sys, :equations)
-        label = Potts._describe(eq)
+    for eq in PottsDynamics._p(sys, :equations)
+        label = PottsDynamics._describe(eq)
         r = _unit(label, eq.rhs)
         _literal_zero(eq.rhs) && continue
         x = SymbolicUtils.arguments(Symbolics.unwrap(eq.lhs))[1]
@@ -152,18 +152,18 @@ function Potts._check_units(sys::PottsSystem)
         pertime = q.time == -1 &&
             all(f -> f === :time || iszero(getfield(q, f)), fieldnames(typeof(q)))
         (iszero(q) || pertime) ||
-            throw(Potts.PottsCompileError("units: in $label, the rate has units [$r]; \
+            throw(PottsDynamics.PottsCompileError("units: in $label, the rate has units [$r]; \
                 expected [$(_unit(label, x))] per unit of time"))
     end
-    for c in Potts._p(sys, :constraints)
+    for c in PottsDynamics._p(sys, :constraints)
         c.kind === :expr &&
             _require(
-            Potts._describe(c), _unit(Potts._describe(c), c.expr), UNITLESS,
+            PottsDynamics._describe(c), _unit(PottsDynamics._describe(c), c.expr), UNITLESS,
             "the condition"
         )
     end
-    for d in Potts._p(sys, :divisions)
-        label = Potts._describe(d)
+    for d in PottsDynamics._p(sys, :divisions)
+        label = PottsDynamics._describe(d)
         _require(label, _unit(label, d.when), UNITLESS, "the condition")
         for (x, r) in d.rules
             r isa Halve || _literal_zero(r) ||
@@ -171,8 +171,8 @@ function Potts._check_units(sys::PottsSystem)
                     for $(info(x).name)")
         end
     end
-    for o in Potts._p(sys, :observed)
-        _unit(Potts._describe(o), o.rhs)
+    for o in PottsDynamics._p(sys, :observed)
+        _unit(PottsDynamics._describe(o), o.rhs)
     end
     return nothing
 end

@@ -121,7 +121,7 @@ Options go in brackets after the default. The field options (`bounds`, `lattice_
     at the node of each site's block, and `D(c) ~ laplacian(g)` with a fine `g` and a coarse `c` reads
     the block mean of the fine Laplacian, the net flux through the faces of the block over its
     volume. It holds for `laplacian`, `DivKGrad` and `Advect`, in 2D, 3D and on a hexagonal lattice.
-    Potts adds the aux field `L ~ laplacian(c)` on the grid of the operand for you, and the term is
+    PottsDynamics adds the aux field `L ~ laplacian(c)` on the grid of the operand for you, and the term is
     the same as writing it. Under an implicit solver it is a cross term: exact when the fields
     do not read each other in a loop, and warned, with the term as written, when they do.
 - `[guess = g]` (cell and model variables): the starting point when
@@ -209,7 +209,7 @@ A site variable that is cleared on ownership change needs a number as its defaul
 Some initial values follow from others: a target volume twice the starting volume, a
 protein level at its steady state, a variable that makes an algebraic quantity start at a
 given value. `@initialization_equations` states them as equations, in ModelingToolkit's
-syntax (MTK's `initialization_eqs`), and Potts solves them for every cell when the problem is
+syntax (MTK's `initialization_eqs`), and PottsDynamics solves them for every cell when the problem is
 built, before the first MCS:
 
 - An equation is `lhs ~ rhs`, explicit or implicit, linear or nonlinear. It reads the cell's
@@ -259,8 +259,8 @@ built, before the first MCS:
   folds over cells, and site, field and link variables are errors for now.
 
 ```@example vars
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Initialized begin
     @kinds medium cell
@@ -292,10 +292,10 @@ integ = init(prob, SequentialCPM(); save_everystep = false)
 ```
 
 Each scope's equations are a ModelingToolkit system:
-[`Potts.initialization_system(mtkcompile(sys), :cell)`](@ref Potts.initialization_system)
+[`PottsDynamics.initialization_system(mtkcompile(sys), :cell)`](@ref PottsDynamics.initialization_system)
 (`:model` for the model) is a complete `System` whose `initialization_equations` are the
 equations as written, with the variables they name as unknowns and inputs such as `volume`
-as parameters. Potts builds MTK's `InitializationProblem` of each scope once per problem and
+as parameters. PottsDynamics builds MTK's `InitializationProblem` of each scope once per problem and
 solves it for every cell.
 
 ## Reading variables inside a model
@@ -313,7 +313,7 @@ What a name means depends on where it is read:
   pair.
 
 ```@example vars
-using Potts
+using PottsDynamics
 
 @potts_model Scopes begin
     @kinds medium cell
