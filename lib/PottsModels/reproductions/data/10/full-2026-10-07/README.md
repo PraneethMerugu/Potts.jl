@@ -28,7 +28,7 @@ The offline record required by D-146. Both runs were made on the PC (praneeth-Nu
 
 This record was made at `246427f1`, with the clocks drawn on the host by `akeeb_state(; pp, seed)` from `Potts.layer_rng(seed, :clock)`, which is `StableRNG(Potts._substream_seed(seed, :clock))`. Since D-397 (#125), the model's `clock` default draws them from the counter RNG keyed by the run's seed, and `pp` is a model parameter.
 
-- The layouts, the rates and the cue are unchanged, and the clock law is the same. The D-397 evidence is in `docs/design/research/v05/akeeb-clock-tost/` (TODO-TOST).
+- The layouts, the rates and the cue are unchanged, and the clock law is the same. A paired equivalence test at the published point (503 seeds, 2026-12-24) found old and new clocks equivalent: the mean difference, new − old, is −0.62 divisions (margin 6) and −0.88 singles (margin 3.50). The record of the test is in `docs/design/research/v05/akeeb-clock-tost/`.
 - So the record stands for the model's law, but a run at a later commit gives other per-run values.
 - `sweep.jl` and `run_wrapper.jl` are kept as executed. They call `akeeb_state(; pp, seed)`, so they run only at `246427f1`.
 - The page has been edited since (its hash is no longer `db4b7027…`). The page's FULL rows read these TSVs, so the docs show the record's values next to SMOKE values computed with the new clocks.

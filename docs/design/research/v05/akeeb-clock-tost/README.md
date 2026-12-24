@@ -44,6 +44,30 @@ From the worktree root, on the heavy-models lane, outside the gates:
 - `runs.tsv`: one row per run. A restarted campaign resumes from it.
 - `results.toml`: the pilot, the TOSTs, the control, the means, the D-082 continuity numbers, the band re-baseline, and provenance (commit, Julia version, threads, host, times).
 
-## Status
+## Result (2026-12-24)
 
-Not run yet.
+The campaign ran once, at commit `cce940f71`, on the PC (Julia 1.13.4, 12 threads, about 4 minutes). It made 1,509 runs at the published point: 503 seeds in each of the three arms. `results.toml` has every number.
+
+- **Sample size.** The pilot (seeds 1:40) gave n = 503 from divisions (SD of d = 27.2) and 205 from singles (SD of d = 10.2). The larger one was used, and it is below the cap of 600.
+- **Equivalence.** Both paired TOSTs pass. The critical z is 3.29 (α = 5e-4 each).
+
+| Statistic | Mean, arm O | Mean, arm N | Mean d = N − O | 99.9 % interval of d | Margin δ | z | Verdict |
+|---|---|---|---|---|---|---|---|
+| divisions | 587.65 | 587.03 | −0.62 | [−4.25, 3.00] | 6 | 4.87 | equivalent |
+| singles | 203.47 | 202.59 | −0.88 | [−2.51, 0.76] | 3.50 | 5.29 | equivalent |
+
+- **Negative control.** Arm C (`pp = 0.45`) against arm O has mean d = −59.07 divisions and z = −48.0. It fails the TOST, as it must.
+- **Pilot seeds.** The pilot sets n and the singles margin, and its seeds are also in the test. Without them (seeds 41:503), z is 4.59 for divisions and 4.98 for singles, so both verdicts stay the same.
+- **Band re-baseline** (arm N, seeds 1:200). Divisions are 588.3 ± 17.5 (mean ± SD), so the band of a four-run mean is [557.6, 618.9]. It was [556.3, 613.7]. The paper's 578 and the mean of seeds 1:4 (582.25) are inside. Singles are between 174 and 226, and a leader leads in all 200 runs.
+
+### Continuity with D-082 (reported, not tested)
+
+At 99 × 60, 120 seeds per arm:
+
+| | Arm O | Arm N | D-082 (StableRNG) |
+|---|---|---|---|
+| first division, MCS (mean ± SD) | 198.4 ± 20.5 | 199.0 ± 21.2 | 186.1 ± 20.3 |
+| seeds with no division by MCS 200 | 58 | 59 | 28 |
+| mean divisions by MCS 300 | 39.4 | 40.0 | 49.4 |
+
+The two arms agree with each other, but both start to divide later than D-082 recorded. Arm O uses the old clocks, so the clock source does not explain the shift. Its cause was not investigated. At the published size, D-082's 589.7 ± 14.7 divisions (seeds 1:40) are close to both arms.
