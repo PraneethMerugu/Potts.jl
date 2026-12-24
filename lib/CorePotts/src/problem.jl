@@ -3331,6 +3331,14 @@ function Problems.field_report(io::IO, sol::PottsSolution)
     return nothing
 end
 
+# The site centers of a run's lattice, as its fields' nodes: axis `d` spans `[0, dims[d] h]`
+# (the domain of the model's PDESystem), so site `i` has its center at `(i - 1/2) h`
+function Problems.site_centers(sol::PottsSolution)
+    dims = sol.prob.lattice.dims
+    h = something(sol.prob.spacing, map(_ -> 1.0, dims))
+    return map((n, s) -> range(Float64(s) / 2; step = Float64(s), length = n), dims, h)
+end
+
 # --- the field report's own lines (the groups are LatticeFields' `group_report`) ---
 _report_line(io, label, text) = println(io, "  ", rpad(label, 11), text)
 function _report_groups(phases)

@@ -316,18 +316,11 @@ function _check_algebraic_lowering(sys::PottsSystem, rn)
     return nothing
 end
 
-# `x` with folds over cells, sites and neighbours and cell integrals replaced by 0: what is
-# left is read at the variable's own cell (or the model)
+# `x` without its folds over cells, sites and neighbors and its cell integrals (`_blank`):
+# what is left is read at the variable's own cell (or the model)
 function _outside_folds(x)
     x = first(_strip_populations(x))
-    sub = Dict{Any, Any}()
-    _walk(
-        y -> (
-            iscall(y) && (operation(y) === cell_integral || operation(y) === gather) &&
-                (sub[y] = 0)
-        ), x
-    )
-    return isempty(sub) ? x : _unwrap(Symbolics.substitute(x, sub; fold = Val(false)))
+    return _blank(x, _calls(op -> op === cell_integral || op === gather, x))
 end
 
 # algebraic variables in the order of their equations

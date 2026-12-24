@@ -549,3 +549,22 @@ end
         )
     end
 end
+
+@testitem "site_centers of a solution: the lattice's extent and spacing" setup = [
+    CP_sciml,
+] tags = [:corepotts, :sciml] begin
+    using CorePotts.Problems: site_centers
+    σ, kinds = blocks((12, 10), 4)
+    lat = Lattice((12, 10); boundary = Closed())
+    run(; kw...) = solve(
+        PottsProblem(GG, initial_state(σ, kinds), lat, (0, 1), gg_params(); kw...),
+        SequentialCPM()
+    )
+    # unit spacing: site i covers [i - 1, i], so its center is i - 1/2
+    @test site_centers(run()) == (0.5:1.0:11.5, 0.5:1.0:9.5)
+    cs = site_centers(run(; spacing = (0.5, 2.0)))
+    @test map(length, cs) == (12, 10)
+    @test all(map(≈, cs, (0.25:0.5:5.75, 1.0:2.0:19.0)))
+    # the states of a solution have no lattice: a MethodError, not a guess
+    @test_throws MethodError site_centers(run().u)
+end

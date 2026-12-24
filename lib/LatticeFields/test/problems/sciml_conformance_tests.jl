@@ -234,3 +234,40 @@ end
         )
     end
 end
+
+# A solution of another package (a Potts run): its container is an index provider that
+# defines no `symbolic_container`, which SymbolicIndexingInterface leaves optional
+@testsetup module LF_problems_provider
+using LatticeFields
+const SII = LatticeFields.Problems.SII
+struct Provider end                     # the end of the chain: no container of its own
+struct Run
+    t::Vector{Int}
+    u::Vector{Matrix{Float64}}
+end
+SII.symbolic_container(::Run) = Provider()
+function SII.getsym(::Run, sym)
+    sym === :c && return (r, i) -> r.u[i]
+    sym === :total && return (r, i) -> sum(r.u[i])
+    throw(ArgumentError("unknown symbol `$sym`"))
+end
+end
+
+@testitem "field_series of a solution whose provider has no container" setup = [
+    LF_problems_provider,
+] tags = [:latticefields, :problems] begin
+    using .LF_problems_provider: Run
+    using LatticeFields.Problems: FieldSeries, field_series, site_centers
+    grid = [0.0 0.1; 0.2 0.3; 0.4 0.5]
+    r = Run([0, 5, 10], [grid .+ i for i in 1:3])
+    s = field_series(r, :c)
+    @test s isa FieldSeries{Float64} && size(s) == (3, 3, 2)
+    @test Array(s) == permutedims(stack(r.u), (3, 1, 2))
+    @test s[2, :, :] == r.u[2]
+    # an unknown name, a scalar quantity, no saves
+    @test_throws "nothere" field_series(r, :nothere)
+    @test_throws ArgumentError field_series(r, :total)
+    @test_throws ArgumentError field_series(Run(Int[], Matrix{Float64}[]), :c)
+    # no lattice to read the centers from
+    @test_throws MethodError site_centers(r)
+end

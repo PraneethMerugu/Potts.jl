@@ -141,10 +141,12 @@ end
 (s::_GetterSlice)(i) = s.g(s.sol, i)
 # the series of `sym` when it names a state or aux field of a lattice solution, else nothing
 # the `LatticeIndex` of a solution (a solution's container is its problem, whose is the
-# index)
+# index), or `nothing`: another package's chain ends at an index provider that need not
+# define `symbolic_container` (a Potts run's `PottsModelInfo`)
 function _lindex(x)
     for _ in 1:4
         x isa LatticeIndex && return x
+        applicable(SII.symbolic_container, x) || return nothing
         y = SII.symbolic_container(x)
         y === x && return nothing
         x = y
@@ -551,14 +553,19 @@ function Base.hash(s::LatticeStats, h::UInt)
 end
 
 """
-    site_centers(sol::Union{FieldSolution, LatticeSolution}) -> Tuple or nothing
+    site_centers(sol) -> Tuple or nothing
 
 The coordinates of the site centers on each spatial axis of a lattice solution, in axis
 order (one range per axis, as `sol[x]` reads one axis), or `nothing` when the solution
 carries no coordinates (a `FieldSolution` of a `FieldProblem` built without a system).
 
+On a coupled run, site `i` of an axis has its center at `(i - 1/2) h`, with the lattice's
+spacing `h`. These centers are the nodes of the model's fields. On a hexagonal lattice they
+are axial coordinates, not Cartesian ones. If both axes have the same spacing,
+`CorePotts.embed` maps them to Cartesian coordinates.
+
 # Arguments
-- `sol`: a `FieldSolution` or a `LatticeSolution`.
+- `sol`: a `FieldSolution`, a `LatticeSolution` or a CorePotts `PottsSolution`.
 
 # Returns
 - A tuple of one range per axis, or `nothing` when the solution carries no coordinates.
