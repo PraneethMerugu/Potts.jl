@@ -328,6 +328,7 @@ append!(
     pages, Any[
         "Coming from CompuCell3D or Morpheus" => "coming_from.md",
         "FAQ and common errors" => "faq.md",
+        "Known issues" => "known_issues.md",
         "Relation to ModelingToolkit" => "modelingtoolkit.md",
         "API" => "api.md",
         "Experimental API" => "experimental.md",
