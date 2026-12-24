@@ -7,8 +7,8 @@ Core numerical kernel architecture in `lib/CorePotts` and `lib/LatticeFields`.
 - **CPU & GPU unified lockless (`D-370`, merged 2026-12-01):** The claiming checkerboard (`D-246`), `_phase_conflict!` scan, inline cutoff (`W0.2`), component schedule (`lp/cb-components`, `D-368`), single-task path, and cluster-root/`other_cells` claims (`W0.6`) are deleted. Every CPU and GPU phase runs as one KernelAbstractions launch (`256`-block workgroups on GPU; `D-343`).
 - **Serial deferral (`W0.2`):** Coloring phases still defer out-of-footprint operations to `serial_pass!` in per-block segments (`W0.6` serial segments kept).
 - **Open `D-370` follow-ups:**
-  1. Re-run Tier-2 kinetics check on CPU after KA 0.10 (PoCL schedules work items differently from KA 0.9 chunks).
-  2. Replace `LatticeFields` Polyester `@batch` host executor (`HOST_GRAIN`) with KA (`One path: KA on CPU everywhere`) so spinning Polyester workers do not starve checkerboard KA tasks (`Wortel Act` thread scaling).
+  1. Done in #316: the Tier-2 kinetics rerun on the CPU under KA 0.10 (PoCL). No port comparison failed; `act` MSD at 8 threads was undecided.
+  2. Done in #316 (`D-403`): `LatticeFields`' host loops run on KA's thread team (`ThreadTeams`), and Polyester is removed. `HOST_GRAIN` stays as the size below which a launch is a plain loop. The remaining host twins are #119 (0.6).
   3. Device Tier-2 kinetics checks for cluster totals (`compartments`) and cell-scope folds (rods passed 14/14 on ROCm).
 - **Live reads, no read layer (`D-370`, `D-389`):** Copy-time reads of other cells (angle terms, link energies, D-330 drive reads, referents, cluster totals) are live on CPU and GPU. RL1/RL2 retired by `D-389` (#174); `CPMFunction.reads` is deleted; `read_cell` is a plain load. Do not rebuild priority rounds (`lp/rl1`, `D-363`). The per-pair contact store (`RL3`, `G6b`) is built without RL1 (`D-383`).
 - **`GlobalBoard` (INTERNALS §1.5):** windowed `Global` decides in-phase (pass and true-split are exact; want-of-window refusals counted in `stats.connectivity_deferred`, shrinking to 0 as the window covers the cell); without a window the attempt is replayed in `serial_pass!` against the end-of-phase state.
@@ -19,11 +19,11 @@ Core numerical kernel architecture in `lib/CorePotts` and `lib/LatticeFields`.
 - **`@convert_sites` (`D-356`, `D-366`):** Speculative slots, decide-then-allocate, simultaneous chains/cycles in one round, `Int64` birth serials. Still excludes pieces and cluster surfaces on `@convert_sites`; exact-write `@convert_sites` (`Rational`) uses `convert.jl`.
 - **Clusters & Transitions (`D-348`, `D-357`, `D-361`):** Clusters divide whole (walked prefix ends at cluster boundary) and re-root in-round. Transition rules launch on pre-round state (`D-361`), and kind-scoped component state stays dormant across `@transition` (`D-348`).
 - **Remaining lifecycle waves:**
-  - `W1.9`: Device division log (`P6.13`, `D-350`).
+  - `W1.9`: merged (#145): device division log (`P6.13`, `D-350`, `D-373`).
   - `W1.10`: Unified `_LaunchArgs` identity check across sweep, field, and lifecycle via `LatticeFields.Exec`.
-  - `W2.1` (`G1b`): `@retire … sites => ref` into collective, pointer-doubling chains (≤ 16 links), ordered target reduction, moment pre-stage (`D-344`).
-  - `W2.2` (`G1c`): `@create` at site set from non-event owners (`D-345`).
-  - `W2.3` (`G11b`): `RandomSide`, `CanonicalSide`, `daughter` index, plane drawn from a set.
+  - `W2.1` (`G1b`): merged (#169, `D-376`): `@remove … sites => ref` into a cell, with chains of up to 16 links.
+  - `W2.2` (`G1c`): merged (#182, `D-377`): `@create` from non-event owners.
+  - `W2.3` (`G11b`): merged (#182, `D-377`): `RandomSide` (default), `CanonicalSide`, and a plane drawn from a set.
   - Open perf follow-ups: 3D pass-1 VGPR spills (~192 VGPRs / ~1600 spills) and busy-round pieces labeling (1–4× walk cost).
 
 ## 3. Connectivity, Proposals & Geometry (`D-189`, `D-358`, `D-253`, `P6.0cd`)

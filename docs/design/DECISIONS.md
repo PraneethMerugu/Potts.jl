@@ -4908,6 +4908,8 @@ Amended by D-342 (2026-11-27): Int64 values work on Metal; only 64-bit atomic ad
 
 ## D-254 Back-compatibility shims removed before the paper (2026-10-15; user ruling of 2026-10-15; frozen re-pins approved by the user, 2026-10-15; amends D-066 item 3, D-075, D-090, D-092, D-189, D-193, D-245, D-252)
 
+Amended by D-412 (2026-12-24): the no-shim rule ends at the first registered release, not at the paper. From then on, a renamed or removed public name keeps a deprecation shim for at least one minor release.
+
 - **Ruling.** Until the paper, the library has no deprecation aliases, legacy forms, old-data conversions or test-only fixture models. A breaking change is fine when every caller, test and doc changes in the same commit. This extends the D-249 amendment ("no deprecation warning, or any bloat from any refactor") from keyword aliases to every compatibility path.
 - **Removed.**
   1. `CorePotts.Lifecycle`: the 10- and 11-argument positional forms (before P6.5a references and the P6.5b ownership hook). The keyword constructor and the full 12-argument form remain.
@@ -7426,6 +7428,8 @@ Amended by D-410 (2026-12-24 in PR #352): five packages are registered, not six 
 
 Amended by D-411 (2026-12-24 in PR #356): the root package is registered as `PottsDynamics`, not `Potts`.
 
+Amended by D-412 (2026-12-24): `EnsembleBatched` (D-408) is a freeze exception.
+
 - **Goal.** Register the six packages in Julia's General registry, tag v0.5.0, and mint a Zenodo DOI. The focus is the most stable API and the best developer experience for modelers: Jiang lab members and new PhD students. Versions follow 0.x semver: a minor release may break, with a changelog. 1.0 is reserved for the reproduction paper.
 - **Freeze.** No new features unless a paper model or a named lab user needs one. The maintainer rules on each exception, and each exception gets one DECISIONS line. Agents do not start or propose other features.
 - **No dates.** Each phase ends on an exit criterion:
@@ -7727,6 +7731,8 @@ Amended by D-410 (2026-12-24 in PR #352): the experimental MakiePotts render-fra
 
 ## D-408 A device ensemble of a fused `CheckerboardCPM` MCS runs as one batch: R trajectories in one launch of R workgroups, their per-run arrays in one arena (`EnsembleBatched`) (2026-12-23; maintainer-approved in PR #330, from the probe reports `REPORT.md` and `REPLICA_SLICE.md` of `/tmp/ensemble-probe`; amends D-273 ("not done: batched replicas") and D-407 (the default device ensemble, and "CorePotts adds no ensemble code"); extends D-406 (the fused kernel runs R workgroups); follows D-370 and D-046)
 
+Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exception to the D-393 freeze.
+
 - **Decision.** `EnsembleBatched <: SciMLBase.BasicEnsembleAlgorithm` (experimental, exported) runs the trajectories of a `CheckerboardCPM` ensemble on a device as one batch. Each MCS of all R trajectories is one launch of `fused_mcs_kernel!` with R workgroups of the fused size G (D-406). Each `SitePhase`, `CellPhase`, `ModelPhase`, `CopyPhase` and `HistoryPush` is one launch over `(n, R)` (`Exec.launch_batched!`). Other phases and the lifecycle run once per trajectory on the same queue.
 - **The default batches only a whole MCS.** `solve(ens, CheckerboardCPM(); backend)` without an ensemble algorithm batches only when every MCS entry batches: sweeps, phases of `:batched` kind, `Repeat`s of them, and a lifecycle entry without a lifecycle (`_auto_order_refusal`), with the phases running as batched launches (`_EnsembleBatch.phases`). It also needs a backend whose batches are tested (`_auto_batched_supported`: ROCm), at least two trajectories and no callback. Every other ensemble runs `EnsembleThreads()` (D-407). A model with a field phase, a lifecycle, a conversion or a cell reduction runs each of them once per trajectory in a batch, which measured slower than the best `EnsembleThreads()` streams (probe `REPORT.md`, prototype at R = 160: Merks2008 0.90×, OpenVT monolayer 0.61×). An explicit `EnsembleBatched()` stays permissive: it batches such models, and Metal.
 - **One kernel source.** `fused_mcs_kernel!` reads a slice marker `m`, the keys `keys` and the parameters `ps` from its round values. A solo run passes `_NoSlice()`, `nothing` and `nothing`, so every argument is its own launch argument. A batch passes `_ArenaSlice(S)`: workgroup r moves each per-run device array (state, `tk.acc`, `cnt`, `status`, the serial lists, a `MaskMobility` mask) by (r − 1)·S bytes into a device array of the same type (`_slice_device_array`). The context, the layout, the device functions and the law are read in place; only the mask is merged into the context, since a context rebuilt per work item puts its run-time-indexed tuples on the stack (probe).
@@ -7830,3 +7836,12 @@ Amended by D-410 (2026-12-24 in PR #352): the experimental MakiePotts render-fra
   - `09/p6-1g-2026-10-06/provenance.toml` records the SHA-256 of `scripts/replicate.jl` and `scripts/replicate_inclusions.jl`. These are the hashes of the scripts that ran; the files as run are in commit `da9554daa`.
 - Neither commit changes a seed, target, tolerance, parameter, run length or record.
 - **History keeps the old name.** These are not edited: past entries of this file (except the "Amended by" lines), `docs/design/research/`, `docs/design/cutover/`, `AUDIT.md`, `MONOREPO_MIGRATION_PLAN.md`, `ROADMAP.md`, `PROGRESS.md` and `docs/agent-memory/`. The active files of `docs/agent-memory/` follow in #357.
+
+## D-412 Deprecation shims after registration, and the freeze exception for `EnsembleBatched` (2026-12-24; maintainer rulings of 2026-12-16 and 2026-12-23, recorded late; amends D-254, D-393 and D-408)
+
+- **Status.** Active (maintainer-ruled 2026-12-16 / 2026-12-23; recorded in v0.5 docs wave).
+- **Deprecation shims after registration (maintainer, 2026-12-16; amends D-254).** From the first registered release, a renamed or removed public name gets a deprecation shim (`Base.depwarn`) for at least one minor release.
+  - Until registration D-254 stays in force: no aliases, no shims, and every caller changes in the same commit. The v0.5 renames (D-394, D-395, D-410, D-411) therefore ship without shims.
+  - D-254 set its end at the paper. Registration comes first (D-393), so the rule now ends there.
+  - Unchanged: the experimental names (D-397). Their docstring note says that they can change or be removed in any 0.x release, without deprecation.
+- **`EnsembleBatched` is an exception to the feature freeze (maintainer, 2026-12-23, in PR #330; amends D-393).** D-408 adds an exported, experimental name during the freeze. It records the maintainer's approval but not the exception, and D-393 asks for one DECISIONS line for each exception. This is that line. It covers `EnsembleBatched` as D-408 describes it. Batched ensembles v2 (#350) is v0.7 work and is not covered.
