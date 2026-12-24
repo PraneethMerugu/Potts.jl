@@ -48,8 +48,11 @@ sol = solve(prob, SequentialCPM(); saveat = 5)
 nothing # hide
 ```
 
-The cell starts as a 6×6 square (36 sites) and grows to its target volume of 40.
-`sol[:volume]` holds the volumes of all cells at every saved time. The first (and only)
+`layout` paints an initial state on the lattice of the model. Here `Tiling` fills the region
+with boxes of 6×6 sites, one cell per box. The region holds one box.
+[Tutorial 4](@ref tutorial-layouts) shows the other layouts.
+
+The cell starts with 36 sites and grows towards its target volume of 40. `sol[:volume]` holds the volumes of all cells at every saved time. The first (and only)
 cell is element 1:
 
 ```@example energies
@@ -156,7 +159,7 @@ end
 fig
 ```
 
-The rule of thumb: a kind pair that is cheap to keep in contact ends up in contact. If
+Dark cells are blue and light cells are green. The rule of thumb: a kind pair that is cheap to keep in contact ends up in contact. If
 the cells stick to the medium more than to each other (``J_{cM}`` small), the aggregate
 falls apart.
 

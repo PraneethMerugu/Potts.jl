@@ -149,16 +149,21 @@ size(σ0), length(kinds0)
 each cell (1 = dark, 2 = light, in the order of `@kinds` after the medium). The pairs
 `ownership => σ0` and `kind => kinds0` form the **operating point**, as in ModelingToolkit.
 
-You can also build initial states from simple pieces with layouts. The
-[layouts tutorial](@ref tutorial-layouts) shows how.
+You can also build initial states from simple pieces with layouts. Their names need one more
+line, `using PottsDynamics.Layouts`. The [layouts tutorial](@ref tutorial-layouts) shows how.
 
 ## Step 4: build the problem
 
 A `PottsProblem` combines the model, the initial state and the time span (in MCS).
 
 !!! note "Compile time"
-    Building the problem compiles the model. The first problem of a fresh session takes
-    about a minute. Later problems of the same session take seconds.
+    Building the problem compiles the model, so the first problem of a session is slow. In
+    one measurement, steps 2 to 5 of this page took 45 s in a new session, after 8 s to load
+    the packages. Later problems in a session took 2 to 3 s. So keep one session open while
+    you work.
+
+    The measurement is of 2026-12-11: Julia 1.13.4 on an AMD Ryzen AI Max+ 395. Later
+    versions compile more during the install, and the time has not been measured again.
 
 Build the problem:
 
@@ -259,25 +264,20 @@ using Statistics: mean
 mean(volumes[end][kind_names(sol, kinds) .== :dark])
 ```
 
-A saved state `u` also has accessors. `ownership(u)` is the matrix of cell numbers, and
-`cell_kinds(u)` holds the kind of each cell. The function below counts the dark–light contacts between
-neighboring sites. This count measures how mixed the aggregate is:
+`PottsDynamics.boundary_lengths(prob, u)` measures the contacts in a saved state `u`. It counts
+the pairs of neighboring sites that belong to different cells, for every pair of kinds:
 
 ```@example start
-function mixed_contacts(u)
-    σ, k = ownership(u), cell_kinds(u)
-    n = 0
-    for x in CartesianIndices(σ), step in ((1, 0), (0, 1))
-        y = CartesianIndex(mod1.(Tuple(x) .+ step, size(σ)))   # neighbor, wrapping around
-        a, b = σ[x], σ[y]
-        n += (a != 0 && b != 0 && k[a] != k[b])
-    end
-    return n
-end
-mixed = mixed_contacts.(sol.u)
+PottsDynamics.boundary_lengths(prob, sol.u[end])
+```
+
+The entry `(:dark, :light)` measures how mixed the aggregate is. Plot it over time:
+
+```@example start
+mixed_contacts(u) = PottsDynamics.boundary_lengths(prob, u)[(:dark, :light)]
 fig = Figure(size = (600, 300))
 ax = Axis(fig[1, 1]; xlabel = "MCS", ylabel = "dark–light contacts")
-lines!(ax, sol.t, mixed; label = "J(dark, light) = 11 (paper)")
+lines!(ax, sol.t, mixed_contacts.(sol.u); label = "J(dark, light) = 11 (paper)")
 fig
 ```
 
@@ -286,6 +286,18 @@ The count falls as the cells sort. `total_energy` computes ``H`` of any state. `
 ```@example start
 total_energy(prob, sol.u[1]), total_energy(prob, sol.u[end])
 ```
+
+These measurements cover most everyday questions:
+
+| To measure | Use |
+|---|---|
+| the volume or kind of every cell | `sol[:volume]`, `sol[:kind]` |
+| the contacts between kinds | `PottsDynamics.boundary_lengths(prob, u)`, or `contactmap(sol)` to plot them |
+| the energy | `total_energy(prob, u)` |
+| a sum, mean or count over cells | [`@observed`](@ref manual-observables) in the model, then `sol[:name]` or `plot(sol; idxs = :name)` |
+| clusters of touching cells | `cell_graph` and `contact_components` of `PottsModels.Analysis` ([Observables](@ref manual-observables)) |
+| how far cells move | `centroids`, `unwrap_track` and `mean_squared_displacement` of `PottsModels.Analysis` ([Analysis](@ref manual-analysis)) |
+| anything else | `ownership(u)`, the array of cell numbers, and `cell_kinds(u)`, the kind of each cell |
 
 ## Step 8: change a parameter
 
@@ -326,6 +338,7 @@ Replicate `i` is reproducible on its own. It equals
 - `PottsProblem` compiles the model with an initial state. `solve` runs it.
 - `pottsplot` draws a saved state, and Makie's `record` makes a video.
 - `sol[:name]` reads any model quantity, and `sol.u` holds the saved states.
+- `PottsDynamics.boundary_lengths` measures the contacts between kinds.
 - `remake` changes parameters without recompiling.
 - `EnsembleProblem` runs replicates.
 

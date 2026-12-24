@@ -126,7 +126,8 @@ update, `integral(c) / volume` is the mean of `c` over a cell's sites. For examp
 variable `c_in(cell) = 0.0` with `@after_mcs c_in ~ integral(c) / volume` follows the
 chemical that each cell sees. In the default order of an MCS the fields step after
 `@after_mcs`, so `c_in` reads the field of the MCS before (see [Updates](@ref
-manual-updates) and [Sweep](@ref manual-sweep)).
+manual-updates) and [Sweep](@ref manual-sweep)). [Tutorial 9](@ref tutorial-tumor-3d) uses
+such a variable to control growth and death.
 
 !!! note "How many substeps"
     An explicit time step is stable only if it is short enough for the diffusion
@@ -169,7 +170,7 @@ nothing # hide
 ```
 
 The cells crawl towards the source at the right. The mean x-coordinate of their sites
-shows it. `sol[:position]` is not needed, because the saved states hold the cell numbers:
+shows it. `ownership(u)` is the matrix of cell numbers of a saved state:
 
 ```@example chemo
 mean_x(u) = sum(x[1] for x in CartesianIndices(ownership(u)) if ownership(u)[x] != 0) / count(!=(0), ownership(u))
@@ -304,6 +305,19 @@ nothing # hide
 Cells that happen to be close raise the chemical between them. They pull each other into
 clusters, and the clusters grow by collecting more cells.
 
+For a single picture, leave out `index` to draw the last saved state. `Colorbar` adds the
+scale of the field, and `save` writes the figure to a file:
+
+```@example chemo
+fig, ax, plt = pottsplot(sol; color = :c, figure = (; size = (480, 420)))
+Colorbar(fig[1, 2], plt; label = "c")
+save("aggregation.png", fig)
+fig
+```
+
+`fieldplot(sol, :c)` draws the field without the cells (see [Plotting](@ref
+manual-plotting)).
+
 !!! details "Advanced: other bindings and several fields"
     A binding takes any expression of the site:
 
@@ -330,7 +344,8 @@ clusters, and the clusters grow by collecting more cells.
   the cells.
 - `PottsProblem(…; field_solver = ExplicitEuler(substeps = n, lower_bound = 0.0))` integrates it.
 - `Chemotaxis(c; strength)` or `@drive copy => …` biases copies along the field.
-- Fields can be recorded as videos through render-frame channels.
+- `pottsplot(sol; color = :c)` draws a field under the cell outlines, and `fieldplot(sol, :c)`
+  draws the field alone.
 
 **See also:** the published vasculogenesis model [`Merks2006`](@ref model-merks), in which endothelial cells secrete a chemoattractant and form networks.
 

@@ -65,8 +65,8 @@ finish. In one measurement, this step took about 10 minutes: Julia 1.13.4, a new
 depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes longer. It
 happens once, and again after an update of the packages. In the same measurement, loading
 the packages then took about 9 s. Both times date from when plotting was a separate
-package, and have not been measured again. The first problem that you build in a session
-takes about a minute to compile its model.
+package, and have not been measured again. The first problem of a session also compiles its
+model ([Getting started](@ref getting-started) gives a time).
 
 PottsDynamics.jl is five packages:
 
@@ -132,19 +132,52 @@ of its MCS:
 Main.paper_run("graner_glazier", "") # hide
 ```
 
-## Where to go next
+## Start here
 
-- **New to cellular Potts models or to Julia?** Start with [Getting started](@ref getting-started).
-- **Learning to build models?** Follow the [Tutorials](@ref tutorial-energies) in order, then
-  try the [Workshop](@ref workshop) exercises.
-- **Looking something up?** The [Manual](@ref manual-models) has one page per part of the
+If you are new to cellular Potts models or to Julia, read these pages in order:
+
+1. [Getting started](@ref getting-started): one complete simulation, line by line.
+2. [Tutorial 1](@ref tutorial-energies): the energy, adhesion and temperature.
+3. [Tutorial 2](@ref tutorial-chemotaxis): chemical fields, chemotaxis and secretion.
+4. [Tutorial 3](@ref tutorial-growth): growth, division and death.
+5. [Tutorial 9](@ref tutorial-tumor-3d): a 3D tumor that uses all of the above.
+6. The [Workshop](@ref workshop): exercises to practice with.
+
+Tutorials 4 to 8 stand alone. Read one when you need it: [layouts](@ref tutorial-layouts),
+[cell ODEs](@ref tutorial-cell-odes), [links](@ref tutorial-links),
+[parameter scans](@ref tutorial-scans) or [GPUs](@ref tutorial-gpu).
+
+For other starting points:
+
+- **You use CompuCell3D or Morpheus.** See the [translation tables](@ref coming-from).
+- **You use ModelingToolkit.** [Relation to ModelingToolkit](@ref modelingtoolkit) says
+  which parts of a model are ModelingToolkit systems and which are PottsDynamics' own.
+- **You look something up.** The [Manual](@ref manual-models) has one page per part of the
   model language, and the [API](@ref api) lists every exported function.
-- **Using ModelingToolkit already?** [Relation to ModelingToolkit](@ref modelingtoolkit)
-  says which parts of a model are ModelingToolkit systems and which are PottsDynamics' own.
-- **Coming from CompuCell3D or Morpheus?** See the [translation tables](@ref coming-from).
-- **Want a published model?** The [Paper models](@ref paper-status) section has one page
+- **You want a published model.** The [Paper models](@ref paper-status) section has one page
   per paper: it builds the model, shows a video of a full paper-scale run and compares the
   results with the paper. Its first page gives the status of every paper model.
+
+## How fast is it?
+
+The table gives the time of one MCS of four published models, after compilation. The CPU
+column is `SequentialCPM` on one thread in `Float64`. The GPU column is `CheckerboardCPM` in
+`Float32`, and includes the wait for the GPU after every MCS.
+
+| Model | Lattice | CPU | GPU |
+|---|---|---|---|
+| `GranerGlazier` | 72 × 72 | 0.07 ms | 0.40 ms |
+| `MerksVasculogenesis` (one field, 15 substeps) | 100 × 100 | 0.99 ms | 0.93 ms |
+| `Merks2008` (one field, 15 substeps) | 202 × 202 | 4.1 ms | 0.81 ms |
+| `FortunaMigration` (R = 10) | 80 × 80 × 21 | 4.4 ms | 1.5 ms |
+
+- **Machine.** AMD Ryzen AI Max+ 395 and its integrated Radeon GPU, Julia 1.13.4.
+- **Version.** Commit `7f1714d48` of December 2026. Later commits changed the solvers, and
+  the table has not been measured again.
+- **What to expect.** On this machine, the CPU is faster for the smallest lattice and the GPU
+  for the largest two. Time your own model before you choose.
+- **Other frameworks.** The table compares no other framework. The algorithms and the
+  definition of one MCS differ, so such a comparison needs a study of its own.
 
 ## Citing
 

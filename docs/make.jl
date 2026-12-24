@@ -267,6 +267,7 @@ tutorials = [
     "tutorials/links.md",
     "tutorials/scans.md",
     "tutorials/gpu.md",
+    "tutorials/tumor_3d.md",
 ]
 
 manual = [
