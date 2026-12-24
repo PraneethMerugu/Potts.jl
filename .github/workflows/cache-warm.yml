@@ -92,11 +92,11 @@ jobs:
         # A depot keeps up to 10 caches per package; a fresh build keeps one, and the
         # warm depot always has the head of `main`.
         if: steps.depot.outputs.depot-matched-key != steps.depot.outputs.depot-key
-        run: rm -rf ~/.julia/compiled/v*/{Potts,CorePotts,LatticeFields,LatticePDE,MakiePotts}*
+        run: rm -rf ~/.julia/compiled/v*/{Potts,CorePotts,LatticeFields,LatticePDE}*
       - name: Precompile the CPU test environments, docs and Runic
         run: |
           julia --startup-file=no .github/ci/precompile.jl test lib/LatticeFields/test \
-            lib/LatticePDE/test lib/CorePotts/test lib/MakiePotts/test lib/PottsModels/test docs
+            lib/LatticePDE/test lib/CorePotts/test lib/PottsModels/test docs
           julia --startup-file=no --project=.github/ci/runic \
             -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
       - name: Precompile LatticeFields and CorePotts under --check-bounds=yes

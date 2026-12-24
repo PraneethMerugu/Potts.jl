@@ -9,14 +9,14 @@ The tutorial uses these packages:
 
 - ModelingToolkitBase, to write the equations;
 - LatticePDE, to discretize and solve them;
-- MakiePotts and CairoMakie, for the video;
+- CairoMakie, for the video;
 - OrdinaryDiffEqTsit5, for the last step.
 
 Add the packages that a page uses with `Pkg.add`. For this page:
 
 ```julia
 using Pkg
-Pkg.add(["LatticePDE", "ModelingToolkitBase", "MakiePotts", "CairoMakie", "OrdinaryDiffEqTsit5"])
+Pkg.add(["LatticePDE", "ModelingToolkitBase", "CairoMakie", "OrdinaryDiffEqTsit5"])
 ```
 
 ## Step 1: Write the PDE system
@@ -99,12 +99,17 @@ sum(sol[c][end]), sum(sol[c][1]) * (1 - 0.2 * 0.1)^100
 
 ## Step 5: Make a video
 
-1. Load MakiePotts and a Makie backend.
-2. Record one frame per save with `record_field`.
+1. Load a Makie backend.
+2. Plot the first save with `fieldplot`.
+3. Call Makie's `record`. For each save `i`, set `plt.index = i` to draw it.
 
 ```@example fgs
-using MakiePotts, CairoMakie
-record_field("fields_spot.mp4", sol, c; framerate = 6, figure = (; size = (480, 400)))
+using CairoMakie
+fig, ax, plt = fieldplot(sol, c; index = 1, figure = (; size = (480, 400)))
+Colorbar(fig[1, 2], plt)
+record(fig, "fields_spot.mp4", eachindex(sol.t); framerate = 6) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -112,8 +117,8 @@ nothing # hide
 <video src="../fields_spot.mp4" controls autoplay loop muted playsinline width="480"></video>
 ```
 
-The color range is fixed over all saves, so the spot fades as it spreads. `fieldplot`
-plots one save; its `index` keyword selects the save:
+The color range is fixed over all saves, so the spot fades as it spreads. To plot one save,
+give its number as `index`:
 
 ```@example fgs
 fig, ax, plt = fieldplot(sol, c; index = 6)

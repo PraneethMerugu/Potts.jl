@@ -11,7 +11,7 @@ You will learn:
 - the one-line library forms `Volume`, `Surface` and `Adhesion`, and per-kind targets.
 
 ```@example energies
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
@@ -95,7 +95,7 @@ for (i, S₀) in enumerate((40.0, 70.0, 110.0))
     s = solve(remake(prob; p = [:λₛ => 1.0, :S₀ => S₀]), SequentialCPM(); save_everystep = false)
     ax = Axis(fig[1, i]; title = "S₀ = $S₀", aspect = DataAspect())
     hidedecorations!(ax)
-    pottsplot!(ax, renderframe(s.u[end]))
+    pottsplot!(ax, s)
 end
 fig
 ```
@@ -151,7 +151,7 @@ for (i, (label, J)) in enumerate(tables)
     s = solve(remake(base; p = [:J => J]), SequentialCPM(); save_everystep = false)
     ax = Axis(fig[1, i]; title = label, aspect = DataAspect())
     hidedecorations!(ax)
-    pottsplot!(ax, renderframe(s.u[end]))
+    pottsplot!(ax, s)
 end
 fig
 ```
@@ -180,7 +180,7 @@ for (i, T) in enumerate((2.0, 10.0, 30.0))
     s = solve(remake(base; p = [:T => T], tspan = (0, 300)), SequentialCPM(); save_everystep = false)
     ax = Axis(fig[1, i]; title = "T = $T", aspect = DataAspect())
     hidedecorations!(ax)
-    pottsplot!(ax, renderframe(s.u[end]))
+    pottsplot!(ax, s)
 end
 fig
 ```

@@ -41,7 +41,6 @@ jobs:
                     "lib/CorePotts", "lib/CorePotts/test",
                     "lib/LatticeFields", "lib/LatticeFields/test",
                     "lib/LatticePDE", "lib/LatticePDE/test",
-                    "lib/MakiePotts", "lib/MakiePotts/test",
                     "lib/PottsModels", "lib/PottsModels/test"],
                 bump_version = false,
                 master_branch = "main",

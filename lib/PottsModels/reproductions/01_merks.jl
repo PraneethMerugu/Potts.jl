@@ -32,7 +32,7 @@
 
 using Potts, PottsModels
 using Potts.Layouts
-using MakiePotts, CairoMakie
+using CairoMakie
 using Statistics: mean, std
 using Markdown
 using TOML
@@ -140,10 +140,13 @@ prob = PottsProblem(
     field_solver = ExplicitEuler(substeps = 15), seed = 1
 )
 sol = solve(prob, SequentialCPM(); saveat = 0:10:600)
-record_potts(
-    "01_merks_minimal.mp4", sol; framerate = 15, title = "Merks2008 sprout, 600 MCS",
-    encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (420, 440))
+fig, ax, plt = pottsplot(
+    sol; index = 1, color = :cell, medium_color = :white, boundaries = false,
+    figure = (; size = (420, 440)), axis = (; title = "Merks2008 sprout, 600 MCS")
 )
+record(fig, "01_merks_minimal.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -992,10 +995,13 @@ Markdown.parse(
 # One color per cell (the frozen frame is a cell too), the matrix white, every 20
 # MCS (10 min); cells are drawn without outlines:
 
-record_potts(
-    "01_merks_2006.mp4", sol06; framerate = 15, title = "Merks2006, $(lat06[1])²",
-    encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (600, 620))
+fig, ax, plt = pottsplot(
+    sol06; index = 1, color = :cell, medium_color = :white, boundaries = false,
+    figure = (; size = (600, 620)), axis = (; title = "Merks2006, $(lat06[1])²")
 )
+record(fig, "01_merks_2006.mp4", eachindex(sol06.t); framerate = 15) do i
+    plt.index = i
+end
 # ```@raw html
 # <video src="../01_merks_2006.mp4" controls autoplay loop muted playsinline width="600"></video>
 # ```
@@ -1007,43 +1013,34 @@ record_potts(
 # outlines are never drawn here. The field is the model's own `c`, read from the
 # saved states.
 
-function record_field(file, sol; title, figsize, every = 1)
-    frames = renderframes(sol, RenderRequest())
+function field_video(file, sol; title, figsize, every = 1)
     cs = sol[:c]
     field(i) = Float64.(Array(cs[i]))
-    ## endothelial sites by kind (every cell that is not of the frame's kind); NaN is transparent
-    ## the corner site is the frozen frame
-    frame_kind = cell_kinds(sol.u[1])[Array(ownership(sol.u[1]))[1, 1]]
-    function cells(i)
-        σ = Array(ownership(sol.u[i]))
-        kd = cell_kinds(sol.u[i])
-        return [c != 0 && kd[c] != frame_kind ? 1.0 : NaN for c in σ]
-    end
-    nx, ny = frame_size(frames[1])
-    ox, oy = frame_geometry(frames[1]).origin
+    nx, ny = size(field(1))
     cmax = max(maximum(i -> maximum(field(i)), eachindex(sol.u)), 1.0e-12)
     k = Observable(1)
     fig = Figure(; size = figsize)
     ax = Axis(fig[1, 1]; title, aspect = DataAspect())
-    heatmap!(
-        ax, ox .+ (0:nx), oy .+ (0:ny), @lift(log10.(max.(field($k), 1.0e-3 * cmax)));
-        colormap = :grays, colorrange = (log10(cmax) - 3, log10(cmax))
+    fieldplot!(
+        ax, sol, :c; index = k, colormap = :grays, colorscale = log10,
+        colorrange = (1.0e-3 * cmax, cmax)
     )
     contour!(
-        ax, ox .+ (1:nx) .- 0.5, oy .+ (1:ny) .- 0.5, @lift(field($k));
+        ax, (1:nx) .- 0.5, (1:ny) .- 0.5, @lift(field($k));
         levels = @lift(collect(range(0.05, 0.95; length = 10)) .* max(maximum(field($k)), 1.0e-12)),
         color = :green, linewidth = 0.8
     )
-    heatmap!(
-        ax, ox .+ (0:nx), oy .+ (0:ny), @lift(cells($k)); colormap = [(:red3, 0.45), (:red3, 0.45)],
-        colorrange = (0, 1), nan_color = :transparent
+    ## the endothelial cells only: the medium and the frozen frame are transparent
+    pottsplot!(
+        ax, sol; index = k, color = :kind, boundaries = false, medium_color = :transparent,
+        colormap = [:endothelial => (:red3, 0.45), :border => :transparent]
     )
     record(fig, file, 1:every:length(sol.u); framerate = 15) do i
         k[] = i
     end
     return file
 end
-record_field(
+field_video(
     "01_merks_2006_field.mp4", sol06; title = "Merks2006, $(lat06[1])²: c (log gray), isolines, cells",
     figsize = (520, 540), every = 2
 )                      # every 40 MCS (20 min), to keep the file small
@@ -1075,10 +1072,13 @@ for (file, sol, title) in (
         ("01_merks_2008_noci.mp4", sol_noci, "no contact inhibition (χcc = χcM)"),
         ("01_merks_2008_eo.mp4", sol_eo, "extension only"),
     )
-    record_potts(
-        file, sol; framerate = 15, title,
-        encoding = CellIdentityEncoding(), plot = (; medium_color = :white, boundaries = false), figure = (; size = (520, 540))
+    local fig, ax, plt = pottsplot(
+        sol; index = 1, color = :cell, medium_color = :white, boundaries = false,
+        figure = (; size = (520, 540)), axis = (; title)
     )
+    record(fig, file, eachindex(sol.t); framerate = 15) do i
+        plt.index = i
+    end
 end
 # ```@raw html
 # <video src="../01_merks_2008_ci.mp4" controls autoplay loop muted playsinline width="520"></video>
@@ -1089,7 +1089,7 @@ end
 # The contact-inhibited sprout with its field, in the style of 01a Fig. 4 (the field is 0
 # during the 100 relaxation MCS):
 
-record_field(
+field_video(
     "01_merks_2008_ci_field.mp4", sol_ci; title = "contact-inhibited sprout: c (log gray), isolines, cells",
     figsize = (520, 540)
 )

@@ -10,10 +10,10 @@ One Julia ≥ 1.13 workspace (`julia = "1.12 - 1.13"`): root [Project.toml](Proj
 - `lib/CorePotts` — numerical solvers, lockless checkerboard, lifecycle pipeline (no Symbolics)
 - `lib/LatticeFields` — field grids, KA stencil executor, coarse folds
 - `lib/LatticePDE` — MTK `PDESystem` discretizer and explicit/implicit/steady solvers
-- `lib/MakiePotts` — plotting recipes
+- `lib/CorePotts/ext/CorePottsMakieExt.jl`, `lib/LatticeFields/ext/LatticeFieldsMakieExt.jl` — plotting recipes, loaded with a Makie backend
 - `lib/PottsModels` — published paper models (`using Potts` only)
 
-Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|LatticeFields|LatticePDE|MakiePotts|PottsModels|Potts` (`POTTS_GPU=rocm`), or `julia --project=lib/<Pkg>/test lib/<Pkg>/test/runtests.jl`.
+Tests: `julia --project=test test/runtests.jl` with `GROUP=All|CorePotts|LatticeFields|LatticePDE|PottsModels|Potts|Makie` (`POTTS_GPU=rocm`), or `julia --project=lib/<Pkg>/test lib/<Pkg>/test/runtests.jl`.
 
 **Gitignored files:** `rg` and `grep_code` skip `.gitignore`d paths. Read `docs/references/`, `docs/src/status.md`, and `docs/design/research/author-questions/` explicitly when needed.
 

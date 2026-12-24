@@ -23,7 +23,7 @@ A closed boundary has no copies across it; fields have zero flux there. Sites ou
 `domain` belong to no cell and act as a closed boundary for copies and fields.
 
 ```@example lattice
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 
@@ -43,7 +43,7 @@ sol = solve(PottsProblem(disk, op, (0, 200); seed = 1), SequentialCPM(); save_ev
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol))
+pottsplot!(ax, sol)
 fig
 ```
 
@@ -78,12 +78,11 @@ sol = solve(PottsProblem(hexsort, op, (0, 200); seed = 1), SequentialCPM(); save
 fig = Figure(size = (320, 320))
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-pottsplot!(ax, renderframe(sol); boundaries = false)
+pottsplot!(ax, sol)
 fig
 ```
 
-The plot shows the axial array. The plot draws no cell outlines, because outlines follow the
-axial index grid and would show the cells as sheared staircases. The dark cells gather in
+The plot draws each site as a hexagon at its Cartesian position. The dark cells gather in
 the middle and the light cells surround them. With `Hex(2)` contacts, each site has 18
 contact neighbors, so the contact energy is large. With a volume strength of 1, the cells
 shrink and disappear. A strength of 4 keeps them.

@@ -19,6 +19,7 @@ using LatticeFields: LatticeFields, Exec, Problems, isfatal
 using SciMLBase: SciMLBase, remake, reinit!, derivative_discontinuity!, EnsembleProblem,
     EnsembleSerial, EnsembleThreads, EnsembleContext,
     DiscreteCallback, CallbackSet, terminate!
+using RecursiveArrayTools: DiffEqArray
 using Serialization: Serialization
 using StaticArrays: MVector, SMatrix
 using SymbolicIndexingInterface: SymbolicIndexingInterface, getu, setu, getp, setp
@@ -55,6 +56,8 @@ export PottsCheckpoint, checkpoint, save_checkpoint, load_checkpoint, reinit!
 export read_piff, write_piff
 export FrameWritingCallback, FrameFile, PottsFrames, AbstractFrameWriter, FrameWriteError,
     open_frames!, write_frame!, frame_times, read_frame
+# the plots: their methods are in the Makie extension (plotting.jl)
+export pottsplot, pottsplot!, pottsboundaries, pottsboundaries!, contactmap, contactmap!
 # Public but not exported (D-397, audit row N28): the tracker commit, recompute and delta
 # hooks, the link-store hooks and the trigger codes that generated code and hand-written
 # models call, the lattice and mobility plumbing, and `in_domain` and `min_image` (rows N20,
@@ -119,7 +122,7 @@ const MODEL_COMPILER_INTERFACE = (
     :check_initializealg, :remake_tangent, :ParameterTangent, :tangent_parameters,
     :copy_step_relations, :set_parameter, :set_parameters, :readonly_message,
     :parameter_setter, :name_setter, :symbol_setter, :stream_id, :praw, :table_values,
-    :proposal_relation, :per_length_scale, :HistoryFill,
+    :proposal_relation, :per_length_scale, :HistoryFill, :_kind_names,
 )
 eval(Expr(:public, MODEL_COMPILER_INTERFACE...))
 
@@ -161,6 +164,13 @@ include("problem.jl")
 include("ensembles.jl")
 include("checkpoint.jl")
 include("frames.jl")
+include("plotting.jl")
 include("precompile.jl")
+
+# CorePotts has no state to set up at load: only the hint for a plot without Makie
+function __init__()
+    Base.Experimental.register_error_hint(_makie_hint, MethodError)
+    return nothing
+end
 
 end

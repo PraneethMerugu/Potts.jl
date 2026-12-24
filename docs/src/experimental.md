@@ -11,8 +11,8 @@ The docstring of each experimental name ends with this note:
     deprecation. The Experimental API page of the Potts docs lists every experimental name.
 
 Experimental is not the same as not exported. Some experimental names are exported, for
-example the MakiePotts render-frame types; others are public and written qualified, for
-example `Potts.hamiltonian`. The tables give the qualified name.
+example `LatticePDE.ExplicitMap`; others are public and written qualified, for example
+`Potts.hamiltonian`. The tables give the qualified name.
 
 ## The model language
 
@@ -188,35 +188,6 @@ A name that Potts also re-exports has one row, with the Potts name in parenthese
 | `LatticePDE.symbolic_discretize` | Lower `pdesys` to a `CompiledField`. |
 | `LatticePDE.VCycle` (also `Potts.VCycle`) | A multigrid V-cycle with Chebyshev smoothing steps. |
 | `LatticePDE.vocabulary_issues` | The refusals of the LatticePDE surface, one message per offending term, empty when the system is clean. |
-
-## MakiePotts
-
-The render-frame types stay exported: `PottsRenderFrame`, `RenderOwner`, `CellSite`,
-`MediumSite`, `ObstacleSite`, `RenderCellIdentity`, `RenderCellMetadata` and
-`RenderGeometry`.
-
-| Name | What it is |
-|:-- | :-- |
-| `MakiePotts.CellSite` | A lattice site owned by a cell (a `RenderOwner` kind). |
-| `MakiePotts.explore_potts` | Return an explorer of 2D render frames. |
-| `MakiePotts.field_frames` | Return the saves of one field of a lattice field solution. |
-| `MakiePotts.FieldFrames` | The saves of one field of a lattice field solution, as `fieldplot` reads them. |
-| `MakiePotts.inspection_label` | Return the `DataInspector` text of one site of a 2D render frame. |
-| `MakiePotts.MediumSite` | A mutable lattice site owned by a medium domain (a `RenderOwner` kind). |
-| `MakiePotts.ObstacleSite` | An immutable lattice site owned by a medium domain (a `RenderOwner` kind). |
-| `MakiePotts.potts_theme` | Return a Makie theme that sets the `pottsplot` colors. |
-| `MakiePotts.pottsboundaries` | Draw the boundaries between sites of different owners in a 2D render frame. |
-| `MakiePotts.PottsBoundaries` | The Makie plot type of `pottsboundaries`. |
-| `MakiePotts.pottsboundaries!` | Add a `pottsboundaries` plot to an existing axis or scene. |
-| `MakiePotts.PottsExplorer` | A figure for browsing render frames. |
-| `MakiePotts.PottsRenderFrame` | A checked snapshot of one Potts frame, ready to plot. |
-| `MakiePotts.pottsvolume` | Draw a 3D render frame as a volume. |
-| `MakiePotts.PottsVolume` | The Makie plot type of `pottsvolume`. |
-| `MakiePotts.pottsvolume!` | Add a `pottsvolume` plot to an existing scene. |
-| `MakiePotts.RenderCellIdentity` | The identity of one cell. |
-| `MakiePotts.RenderCellMetadata` | The metadata of one live cell in a frame. |
-| `MakiePotts.RenderGeometry` | The physical geometry of a 2D or 3D ownership array. |
-| `MakiePotts.RenderOwner` | The owner of one rendered lattice site. |
 
 ## PottsModels
 

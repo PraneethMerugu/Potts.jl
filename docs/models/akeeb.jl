@@ -199,15 +199,16 @@ sol.stats.lifecycle.divisions
 #
 # Leaders are red and followers green, as in the paper's Fig. 4, on a white matrix:
 
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("akeeb") #hide
-record_potts(
-    "akeeb/invasion.mp4", sol; framerate = 15, title = "Leader–follower invasion",
-    figure = (; size = (640, 420)),
-    plot = (;
-        category_palette = [:red3, :forestgreen], medium_color = :white, boundaries = false,
-    )
+fig, ax, plt = pottsplot(
+    sol; index = 1, colormap = [:leader => :red3, :follower => :forestgreen],
+    medium_color = :white, boundaries = false,
+    figure = (; size = (640, 420)), axis = (; title = "Leader–follower invasion")
 )
+record(fig, "akeeb/invasion.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html

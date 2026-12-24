@@ -669,7 +669,7 @@ throws one if no frame was written at `t`.
 - `source`: any object with [`frame_times`](@ref) and [`read_frame`](@ref) methods.
 
 # Keywords
-- `prob = nothing`: the problem of the run. MakiePotts plots and videos read it to draw
+- `prob = nothing`: the problem of the run. Plots and videos read it to draw
   each frame's frozen sites and the lattice spacing, as for a solution.
 
 # Fields

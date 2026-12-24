@@ -13,7 +13,7 @@ scale: a cell-cycle clock, a signaling pathway or a gene network. You will learn
 The models on this page are generic teaching models.
 
 ```@example odes
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
@@ -86,7 +86,10 @@ variable decides what the equation is:
 start = layout(Tiling((5, 5); region = (28:32, 28:32), kinds = [:cell]), cycling)
 prob = PottsProblem(cycling, start, (0, 200); seed = 1, capacity = 150)
 sol = solve(prob, SequentialCPM(); saveat = 3)
-record_potts("cell_odes_cycle.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "cell_odes_cycle.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 

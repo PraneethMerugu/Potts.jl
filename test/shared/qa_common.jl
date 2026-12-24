@@ -1,5 +1,5 @@
-# Shared 6-package QA helpers (Potts, CorePotts, LatticeFields, LatticePDE,
-# MakiePotts, PottsModels). Included by each package's QA test file/setup.
+# Shared 5-package QA helpers (Potts, CorePotts, LatticeFields, LatticePDE, PottsModels).
+# Included by each package's QA test file/setup.
 
 if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
     const _POTTS_QA_COMMON_DEFINED = true
@@ -8,7 +8,7 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
         qa_aqua(mod; ambiguities = true, persistent_tasks = true,
                 deps_compat = (; check_extras = true), kwargs...)
 
-    Run `Aqua.test_all` with `ambiguities = true` enabled by default across all six
+    Run `Aqua.test_all` with `ambiguities = true` enabled by default across all five
     packages. Pass `persistent_tasks = false` or `deps_compat = (; check_extras = false)`
     only where justified and documented at the call site.
     """
@@ -272,7 +272,7 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
                     mod
                 ) === nothing
             else
-                skip = (EI.get_default_skip_pairs()..., owner_skip...)
+                skip = (Base.invokelatest(EI.get_default_skip_pairs)..., owner_skip...)
                 Test.@test Base.invokelatest(
                     EI.check_all_qualified_accesses_via_owners,
                     mod; skip

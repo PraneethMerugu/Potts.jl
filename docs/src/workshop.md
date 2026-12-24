@@ -8,7 +8,7 @@ on a laptop.
 Start every session with:
 
 ```@example workshop
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 using Potts.Layouts
 using Statistics: mean
 CairoMakie.activate!(type = "png") # hide
@@ -235,11 +235,11 @@ A layer uses `Potts.paint!`, `Potts.LayoutState`, `Potts.new_cell!`, `Potts.assi
         return nothing
     end
     ring = layout(Ring(12, 20.0, 5, [:dark, :light]), gg)
-    frame = renderframe(PottsProblem(gg, ring, (0, 0)).u0)
+    prob = PottsProblem(gg, ring, (0, 0))      # it holds the layout as its initial state
     fig = Figure(size = (300, 300))
     ax = Axis(fig[1, 1]; aspect = DataAspect())
     hidedecorations!(ax)
-    pottsplot!(ax, frame)
+    pottsplot!(ax, prob)
     fig
     ```
 

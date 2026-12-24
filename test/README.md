@@ -129,7 +129,7 @@ as the `[Gate]` table of `test/test_groups.toml` sets out:
 | `GPU-Potts` (set `GPU`) | `GPU_potts` | no |
 | `LatticePDE`, `CorePotts` (set `Libs`) | that group | yes |
 | `PottsModels-k-of-3` (set `PottsModels`) | shard k of 3 of `PottsModels`, 4 threads | yes |
-| `LatticeFields`, `MakiePotts`, `Multithreaded` (set `Libs`) | that group | yes |
+| `LatticeFields`, `Makie`, `Multithreaded` (set `Libs`) | that group | yes |
 
 The pattern selects lanes by their set, a full match: `"GPU"`, `"Potts|Libs"`,
 `"GPU|Libs|Potts|PottsModels"` (all). With no pattern the default lanes run; a pattern that
@@ -180,8 +180,9 @@ the same variables. The subprocess gets `--check-bounds=auto` unless the caller 
 
 | GROUP | What runs |
 |---|---|
-| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `MakiePotts`, `Potts` and `PottsModels`, in that order |
-| `Potts` | the `:potts` items: every item of `test/` |
+| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `Potts`, `Makie` and `PottsModels`, in that order |
+| `Potts` | the `:potts` items: every item of `test/` without the `:makie` tag |
+| `Makie` | the `:makie` items (`test/makie/`): the items that load a Makie backend, with their `:qa` items |
 | `Potts_core`, `Potts_fields`, `Potts_symbolic` | parts of `Potts` without the `:qa` items, chosen by file tag |
 | `Potts_qa` | the `:qa` items of `Potts` |
 | `Potts_gpu` | the items of `Potts` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
@@ -203,7 +204,6 @@ The items run on worker processes, one item at a time on each worker. The defaul
 |---|---|---|---|
 | `Potts` (`test/`) | 4 | 1 | 20 min |
 | `CorePotts`, `LatticeFields`, `LatticePDE` | 3 | the caller's | 60 min |
-| `MakiePotts` | 2 | the caller's | 60 min |
 | `PottsModels` | 0 (the calling process) | the caller's | 120 min |
 
 `POTTS_TEST_WORKERS` replaces the number of workers in every package. A group that needs the

@@ -20,7 +20,9 @@
 # 2. `lib/<P>/src/**`, `lib/<P>/ext/**`: every job whose test environment loads `<P>`,
 #    directly or through the workspace packages (from the `Project.toml` files).
 # 3. `src/**`, `ext/**`: the same for Potts.
-# 4. `lib/<P>/test/**`: the jobs of `<P>`; `test/**`: Potts and Multithreaded.
+# 4. `lib/<P>/test/**`: the jobs of `<P>`; `test/makie/**`: Makie; the rest of `test/**`:
+#    Potts and Multithreaded.
+#    A file of a package that the change removes: every job.
 # 5. `benchmark/**`, `docs/design/**`, `docs/agent-memory/**`, `.paseo/**`, and `*.md`
 #    outside `docs/`: only the readers below. (The QA items read `docs/src` and
 #    `docs/models`, so those fall to rule 6.)
@@ -75,9 +77,9 @@ const JOBS = [
         "LatticeFields", "latticefields", "LatticeFields", "lib/LatticeFields/test";
         group = "LatticeFields", workers = "3", cov = true
     ),
+    # the plots of the Makie extensions (test/makie/), in the root's test environment
     job(
-        "MakiePotts", "makiepotts", "MakiePotts", "lib/MakiePotts/test";
-        group = "MakiePotts", workers = "2", cov = true
+        "Makie", "makie", "Makie", "test"; group = "Makie", workers = "2", cov = true
     ),
     job(
         "Multithreaded", "multithreaded", "Multithreaded", "test";
@@ -95,12 +97,15 @@ const JOBS = [
     ]...,
 ]
 
-"""Each test directory, with the `pkg` of the jobs that run its items."""
+"""
+Each test directory, with the `pkg` of the jobs that run its items. The first directory
+that holds a file owns it, so `test/makie` is before `test`.
+"""
 const TESTDIRS = [
+    "test/makie" => ["Makie"],
     "test" => ["Potts", "Multithreaded"],
     "lib/LatticeFields/test" => ["LatticeFields"], "lib/LatticePDE/test" => ["LatticePDE"],
-    "lib/CorePotts/test" => ["CorePotts"], "lib/MakiePotts/test" => ["MakiePotts"],
-    "lib/PottsModels/test" => ["PottsModels"],
+    "lib/CorePotts/test" => ["CorePotts"], "lib/PottsModels/test" => ["PottsModels"],
 ]
 
 const CPU_WORKFLOWS = (".github/workflows/pr-tests.yml", ".github/workflows/ci-cpu.yml")
@@ -152,10 +157,10 @@ function sources(root)
 end
 
 """The `pkg` of the jobs that run the items of the test directory that holds `file`."""
-owners(file) = reduce(
-    union, (pkgs for (dir, pkgs) in TESTDIRS if startswith(file, dir * "/"));
-    init = Set{String}()
-)
+function owners(file)
+    i = findfirst(d -> startswith(file, first(d) * "/"), TESTDIRS)
+    return i === nothing ? Set{String}() : Set(last(TESTDIRS[i]))
+end
 
 """
     readers(root, path, files = sources(root)) -> Set{String}
@@ -196,6 +201,9 @@ function affected(root, path, files = sources(root))
             startswith(path, ".github/ci/") || startswith(path, ".github/actions/") ||
             path in CPU_WORKFLOWS
         return copy(ALL), "the runner, an environment or the CI jobs"
+    elseif (r = m(r"^lib/([^/]+)/(src|ext|test)/")) !== nothing &&
+            !isfile(joinpath(root, "lib", r[1], "Project.toml"))
+        return copy(ALL), "a file of a removed package"
     elseif (r = m(r"^lib/([^/]+)/(src|ext)/")) !== nothing
         p = TOML.parsefile(joinpath(root, "lib", r[1], "Project.toml"))["name"]
         return dependents(root, p), "the source of $p"
@@ -205,8 +213,7 @@ function affected(root, path, files = sources(root))
         p = TOML.parsefile(joinpath(root, "lib", r[1], "Project.toml"))["name"]
         return push!(readers(root, path, files), p), "a test file of $p"
     elseif startswith(path, "test/")
-        return union(Set(["Potts", "Multithreaded"]), readers(root, path, files)),
-            "a test file of Potts"
+        return union(owners(path), readers(root, path, files)), "a test file of Potts"
     elseif startswith(path, "benchmark/") || startswith(path, "docs/design/") ||
             startswith(path, "docs/agent-memory/") || startswith(path, ".paseo/") ||
             (endswith(path, ".md") && !startswith(path, "docs/"))

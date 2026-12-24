@@ -34,7 +34,7 @@ paper_run(
         Panel(
             ""; plot = (;
                 # leader, follower (paper Fig. 4)
-                category_palette = [:red3, :forestgreen],
+                colormap = [:leader => :red3, :follower => :forestgreen],
                 medium_color = :white,
             )
         ),

@@ -13,7 +13,7 @@ equation as a ModelingToolkit `PDESystem` and couple it into the model. You will
 The models on this page are generic teaching models, not published ones.
 
 ```@example chemo
-using Potts, MakiePotts, CairoMakie
+using Potts, CairoMakie
 using Potts.Layouts
 using Potts.Fields
 CairoMakie.activate!(type = "png") # hide
@@ -157,7 +157,10 @@ extends up the gradient lowers its energy. Switch chemotaxis on with `remake`:
 ```@example chemo
 prob_chemo = remake(prob; p = [:χ => 300.0])
 sol_chemo = solve(prob_chemo, SequentialCPM(); saveat = 25)
-record_potts("chemotaxis_gradient.mp4", sol_chemo; framerate = 12, title = "", figure = (; size = (600, 330)))
+fig, ax, plt = pottsplot(sol_chemo; index = 1, figure = (; size = (600, 330)))
+record(fig, "chemotaxis_gradient.mp4", eachindex(sol_chemo.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -282,17 +285,15 @@ sol = solve(prob, SequentialCPM(); saveat = 30)
 nothing # hide
 ```
 
-To show the field, follow these steps:
-
-1. Attach the field to each frame as a **channel**.
-2. Color the frame by that channel. `pottsplot` draws the cell outlines over the field.
+To show the field, color the sites by it with `color = :c`. `pottsplot` draws the cell
+outlines over the field. The color range covers every saved state, so a color keeps its
+meaning in the video:
 
 ```@example chemo
-key = SiteChannelKey(:c, Float64)
-frames = [renderframe(u; mcs = t, channels = (RenderChannel(key, c; label = "c"),))
-          for (u, t, c) in zip(sol.u, sol.t, sol[:c])]
-record_potts("chemotaxis_aggregation.mp4", frames; framerate = 12, title = "",
-    figure = (; size = (420, 420)), encoding = ChannelEncoding(key))
+fig, ax, plt = pottsplot(sol; color = :c, index = 1, figure = (; size = (420, 420)))
+record(fig, "chemotaxis_aggregation.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 

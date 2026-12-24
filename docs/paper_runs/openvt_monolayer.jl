@@ -40,10 +40,8 @@ Label(
 )
 ax = Axis(fig[1, 1]; aspect = DataAspect())
 hidedecorations!(ax)
-frame = Observable(renderframe(prob.u0; mcs = 0))
-pottsplot!(
-    ax, frame; encoding = CellIdentityEncoding(), boundaries = false, medium_color = :white
-)
+state = Observable(prob.u0)
+pottsplot!(ax, prob, state; color = :cell, boundaries = false, medium_color = :white)
 clk = Observable("")
 Label(fig[2, 1], clk; fontsize = 15, tellwidth = false)
 half = Ref(25.0)
@@ -54,7 +52,7 @@ rec_wall = Ref(0.0)
 function rec(integ)
     rec_wall[] += @elapsed begin
         u = integ.u
-        frame[] = renderframe(u; mcs = integ.t)
+        state[] = u
         I = findall(!=(0), u.ownership)
         ext = maximum(max(abs(J[1] - mid), abs(J[2] - mid)) for J in I)
         half[] = max(half[], 1.15ext + 10)

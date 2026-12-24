@@ -11,25 +11,30 @@ Cellular Potts models written as equations, in the style of ModelingToolkit, and
 SciML-style problems, solvers and solutions, on the CPU or a GPU.
 
 ```julia
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 
 σ0, k0 = graner_glazier_state()                      # a 64-cell aggregate of two kinds
 gg = GranerGlazier(; name = :gg, lattice = size(σ0)) # Graner & Glazier (1992) cell sorting
 prob = PottsProblem(gg, [ownership => σ0, kind => k0], (0, 200); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 2)
-record_potts("cell_sorting.mp4", sol; framerate = 15) # a video of the sorting
+fig, ax, plt = pottsplot(sol; index = 1)              # the first saved state
+record(fig, "cell_sorting.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i                                    # a video of the sorting
+end
 ```
 
-This repository holds six Julia packages:
+This repository holds five Julia packages:
 
 | Package | Path | What it is |
 |---|---|---|
 | **Potts** | `/` | The modeling language: `@potts_model`, `PottsProblem`, layouts, components |
 | **CorePotts** | `lib/CorePotts` | The numerical layer: lattices, `SequentialCPM` and `CheckerboardCPM`, solutions, ensembles, callbacks, GPU kernels |
 | **PottsModels** | `lib/PottsModels` | Published models as ordinary `@potts_model` constructors, with reproductions |
-| **MakiePotts** | `lib/MakiePotts` | Plotting of states and solutions with Makie |
 | **LatticePDE** | `lib/LatticePDE` | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice |
 | **LatticeFields** | `lib/LatticeFields` | The field grids, stencils and solvers that LatticePDE and CorePotts use |
+
+The plots (`pottsplot`, `contactmap`, `fieldplot`) are part of these packages. Load a
+[Makie](https://docs.makie.org) backend, such as CairoMakie, to use them.
 
 ## Install
 
@@ -41,7 +46,7 @@ julia --project=.   # this folder's project, not the global environment
 
 ```julia
 using Pkg
-Pkg.add(["Potts", "PottsModels", "MakiePotts", "CairoMakie"])
+Pkg.add(["Potts", "PottsModels", "CairoMakie"])
 Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
 

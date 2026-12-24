@@ -134,14 +134,14 @@ end
     every = Set(
         [
             "Potts", "Multithreaded", "PottsModels", "LatticePDE", "CorePotts",
-            "LatticeFields", "MakiePotts",
+            "LatticeFields", "Makie",
         ]
     )
     @test AFF.ALL == every
     # documents, agent files and benchmarks select only the tests that read them
     for p in (
             "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", ".paseo/x.yml",
-            "lib/MakiePotts/NOTES.md", "benchmark/gate.jl",
+            "lib/CorePotts/NOTES.md", "benchmark/gate.jl",
         )
         @test isempty(sel(p))
         @test isempty(AFF.selection(root, [p]; any = true, io = devnull))
@@ -163,7 +163,7 @@ end
             """include(joinpath(@__DIR__, "shared", "leaf.jl"))""",
         "lib/CorePotts/test/shared/leaf.jl" => "x = 1",
         "lib/LatticePDE/test/other.jl" => "y = \"leaf.jl\"[1]",
-        "lib/MakiePotts/test/no.jl" => "z = \"leaf.jl.bak\"",
+        "lib/PottsModels/test/no.jl" => "z = \"leaf.jl.bak\"",
     )
     for (f, text) in files
         mkpath(dirname(joinpath(tree, f)))
@@ -175,29 +175,29 @@ end
     @test isempty(AFF.readers(tree, "test/a_tests.jl"))
     # with `any` (a push to `main`), one selected job selects every job
     @test every ==
-        AFF.selection(root, ["lib/MakiePotts/src/x.jl"]; any = true, io = devnull)
+        AFF.selection(root, ["test/makie/no_such_file_tests.jl"]; any = true, io = devnull)
     # the runner, an environment, the CI tools, and paths without a rule: every job
     for p in (
             "test/runner/PottsTestRunner.jl", "test/shared/devices.jl",
             "lib/LatticePDE/test/test_groups.toml", "lib/CorePotts/Project.toml",
             "Project.toml", ".github/ci/affected.jl", ".github/workflows/pr-tests.yml",
             "docs/src/index.md", "docs/models/src/merks.md", "tools/x.sh",
+            "lib/NoSuchPackage/src/x.jl", "lib/NoSuchPackage/test/x_tests.jl",
         )
         @test sel(p) == every
     end
     # sources: the jobs whose test environment loads the package
     @test sel("lib/LatticeFields/src/x.jl") == every
     @test sel("lib/LatticePDE/src/x.jl") ==
-        Set(["LatticePDE", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
+        Set(["LatticePDE", "Makie", "Potts", "PottsModels", "Multithreaded"])
     @test sel("lib/CorePotts/ext/x.jl") ==
-        Set(["CorePotts", "MakiePotts", "Potts", "PottsModels", "Multithreaded"])
-    @test sel("lib/MakiePotts/src/x.jl") == Set(["MakiePotts"])
-    @test sel("src/x.jl") == sel("ext/x.jl") ==
-        Set(["Potts", "PottsModels", "Multithreaded"])
-    @test sel("lib/PottsModels/src/x.jl") == Set(["Potts", "PottsModels", "Multithreaded"])
+        Set(["CorePotts", "Makie", "Potts", "PottsModels", "Multithreaded"])
+    @test sel("src/x.jl") == sel("ext/x.jl") == sel("lib/PottsModels/src/x.jl") ==
+        Set(["Makie", "Potts", "PottsModels", "Multithreaded"])
     # tests: their own package, and the test directories that name the file
     @test sel("lib/CorePotts/test/no_such_file_tests.jl") == Set(["CorePotts"])
     @test sel("test/no_such_file_tests.jl") == Set(["Potts", "Multithreaded"])
+    @test sel("test/makie/no_such_file_tests.jl") == Set(["Makie"])
     @test sel("lib/PottsModels/test/acceptance/transfer_counters_tests.jl") ⊇
         Set(["PottsModels", "Potts", "Multithreaded"])
     @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "Potts"])

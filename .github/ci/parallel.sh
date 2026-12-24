@@ -12,7 +12,7 @@
 #   4-5   4-5,20-21      PottsModels shard 3/3  (julia -t 4)
 #   6-7   6-7,22-23      GPU group (ROCm, GROUP=GPU)
 #   8-9   8-9,24-25      Potts
-#   10-11 10-11,26-27    LatticeFields, LatticePDE, CorePotts, MakiePotts, then Multithreaded (-t 4)
+#   10-11 10-11,26-27    LatticeFields, LatticePDE, CorePotts, Makie, then Multithreaded (-t 4)
 #
 # Every process writes its own log. The script waits for all of them, prints each log in a
 # collapsible group with its wall time and exit code, and exits non-zero if any failed. The
@@ -53,7 +53,7 @@ budget_secs() {
     case "$1" in
         Potts) echo 1800 ;;
         PottsModels-*|LatticePDE) echo 1200 ;;
-        LatticeFields|CorePotts|MakiePotts) echo 300 ;;
+        LatticeFields|CorePotts|Makie) echo 300 ;;
         *) echo 0 ;;
     esac
 }
@@ -68,9 +68,9 @@ report_budget() {
     fi
 }
 
-subgroups=(LatticeFields LatticePDE CorePotts MakiePotts Multithreaded)
+subgroups=(LatticeFields LatticePDE CorePotts Makie Multithreaded)
 
-launch LatticeFields+LatticePDE+CorePotts+MakiePotts+Multithreaded 10-11,26-27 env COV_FLAG="$COV_FLAG" JULIA="$JULIA" LOGS="$LOGS" bash -c '
+launch LatticeFields+LatticePDE+CorePotts+Makie+Multithreaded 10-11,26-27 env COV_FLAG="$COV_FLAG" JULIA="$JULIA" LOGS="$LOGS" bash -c '
     run_one() {
         local g=$1 threads=$2 t0=$SECONDS rc
         if [ "$threads" -gt 1 ]; then
@@ -82,7 +82,7 @@ launch LatticeFields+LatticePDE+CorePotts+MakiePotts+Multithreaded 10-11,26-27 e
         echo "$rc $(( SECONDS - t0 ))" > "$LOGS/$g.exit"
         return "$rc"
     }
-    for g in LatticeFields LatticePDE CorePotts MakiePotts; do
+    for g in LatticeFields LatticePDE CorePotts Makie; do
         run_one "$g" 1 || exit $?
     done
     run_one Multithreaded 4

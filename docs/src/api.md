@@ -144,11 +144,12 @@ Private = false
 The field library has its own API page in the fields section:
 [Fields API](@ref fields-api).
 
-## MakiePotts
+## Plotting
 
-Plotting and videos of states and solutions.
+The plot functions are in the packages above. They need a Makie backend: `using CairoMakie`
+or `using GLMakie`. [Plotting and videos](@ref manual-plotting) shows how to use them.
 
-```@autodocs
-Modules = [MakiePotts]
-Private = false
-```
+- CorePotts has [`pottsplot`](@ref), [`pottsboundaries`](@ref) and [`contactmap`](@ref),
+  each with a `!` form that adds to an axis.
+- LatticeFields has [`fieldplot`](@ref), listed on the [Fields API](@ref fields-api) page.
+  Potts and LatticePDE re-export it.

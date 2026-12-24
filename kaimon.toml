@@ -34,8 +34,8 @@ env = { GROUP = "LatticeFields" }
 [test.profiles.LatticePDE]
 env = { GROUP = "LatticePDE" }
 
-[test.profiles.MakiePotts]
-env = { GROUP = "MakiePotts" }
+[test.profiles.Makie]
+env = { GROUP = "Makie" }
 
 [test.profiles.Multithreaded]
 env = { GROUP = "Multithreaded" }

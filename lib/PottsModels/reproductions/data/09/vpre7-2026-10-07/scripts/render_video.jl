@@ -6,7 +6,7 @@
 # compared with `timeseries.tsv`. Also writes stills of the grid at 10², 10³ and 10⁴.
 #
 #     julia -t <k> --project=docs scripts/render_video.jl <record dir> <outdir>
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 using Dates, TOML
 CairoMakie.activate!(type = "png")
 
@@ -72,26 +72,21 @@ end
 @info "trajectory check" same length(check)
 
 ## the grid video and stills (no outlines: boundaries = false, D-396)
-frame(i, j) = renderframe(sols[i]; index = j)
 function grid(j)
     fig = Figure(size = (1200, 640))
-    obs = Observable[]
+    k = Observable(j)
     for (i, T) in enumerate(TS)
-        o = Observable(frame(i, j))
         ax = Axis(fig[fld1(i, 4), mod1(i, 4)]; aspect = DataAspect(), title = "T = $(Int(T))")
         hidedecorations!(ax); hidespines!(ax)
-        pottsplot!(ax, o; boundaries = false)
-        push!(obs, o)
+        pottsplot!(ax, sols[i]; index = k, boundaries = false)
     end
     lab = Label(fig[0, :], "t = $(round(Int, sols[1].t[j] / PAPER_MCS)) paper MCS"; fontsize = 18)
-    return fig, obs, lab
+    return fig, k, lab
 end
 file = joinpath(OUT, "09_cell_sorting_vpre7-2026-10-07_temperatures.mp4")
-fig, obs, lab = grid(1)
+fig, k, lab = grid(1)
 rec = @elapsed record(fig, file, eachindex(video_t); framerate = 12) do j
-    for i in eachindex(TS)
-        obs[i][] = frame(i, j)
-    end
+    k[] = j
     lab.text[] = "t = $(round(Int, sols[1].t[j] / PAPER_MCS)) paper MCS"
 end
 stills = String[]

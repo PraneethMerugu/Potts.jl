@@ -1,6 +1,6 @@
 # Shared helpers for the paper-run scripts (included by each `docs/paper_runs/<model>.jl`).
 # Not part of the docs build: these scripts are run offline and their outputs committed.
-using Potts, CorePotts, PottsModels, MakiePotts, CairoMakie
+using Potts, CorePotts, PottsModels, CairoMakie
 using Potts.Layouts
 using Dates: now
 import TOML
@@ -25,19 +25,17 @@ function git_commit()
 end
 
 """
-    Panel(name; encoding = KindEncoding(), plot = (;), channels = u -> (),
-        colorbar = nothing)
+    Panel(name; color = :kind, plot = (;), colorbar = nothing, limits = nothing)
 
-One panel of a paper-run video: a `pottsplot` of every saved state with `encoding` and the
-recipe attributes `plot`. `channels(u)` returns the `RenderChannel`s the encoding needs
-(e.g. a site field of the saved state `u`). `colorbar = (label, colormap, limits)` adds a
-colour bar.
+One panel of a paper-run video: a `pottsplot` of every saved state, colored by `color`, with
+the other attributes in `plot`. `color` is a value that `pottsplot` takes, or a function
+`u -> values` that gives one value per site of the drawn state `u`.
+`colorbar = (label, colormap, limits)` adds a color bar, and `limits` sets the axis limits.
 """
 Base.@kwdef struct Panel
     name::String = ""
-    encoding = KindEncoding()
+    color = :kind
     plot::NamedTuple = (;)
-    channels::Function = u -> ()
     colorbar = nothing
     limits = nothing
 end
@@ -50,39 +48,28 @@ function record_run(
         file, sol, panels; title, framerate = 30, size = (720, 760),
         clock = t -> "t = $t MCS", frames = eachindex(sol.u), state = nothing
     )
-    function frame(p, i)
-        if state === nothing
-            return renderframe(sol; index = i, channels = p.channels(sol.u[i]))
-        else
-            return (
-                u = state(sol.u[i], i);
-                renderframe(u; mcs = sol.t[i], channels = p.channels(u))
-            )
-        end
-    end
+    drawn(i) = state === nothing ? sol.u[i] : state(sol.u[i], i)
+    u = Observable(drawn(first(frames)))
     fig = Figure(; size, fontsize = 14)
     Label(fig[0, 1:length(panels)], title; fontsize = 15, font = :bold, tellwidth = false)
     clk = Observable(clock(sol.t[first(frames)]))
     Label(fig[2, 1:length(panels)], clk; fontsize = 15, tellwidth = false)
-    obs = map(enumerate(panels)) do (j, p)
+    for (j, p) in enumerate(panels)
         sub = fig[1, j] = GridLayout()
         ax = Axis(sub[1, 1]; title = p.name, aspect = DataAspect())
         hidedecorations!(ax)
-        o = Observable(frame(p, first(frames)))
-        pottsplot!(ax, o; encoding = p.encoding, boundaries = false, p.plot...)
+        color = p.color isa Function ? lift(p.color, u) : p.color
+        pottsplot!(ax, sol.prob, u; color, boundaries = false, p.plot...)
         tightlimits!(ax)
         p.limits === nothing || limits!(ax, p.limits...)
         if p.colorbar !== nothing
             label, cmap, limits = p.colorbar
             Colorbar(sub[1, 2]; colormap = cmap, limits, label, height = Relative(0.8))
         end
-        o
     end
     tmp = joinpath(dirname(file), "." * basename(file))
     record(fig, tmp, frames; framerate) do i
-        for (o, p) in zip(obs, panels)
-            o[] = frame(p, i)
-        end
+        u[] = drawn(i)
         clk[] = clock(sol.t[i])
     end
     mv(tmp, file; force = true)

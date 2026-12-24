@@ -237,13 +237,12 @@ function valid_groups(t::GroupTable)
 end
 
 # The group of a warm session (runner/session.jl): `All` when it runs only this package's
-# items, else the one group of `all` that does (at the root: Potts, not every package).
+# items, else the first group of `all` that does (at the root: Potts, not every package).
 function session_group(testdir::AbstractString)
     t = load_groups(testdir)
     local_groups = filter(g -> is_item_group(t.groups[g]), t.settings["all"])
     length(local_groups) == length(t.settings["all"]) && return "All"
-    length(local_groups) == 1 && return only(local_groups)
-    return "All"
+    return isempty(local_groups) ? "All" : first(local_groups)
 end
 
 # a group of this package's items (not another package's suite, not a group of groups, not

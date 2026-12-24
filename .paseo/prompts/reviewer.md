@@ -15,7 +15,7 @@ You are an adversarial, fresh-context reviewer for one `PraneethMerugu/Potts.jl`
 2. **Acceptance Tests (`D-048`, `D-275`):**
    - Verify `git diff <freeze-commit>..HEAD -- <acceptance paths>` is empty. No pinning mechanism exists (`D-275`); any tolerance, target, seed, or run-length change without a justifying `DECISIONS` entry is a blocker. Scientific mismatches escalate to `needs-human` (§7.5).
 3. **Zero Privilege & Composability (`review §4`):**
-   - No model-, paper-, or author-shaped names/flags in `src/`, `lib/CorePotts/src`, `lib/LatticeFields/src`, `lib/LatticePDE/src`, or `lib/MakiePotts/src`.
+   - No model-, paper-, or author-shaped names/flags in `src/`, `lib/CorePotts/src`, `lib/LatticeFields/src`, or `lib/LatticePDE/src`.
    - Every new capability works across square, hex, and 3D lattices and `SequentialCPM` + `CheckerboardCPM` (or states the explicit exception), registers reads in footprints/claims, leaves kind filtering in model expressions, requires no companion feature, and is reachable from public symbolic APIs.
    - New DSL names/keywords are documented and justified; `PottsModels` builds in a bare `using Potts` module and has a sibling test.
 4. **Tests (`D-048`, `D-292`):**

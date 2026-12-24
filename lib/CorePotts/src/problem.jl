@@ -2206,9 +2206,14 @@ The saved states of a run at integer MCS, a `SciMLBase.AbstractTimeseriesSolutio
 
 `sol[i]` is the `i`-th saved state and `sol(t)` the state saved at MCS `t`; `sol(t; idxs)`
 reads `idxs` there. There is no interpolation between MCS (`dense` is `false`): a time
-that was not saved, or is not a whole MCS, is an `ArgumentError`. A state is a lattice
-of cell numbers and cell tables, not one array, so `Array(sol)` and `sol[j, i]` are
-refused. Read a quantity by name, `sol[x]` or `sol[x, i]`.
+that was not saved, or is not a whole MCS, is an `ArgumentError`. `sol(ts)` and
+`sol(ts; idxs = x)` at a vector of times are vectors with one entry per time. With a vector
+or tuple of quantities, `sol(ts; idxs = [x, y])` is a `RecursiveArrayTools.DiffEqArray`:
+its `[k, :]` is quantity `k` at every time, as SciML's plot recipes read it.
+
+A state is a lattice of cell numbers and cell tables, not one array, so `Array(sol)` and
+`sol[j, i]` are refused. Read a quantity by name, `sol[x]` or `sol[x, i]`. Draw the lattice
+with [`pottsplot`](@ref).
 
 # Fields
 - `u`: the saved host states.
@@ -2218,6 +2223,8 @@ refused. Read a quantity by name, `sol[x]` or `sol[x, i]`.
 - `retcode`: the `SciMLBase.ReturnCode`.
 - `stats`: the run's statistics.
 - `dense`: always `false`.
+- `tslocation`: always `0`: a plot of the solution shows every save (SciML's plot recipes
+  read it).
 - `divisions`: the division records of the run's event log, or `nothing` when the run
   kept no cell serials. Read them with [`division_log`](@ref).
 
@@ -2238,6 +2245,7 @@ struct PottsSolution{S, P, A} <: SciMLBase.AbstractTimeseriesSolution{S, 1, Vect
     retcode::SciMLBase.ReturnCode.T
     stats::PottsStats
     dense::Bool
+    tslocation::Int
     divisions::Union{Nothing, Vector{_DivisionRecord}}
 end
 
@@ -2248,7 +2256,7 @@ function PottsSolution(integ::PottsIntegrator)
     _read_log!(integ)
     return PottsSolution(
         convert(Vector{S}, integ.saved_u), copy(integ.saved_t),
-        integ.prob, integ.alg, integ.retcode, _stats(integ), false,
+        integ.prob, integ.alg, integ.retcode, _stats(integ), false, 0,
         _division_records(integ)
     )
 end
@@ -2478,7 +2486,20 @@ function (sol::PottsSolution)(t::Real; idxs = nothing)
     return idxs === nothing ? sol.u[i] : sol[idxs, i]
 end
 function (sol::PottsSolution)(ts::AbstractVector{<:Real}; idxs = nothing)
-    return [sol(t; idxs) for t in ts]
+    vals = [sol(t; idxs) for t in ts]
+    idxs isa Union{AbstractVector, Tuple} || return vals
+    # a list of quantities: SciMLBase's plot recipes read quantity `k` as `[k, :]`
+    return DiffEqArray([[v...] for v in vals], ts)
+end
+# `plot(sol)` without `idxs` asks the first state for the components to plot
+function SciMLBase.plottable_indices(::CPMState)
+    throw(
+        ArgumentError(
+            "`plot(sol)`: a Potts state has no components to plot against time; pass a " *
+                "quantity with one value per save, `plot(sol; idxs = :name)`, or draw " *
+                "the lattice with `pottsplot(sol)`"
+        )
+    )
 end
 
 function Base.Array(::PottsSolution)
@@ -3312,9 +3333,10 @@ end
 
 # The site centers of a run's lattice, as its fields' nodes: axis `d` spans `[0, dims[d] h]`
 # (the domain of the model's PDESystem), so site `i` has its center at `(i - 1/2) h`
-function Problems.site_centers(sol::PottsSolution)
-    dims = sol.prob.lattice.dims
-    h = something(sol.prob.spacing, map(_ -> 1.0, dims))
+Problems.site_centers(sol::PottsSolution) = _site_centers(sol.prob)
+function _site_centers(prob::PottsProblem)
+    dims = prob.lattice.dims
+    h = something(prob.spacing, map(_ -> 1.0, dims))
     return map((n, s) -> range(Float64(s) / 2; step = Float64(s), length = n), dims, h)
 end
 

@@ -144,7 +144,7 @@
 
 using Potts, PottsModels
 using Potts.Layouts
-using MakiePotts, CairoMakie
+using CairoMakie
 mkpath("merks") #hide
 
 lat = (200, 200)
@@ -154,11 +154,14 @@ prob06 = PottsProblem(
     seed = 1, field_solver = ExplicitEuler(substeps = 15)
 )
 sol06 = solve(prob06, SequentialCPM(); saveat = 0:10:480)
-record_potts(
-    "merks/merks2006.mp4", sol06; framerate = 15, title = "Merks2006, 200², to 4 h",
-    encoding = CellIdentityEncoding(), figure = (; size = (420, 420)),
-    axis = (; limits = (1.5, 199.5, 1.5, 199.5)), plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol06; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (420, 420)),
+    axis = (; title = "Merks2006, 200², to 4 h", limits = (1.5, 199.5, 1.5, 199.5))
 )
+record(fig, "merks/merks2006.mp4", eachindex(sol06.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -193,11 +196,14 @@ prob08 = PottsProblem(
     seed = 1, field_solver = ExplicitEuler(substeps = 15)
 )
 sol08 = solve(prob08, SequentialCPM(); saveat = 0:10:600)
-record_potts(
-    "merks/merks2008.mp4", sol08; framerate = 15, title = "Merks2008 sprout, 600 MCS",
-    encoding = CellIdentityEncoding(), figure = (; size = (420, 420)),
-    axis = (; limits = (2.5, 200.5, 2.5, 200.5)), plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol08; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (420, 420)),
+    axis = (; title = "Merks2008 sprout, 600 MCS", limits = (2.5, 200.5, 2.5, 200.5))
 )
+record(fig, "merks/merks2008.mp4", eachindex(sol08.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html
@@ -366,18 +372,22 @@ round_cells = solve(remake(prob; p = [:λ_L => 0.0]), SequentialCPM(); saveat = 
 
 # ### The runs as movies
 #
-# `record_potts` writes a solution as a movie; each cell has its own color.
+# Each cell has its own color (`color = :cell`).
 
-record_potts(
-    "merks/elongated.mp4", sol; framerate = 15, title = "elongated cells (λ_L = 5)",
-    encoding = CellIdentityEncoding(), figure = (; size = (400, 400)),
-    plot = (; boundaries = false)
+fig, ax, plt = pottsplot(
+    sol; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (400, 400)), axis = (; title = "elongated cells (λ_L = 5)")
 )
-record_potts(
-    "merks/round.mp4", round_cells; framerate = 15, title = "round cells (λ_L = 0)",
-    encoding = CellIdentityEncoding(), figure = (; size = (400, 400)),
-    plot = (; boundaries = false)
+record(fig, "merks/elongated.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i
+end
+fig, ax, plt = pottsplot(
+    round_cells; index = 1, color = :cell, boundaries = false,
+    figure = (; size = (400, 400)), axis = (; title = "round cells (λ_L = 0)")
 )
+record(fig, "merks/round.mp4", eachindex(round_cells.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
 # ```@raw html

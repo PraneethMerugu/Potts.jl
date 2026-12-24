@@ -14,6 +14,8 @@ own directory.
   - `Solvers`: implicit field solves (rule-M multigrid, PCG with a V(2,2) Chebyshev cycle,
     the stationary budgeted path).
   - `Problems`: stores, the binding of launch descriptions to `Exec` launches, and problems.
+
+[`fieldplot`](@ref) plots a field of a solution. Its methods are in a Makie extension.
 """
 module LatticeFields
 
@@ -54,7 +56,11 @@ include("compile/Compile.jl")
 include("schedule/Schedule.jl")
 include("solvers/Solvers.jl")
 include("problems/Problems.jl")
+include("plotting.jl")
 
+export fieldplot, fieldplot!
 public isfatal, Exec, IR, Compile, Schedule, Solvers, Problems
+# the grid `fieldplot` draws: another package adds a `field_frame` method for its solutions
+public field_frame, frame_index, frame_centers
 
 end # module LatticeFields

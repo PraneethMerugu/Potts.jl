@@ -97,4 +97,4 @@ are not available yet are on the [Roadmap](@ref roadmap).
 | `InitRectangle`, `InitCircle` (random) | `Tiling`, `Scattered`, `InsertUntil` |
 | `rand_uni(a, b)` in rules | `a + (b - a) * rand()` |
 | `ParamSweep` | `remake` and `EnsembleProblem` |
-| `Logger`, `Gnuplotter` | `sol[:x]`, `saveat`, MakiePotts |
+| `Logger`, `Gnuplotter` | `sol[:x]`, `saveat`, and the [plots](@ref manual-plotting): `plot(sol; idxs = :x)`, `pottsplot(sol)` |

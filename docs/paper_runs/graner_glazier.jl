@@ -73,7 +73,8 @@ title = "Graner & Glazier (1992) cell sorting — GranerGlazier, seed $SEED\n" *
 # phenotype colors: sorting is read by kind (dark, light)
 panel = Panel(
     ""; plot = (;
-        category_palette = [:steelblue4, :lightgoldenrod1], medium_color = :white,
+        colormap = [:dark => :steelblue4, :light => :lightgoldenrod1],
+        medium_color = :white,
     )
 )
 sol, info = paper_run(

@@ -2,8 +2,8 @@
 # algorithm constructors are ASCII (`Δ`, the notation alias of `laplacian`, is the one
 # exception), the old names of the conformance renames stay removed, and no export clashes
 # with a package that a user loads beside ours. The checks are in shared/names_checks.jl;
-# add a package here with its own allowlists (MakiePotts has its own in
-# lib/MakiePotts/test).
+# add a package here with its own allowlists. The plot functions are here too: they are
+# names of CorePotts and LatticeFields, whether or not Makie is loaded.
 
 @testsetup module NamesSetup
 using Potts, CorePotts, PottsModels
@@ -198,6 +198,52 @@ end
     end
 end
 
+@testitem "packages: the plot functions and their re-exports" setup = [NamesSetup] tags = [
+    :potts,
+    :names,
+] begin
+    using .NamesSetup: Potts, CorePotts, LF, LP
+    @testset "packages: the plot functions and their re-exports" begin
+        # D-410: one package owns each plot function, and the packages above it export the
+        # same function, so `using` two of them does not clash
+        lattice = (
+            :pottsplot, :pottsplot!, :pottsboundaries, :pottsboundaries!, :contactmap,
+            :contactmap!,
+        )
+        fields = (:fieldplot, :fieldplot!)
+        for (owner, ns, others) in (
+                (CorePotts, lattice, (Potts,)), (LF, fields, (LP, Potts)),
+            )
+            for n in ns
+                f = getglobal(owner, n)
+                @test (n, f isa Function && parentmodule(f) === owner) == (n, true)
+                for mod in (owner, others...)
+                    @test (mod, n, Base.isexported(mod, n)) == (mod, n, true)
+                    @test getglobal(mod, n) === f
+                end
+            end
+        end
+        # a package that does not own the lattice does not export its plots
+        for n in lattice, mod in (LF, LP)
+            @test !isdefined(mod, n)
+        end
+        # the recipes add no other names to the packages: `Makie.Plot{pottsplot}` is the
+        # public spelling of the plot type
+        for mod in (Potts, CorePotts, LF, LP), n in (:PottsPlot, :FieldPlot, :ContactMap)
+            @test !Base.isexported(mod, n)
+        end
+        # the names of MakiePotts that Makie's own functions replace are gone
+        removed = (
+            :renderframe, :renderframes, :RenderChannel, :RenderRequest, :record_potts,
+            :record_field, :explore_potts, :potts_legend, :potts_theme, :pottsvolume,
+            :pottsvolume!,
+        )
+        for mod in (Potts, CorePotts, LF, LP), n in removed
+            @test !isdefined(mod, n) || (println(mod, ".", n, " is still defined"); false)
+        end
+    end
+end
+
 @testitem "packages: the layout words are opt-in" setup = [NamesSetup] tags = [
     :potts,
     :names,
@@ -252,11 +298,9 @@ end
         for (section, ns) in rows, q in ns
             section == "The model language" && continue
             b = experimental_binding(roots, q)
-            # MakiePotts: its own names test; any other root is a typo
-            if b === nothing
-                @test (q, startswith(q, "MakiePotts.")) == (q, true)
-                continue
-            end
+            # a root that is not one of ours is a typo, or a removed package
+            @test (q, b !== nothing) == (q, true)
+            b === nothing && continue
             @test (q, isdefined(b.mod, b.var) && has_docstring(b)) == (q, true)
             push!(listed, b)
         end

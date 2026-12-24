@@ -9,7 +9,7 @@ divide. They shrink because cells die. You will learn:
 - how to make cells die, and how to extend a model with `@extend`.
 
 ```@example growth
-using Potts, PottsModels, MakiePotts, CairoMakie
+using Potts, PottsModels, CairoMakie
 using Potts.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
@@ -71,7 +71,10 @@ The new pieces:
 start = openvt_monolayer_state(; lattice = (80, 80))
 prob = PottsProblem(monolayer, start, (0, 420); seed = 1, capacity = 200)
 sol = solve(prob, SequentialCPM(); saveat = 6)
-record_potts("growth_monolayer.mp4", sol; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol; index = 1, figure = (; size = (420, 420)))
+record(fig, "growth_monolayer.mp4", eachindex(sol.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
@@ -166,7 +169,10 @@ tutorial-layouts)). With four cells, the colony survives early deaths:
 start4 = layout(Tiling((5, 5); region = (36:45, 36:45), kinds = [:cell]), growth_death)
 prob_death = PottsProblem(growth_death, start4, (0, 420); seed = 1, capacity = 200)
 sol_death = solve(prob_death, SequentialCPM(); saveat = 6)
-record_potts("growth_death.mp4", sol_death; framerate = 12, title = "", figure = (; size = (420, 420)))
+fig, ax, plt = pottsplot(sol_death; index = 1, figure = (; size = (420, 420)))
+record(fig, "growth_death.mp4", eachindex(sol_death.t); framerate = 12) do i
+    plt.index = i
+end
 nothing # hide
 ```
 
