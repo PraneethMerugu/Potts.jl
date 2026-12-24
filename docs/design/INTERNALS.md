@@ -5,7 +5,7 @@ follows. Versions: Julia ≥ 1.12, SciMLBase 3, ModelingToolkitBase 1, Symbolics
 KernelAbstractions 0.10, RuntimeGeneratedFunctions 0.5.
 
 ```
-Potts (symbolic)          lib/CorePotts (numerical)
+PottsDynamics (symbolic)  lib/CorePotts (numerical)
 PottsSystem ──mtkcompile──▶ CompiledPottsSystem ──codegen──▶ CPMFunction ──▶ PottsProblem
                                                                   │
                                             init ──▶ PottsIntegrator ──▶ step!/solve!
@@ -249,7 +249,7 @@ Event-driven and validate-then-commit:
    point (the CPU folds them after every event round). Every tracker, the pieces
    columns and the declared site sums and minima (`Lifecycle(; sums, mins)`) included,
    is updated on the device and never recounted from σ on the host, so division needs
-   the moment trackers and a `commit!` that keeps them (`commit_moments!`; Potts adds it
+   the moment trackers and a `commit!` that keeps them (`commit_moments!`; PottsDynamics adds it
    with the moment columns). A hand-written model whose `commit!` does not maintain a
    tracker it holds divides through stale values. `Lifecycle.release` runs in the count,
    before compaction gives the slots, so a `normal` that reads cell references sees them
@@ -282,7 +282,7 @@ applied at the boundary.
     `frozen`; never recomputed) when `frozen_kinds` is `nothing`, else it follows the
     standard rule. `PottsProblem`, `remake` and checkpoint resume build the mask from the
     rule when kinds are named, and `PottsProblem` rejects a different `frozen` (a user
-    mask cannot be combined with frozen kinds). Potts defines `frozen_kinds` (`nothing`
+    mask cannot be combined with frozen kinds). PottsDynamics defines `frozen_kinds` (`nothing`
     without `[frozen]`).
   - The standard-rule refresh runs in the lifecycle's site walk (D-089,
     `lifecycle_pipeline.jl`, pass 2 at every visited site), only on event rounds; the CPU
@@ -318,7 +318,7 @@ arrays with `Adapt`. Sequential requires `CPU()`. The scalar type defaults to `F
 on every backend; a model or solve may declare `Float64`, and a backend that cannot
 provide it errors rather than narrowing (F9).
 
-## 2. Potts — symbolic layer
+## 2. PottsDynamics — symbolic layer
 
 Depends on ModelingToolkitBase, Symbolics, SymbolicIndexingInterface, DynamicQuantities,
 CorePotts. Full ModelingToolkit (AGPL) is not a dependency or an extension (D-256).
@@ -331,20 +331,20 @@ ModelingToolkitBase `System`: the declared parameters and variables, the `@equat
 hierarchy), `fields` (the field `PDESystem`, or `nothing` until the field compiler fills it)
 and `part::PottsPart`: `kinds`, `frozen_kinds`, `kind_classes`, `lattice`, `parameters` (MTK
 `@parameters`; kind tables are array parameters), `variables` (scope in their `potts_entity`
-metadata, `Potts.Entity`; built-ins are MTK inputs `volume(t)` with the entity
+metadata, `PottsDynamics.Entity`; built-ins are MTK inputs `volume(t)` with the entity
 `Builtin(:volume)`), `relations`, `energies`, `drives`, `constraints`, `updates`, `equations`,
 `initialization_eqs`, `divisions`, `converts`, `relationships`, `link_rules`,
 `observed::Vector{Equation}`, `components`, `discrete`, `sweep`, `bcs` (the conditions of
-the coupled PDESystems, stored and printed), `schedule`, `structural`, `sources`, `metadata` (Potts' build
+the coupled PDESystems, stored and printed), `schedule`, `structural`, `sources`, `metadata` (PottsDynamics' build
 record, not MTK metadata) and `bindings` (`FieldBinding`s, `(path, name)`).
 
-`Potts.wrap(name, sys, fields, part)` builds one: it completes an uncompleted `sys`, refuses
+`PottsDynamics.wrap(name, sys, fields, part)` builds one: it completes an uncompleted `sys`, refuses
 a complete system that still has subsystems and a name mismatch, and stores the
 `PottsSweepSpec` as the inner System's metadata. The keyword constructor builds the inner
 System from the part (`complete(…; allow_parameter_eqs = true)`: a component parameter bound
 in `@equations` is an equation with no unknowns). The compile pipeline's rewrites
 (`_replace`) change the part and keep the authored inner System. `extend` merges two
-parts and rebuilds; `compose` composes the inner Systems through `get_parent`. `Potts.component(name, sys, model)` wraps `sys` with a part that holds only the
+parts and rebuilds; `compose` composes the inner Systems through `get_parent`. `PottsDynamics.component(name, sys, model)` wraps `sys` with a part that holds only the
 model's kinds, lattice and sweep (what a composed component may carry).
 
 Owned methods (listed by `test/wlite_tests.jl`): `getproperty`, `propertynames` and `show`
@@ -357,13 +357,13 @@ and `rename`; SII `symbolic_container`, `all_symbols`, `parameter_index` (2), `i
 whose accessors look the symbol up in the problem they are applied to. Besides them:
 `mtkcompile` (the CPM compile entry) and the 48 generated problem-constructor refusals.
 `CompiledPottsSystem` is an MTK `AbstractSystem` too, with the same accessors (of the authored
-model) and refusals; `csys.x` is the model's quantity `x`, and Potts reads the compiled payload with `getfield`.
+model) and refusals; `csys.x` is the model's quantity `x`, and PottsDynamics reads the compiled payload with `getfield`.
 `sys.x` is MTK's `getproperty` on the inner System. Internal code reads payload fields with
 `_p(sys, :f)` and the container with `getfield`; `test/wlite.jl` scans `src/` for property reads.
 
 Composition: `extend` (and `@extend`) between Potts models and `@components` for MTK
-systems. `complete`, `extend` and `show` are Potts'; `compose`, `ODEProblem`/`JumpProblem`
-and `extend` with an MTK `System` are `ArgumentError`s that name the Potts route.
+systems. `complete`, `extend` and `show` are PottsDynamics'; `compose`, `ODEProblem`/`JumpProblem`
+and `extend` with an MTK `System` are `ArgumentError`s that name the PottsDynamics route.
 
 ### 2.2 Statements expand into primitive terms
 
@@ -446,7 +446,7 @@ PottsProblem(sys, op, tspan; seed, replica, repeat, eval_expression = false,
   f.sys`; `getu`, `setp`, `observed`, `remake` work as in MTK.
 - `EnsembleProblem(prob; prob_func)` changes only `seed`/`replica`, reusing `f`.
 - **Solvers (D-075, P6.0c).** `field_solver`, `ode_solver` and `solvers` are construction
-  keywords resolved in Potts (`src/solvers.jl`: `_resolve_solvers` → `SolverSpec`, one
+  keywords resolved in PottsDynamics (`src/solvers.jl`: `_resolve_solvers` → `SolverSpec`, one
   solver per integrated variable by name) and compiled at the one codegen point
   (`_problem_function` → `_phases`): each field's `FieldStep` takes its `ExplicitEuler`;
   the cell and model ODEs are grouped by solver (`_ode_groups`, by the canonical string of the resolved
@@ -473,7 +473,7 @@ PottsProblem(sys, op, tspan; seed, replica, repeat, eval_expression = false,
   local; any other read that lands on the cell itself (`y[owner[n]]` in a gather,
   `y[max(id, 1)]`, the own term of a fold) sees the start-of-step value.
 - **Rebuild hook.** CorePotts `remake` passes keywords beyond its fixed ones to
-  `remake_function(f.sys, prob; kwargs...)` (default: an `ArgumentError`). Potts'
+  `remake_function(f.sys, prob; kwargs...)` (default: an `ArgumentError`). PottsDynamics'
   method on `PottsModelInfo` (which keeps the compiled system, `T`, the host context and
   the `SolverSpec`) merges the named solver keywords into the stored ones, re-resolves and
   returns `(f, u0)`: `_problem_function`'s new `f` and `prob.u0` re-laid out for its
@@ -527,7 +527,7 @@ needs its ordered folds, collections or keyed reductions.
 
 | Layer | Oracle |
 |---|---|
-| `delta_H` | brute-force total Hamiltonian difference on random flips, every model; a killing copy adds the dead cell's cell (and emptied cluster's) terms at the empty state, never its edges (D-083, `Potts._killing_credit`) |
+| `delta_H` | brute-force total Hamiltonian difference on random flips, every model; a killing copy adds the dead cell's cell (and emptied cluster's) terms at the empty state, never its edges (D-083, `PottsDynamics._killing_credit`) |
 | trackers | full recomputation after N steps equals the maintained value |
 | checkerboard | sequential statistics (heterotypic fraction, cell counts, volume histograms) over ≥ 12 seeds |
 | determinism | same seed + backend → same run (debug aid); CPU vs GPU agree statistically |

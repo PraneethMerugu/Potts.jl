@@ -205,7 +205,7 @@ end
             )
         )
         # the term is printed in the model's words (PO06: on f9a77dd3 the message printed
-        # the key prefix and the internal `Potts._intdiv(k₀, 2)`)
+        # the key prefix and the internal `PottsDynamics._intdiv(k₀, 2)`)
         @test err isa ArgumentError
         # with a count: kept as a minimum over the diffusion bound (0.25·4 / 1.8 → 1)
         prob = @test_logs (:warn, r"does not cover") PottsProblem(

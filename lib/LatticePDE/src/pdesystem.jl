@@ -30,7 +30,7 @@ sys = pdesystem([Differential(t)(c(t, x, y)) ~ Dc * laplacian(c(t, x, y)) + src(
 ```
 
 `domain` is the `PDESystem`'s domain. A system coupled into a model (`@fields`,
-`Potts.couple`) may leave it out: each axis takes the lattice's interval. `discretize` needs
+`PottsDynamics.couple`) may leave it out: each axis takes the lattice's interval. `discretize` needs
 it (`lattice_domain(t, (x, y), dims)`). Other keywords (`initial_conditions`, …) go to
 `PDESystem`.
 
@@ -52,7 +52,7 @@ cannot read, such as a model's cell quantities).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function pdesystem(eqs, bcs = Equation[]; name, domain = Any[], kwargs...)
     eqs isa AbstractVector || (eqs = [eqs])

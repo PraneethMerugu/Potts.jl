@@ -44,25 +44,25 @@
 
 @testsetup module SolverPlacementSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
-const placement_EE = Potts.ExplicitEuler
-const placement_RK4 = Potts.RK4
-const placement_Adaptive = Potts.Adaptive
+const placement_EE = PottsDynamics.ExplicitEuler
+const placement_RK4 = PottsDynamics.RK4
+const placement_Adaptive = PottsDynamics.Adaptive
 # The field `c` as a plain MTK PDESystem on `dims`, coupled with `@fields`: `Dc Δc − δ c`
 # (`decay = true`, its parameters `Dc`, `δ`), or `0.1 Δc`
 function field_pde(dims = (20, 20); decay = true)
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.05 δ = 0.1
-    Potts.ModelingToolkitBase.@variables c(..)
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.05 δ = 0.1
+    PottsDynamics.ModelingToolkitBase.@variables c(..)
     C = c(t, x, y)
     rate, ps = if decay
         (Dc * L.laplacian(C) - δ * C, [Dc, δ])
     else
         (0.1 * L.laplacian(C), Any[])
     end
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(C) ~ rate], [c(0, x, y) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(C) ~ rate], [c(0, x, y) ~ 0.0],
         L.lattice_domain(t, (x, y), dims), [t, x, y], [C], ps; name = :placement_field
     )
 end
@@ -143,14 +143,14 @@ end
 euler_decay(k, n) = (1 - k)^n
 # ExplicitEuler(), 1 step/MCS
 rk4_decay(k, n) = (1 - k + k^2 / 2 - k^3 / 6 + k^4 / 24)^n
-# Potts.RK4(), 1 step/MCS
+# PottsDynamics.RK4(), 1 step/MCS
 # s' = −1000 (s − cos t), s(0) = 0
 placement_stiff(t) = (1000 * (1000 * cos(t) + sin(t)) - 1000^2 * exp(-1000t)) / (1000^2 + 1)
 placement_rodas(; reltol = 1.0e-8) = placement_Adaptive(Rodas5P(); reltol, abstol = 1.0e-10)
 function placement_var(sys, n)
     return only(
         filter(
-            x -> string(x) in (string(n), string(n, "(t)")), Potts.declared_variables(sys)
+            x -> string(x) in (string(n), string(n, "(t)")), PottsDynamics.declared_variables(sys)
         )
     )
 end
@@ -207,8 +207,8 @@ end
 ] begin
     @testset "solver placement: @sweep no longer takes solvers" begin
         for (kw, solver) in (
-                (:field_solver, :(Potts.ExplicitEuler(substeps = 2))),
-                (:ode_solver, :(Potts.RK4())),
+                (:field_solver, :(PottsDynamics.ExplicitEuler(substeps = 2))),
+                (:ode_solver, :(PottsDynamics.RK4())),
             )
             e = sweep_error(kw, solver)
             @test e !== nothing
@@ -360,7 +360,7 @@ end
         end
         # a key that is not an integrated variable
         sys = PlacementMixed(; name = :m)
-        k = only(filter(x -> string(x) == "k", Potts.declared_parameters(sys)))
+        k = only(filter(x -> string(x) == "k", PottsDynamics.declared_parameters(sys)))
         e = placement_error(
             () -> PottsProblem(
                 sys, placement_op(), (0, 2);

@@ -7,7 +7,7 @@ version = "0.1.0-DEV"
 DelimitedFiles = "8bb1440f-4735-579b-a4ab-409b98df4dab"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-Potts = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
+PottsDynamics = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
@@ -19,14 +19,14 @@ AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
 PottsModelsAMDGPUExt = "AMDGPU"
 
 [sources]
-Potts = {path = "../.."}
+PottsDynamics = {path = "../.."}
 
 [compat]
 AMDGPU = "2.13"
 DelimitedFiles = "1"
 FFTW = "1"
 LinearAlgebra = "1"
-Potts = "0.4"
+PottsDynamics = "0.4"
 Printf = "1"
 PrecompileTools = "1"
 SciMLBase = "3"

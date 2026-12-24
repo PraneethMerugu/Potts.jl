@@ -55,8 +55,8 @@
 
 @testsetup module PredicateSourceSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 const ON_DEVICE = PottsDevices.on_device()
 const DEVICE = ON_DEVICE ? Symbol(PottsDevices.device_name()) : :none
 # ---------------------------------------------------------------------------------------
@@ -87,16 +87,16 @@ const ANY = :(any(kind[n] == substrate for n in VonNeumann(1)(site)))
 # `src` is not declared `::Bool`: the coupling does not take the neighbor fold `any(… for n
 # in …)` as a truth value.
 function pde(; diffusion = true, source = true)
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y z D_F = 0.0 k_d = 0.5 k_s = 0.5
-    Potts.ModelingToolkitBase.@variables F(..) lam(..)::Bool [input = true] src(..) [
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y z D_F = 0.0 k_d = 0.5 k_s = 0.5
+    PottsDynamics.ModelingToolkitBase.@variables F(..) lam(..)::Bool [input = true] src(..) [
         input = true,
     ]
     X, LAM, SRC = F(t, x, y, z), lam(t, x, y, z), src(t, x, y, z)
     rate = -k_d * X + (source ? k_s * LAM * SRC : k_s * LAM)
     diffusion && (rate = D_F * L.laplacian(X) + rate)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(X) ~ rate], [F(0, x, y, z) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(X) ~ rate], [F(0, x, y, z) ~ 0.0],
         L.lattice_domain(t, (x, y, z), (6, 6, 4)), [t, x, y, z], if source
             [X, LAM, SRC]
         else

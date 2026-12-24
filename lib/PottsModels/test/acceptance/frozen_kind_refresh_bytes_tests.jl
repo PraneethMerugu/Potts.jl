@@ -25,7 +25,7 @@
 
 @testsetup module FrozenKindRefreshBytesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 const ON_DEVICE = PottsDevices.on_device()
 const SLACK = 16
 const NCELL = 32

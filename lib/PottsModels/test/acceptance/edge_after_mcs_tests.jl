@@ -3,7 +3,7 @@
 #
 # The defect, measured on 405915dc: `@before_mcs`/`@after_mcs` statements that write an edge
 # variable (`rest(link)`, `rest(bond)`) are accepted by `@potts_model` and listed by
-# `Potts.updates(sys)` with scope `:edge` (D-164), but `mtkcompile` fails with an opaque
+# `PottsDynamics.updates(sys)` with scope `:edge` (D-164), but `mtkcompile` fails with an opaque
 #     KeyError: key :edge not found
 # from `_schedule_block` (src/schedule.jl: the stage order knows `:model`, `:cell` and
 # `:site` only). `PottsProblem` compiles first, so no model with an edge update can run.
@@ -11,7 +11,7 @@
 # Rule (supported, not refused): an edge-scope MCS update runs once per existing link of
 # the written variable's relationship, with the meaning the existing edge machinery already
 # gives an edge (the `links(rel) => …` term and `@unlink` condition environment):
-#  C. `mtkcompile` accepts it, and `Potts.updates(csys)` on the
+#  C. `mtkcompile` accepts it, and `PottsDynamics.updates(csys)` on the
 #     compiled form equals the authored listing (phase, scope `:link`, cadence and the
 #     `isequal` equation; the `update_rules_tests.jl` F check extended to the compiled
 #     form).
@@ -51,11 +51,11 @@
 
 @testsetup module EdgeAfterMCSSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-const EDGE_UPDATE_M = Potts.ModelingToolkitBase
-const EDGE_UPDATE_S = Potts.Symbolics
-const EDGE_UPDATE_SU = Potts.SymbolicUtils
-const SII = Potts.SymbolicIndexingInterface
+using PottsDynamics: CorePotts
+const EDGE_UPDATE_M = PottsDynamics.ModelingToolkitBase
+const EDGE_UPDATE_S = PottsDynamics.Symbolics
+const EDGE_UPDATE_SU = PottsDynamics.SymbolicUtils
+const SII = PottsDynamics.SymbolicIndexingInterface
 row(u) = (u.phase, u.scope, u.every)
 function same(a, b)
     return length(a) == length(b) &&
@@ -67,7 +67,7 @@ function clear(f, words...)
         f()
         false
     catch err
-        err isa Potts.PottsCompileError
+        err isa PottsDynamics.PottsCompileError
     end
 end
 # ---------------------------------------------------------------------------------------
@@ -209,26 +209,26 @@ end
     @testset "edge after mcs C: mtkcompile of an edge-scope update; updates(csys) as \
         authored" begin
         sys = Edge(; name = :pe)
-        U = Potts.updates(sys)
+        U = PottsDynamics.updates(sys)
         # as `update_rules_tests.jl` (control)
         @test length(U) == 1 && only(U).scope === :link
         cs = mtkcompile(sys)
-        @test cs isa Potts.CompiledPottsSystem
-        @test same(Potts.updates(cs), U)
-        u = only(Potts.updates(cs))
-        @test u.phase === :after_mcs && u.scope === :link && u.every == Potts.Every(1)
+        @test cs isa PottsDynamics.CompiledPottsSystem
+        @test same(PottsDynamics.updates(cs), U)
+        u = only(PottsDynamics.updates(cs))
+        @test u.phase === :after_mcs && u.scope === :link && u.every == PottsDynamics.Every(1)
         @test lhsname(u) === :rest
         # both phases, a cadence and a cell statement in the same block
         r = Relax(; name = :pr)
-        Ur = Potts.updates(r)
+        Ur = PottsDynamics.updates(r)
         @test [row(u) for u in Ur] == [
-            (:after_mcs, :link, Potts.Every(1)), (:after_mcs, :cell, Potts.Every(1)),
-            (:before_mcs, :link, Potts.Every(3)),
+            (:after_mcs, :link, PottsDynamics.Every(1)), (:after_mcs, :cell, PottsDynamics.Every(1)),
+            (:before_mcs, :link, PottsDynamics.Every(3)),
         ]
-        @test same(Potts.updates(mtkcompile(r)), Ur)
+        @test same(PottsDynamics.updates(mtkcompile(r)), Ur)
         # the compiled system still has no MTK events (D-162)
         @test isempty(
-            EDGE_UPDATE_M.discrete_events(Potts.inner(getfield(mtkcompile(sys), :sys)))
+            EDGE_UPDATE_M.discrete_events(PottsDynamics.inner(getfield(mtkcompile(sys), :sys)))
         )
     end
 end
@@ -292,7 +292,7 @@ end
         variable" begin
         sys = Cross(; name = :px)
         # listed (control)
-        @test only(Potts.updates(sys)).scope === :link
+        @test only(PottsDynamics.updates(sys)).scope === :link
         @test clear(() -> mtkcompile(sys), "len", "tether")
     end
 end
@@ -333,8 +333,8 @@ end
     @testset "edge after mcs N: without edge updates the payloads stay; the configuration \
         is frozen" begin
         prob = problem(Still)
-        @test [row(u) for u in Potts.updates(mtkcompile(Still(; name = :ps)))] ==
-            [(:after_mcs, :cell, Potts.Every(1))]
+        @test [row(u) for u in PottsDynamics.updates(mtkcompile(Still(; name = :ps)))] ==
+            [(:after_mcs, :cell, PottsDynamics.Every(1))]
         for alg in (SequentialCPM(), CheckerboardCPM())
             sol = solve(prob, alg; saveat = 1)
             @test all(u -> u.ownership == state(), sol.u)

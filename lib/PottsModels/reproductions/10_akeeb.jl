@@ -28,8 +28,8 @@
 # point P6**, where our invasive area is 23 % above the authors' reference (one deviation,
 # read as sampling in the reference value).
 
-using Potts, PottsModels
-using Potts.Layouts
+using PottsDynamics, PottsModels
+using PottsDynamics.Layouts
 using CairoMakie
 using Statistics: mean, std
 using Markdown
@@ -255,18 +255,18 @@ nothing #hide
 # cell outlines. P6 is the failing point.
 #
 # ```@raw html
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>P1 (J_LF, λ, PP) = (2, 24, 0.5): multimodal, the authors' reference sample.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>P4 (−2, 15, 0.5): bulk invasion.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>P5 (5, 3, 0.5): single-cell invasion.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4" controls loop muted playsinline width="480"></video>
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4" controls loop muted playsinline width="480"></video>
 # <figcaption>P6 (−2, 6, 0.5): no invasion (the V-A2 FAIL point).</figcaption></figure>
 # ```
 #
 # The files are on the pre-release
-# [`reproductions-2026-10-07-akeeb`](https://github.com/PraneethMerugu/Potts.jl/releases/tag/reproductions-2026-10-07-akeeb).
+# [`reproductions-2026-10-07-akeeb`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-07-akeeb).
 #
 # ### Verdicts at a glance
 
@@ -944,10 +944,10 @@ for name in (:P1, :P4, :P5, :P6)
 end
 # This build's videos are below. The full run's are release assets (the same seeds and
 # rendering):
-# [P1](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4),
-# [P4](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4),
-# [P5](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4),
-# [P6](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4).
+# [P1](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4),
+# [P4](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4),
+# [P5](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4),
+# [P6](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4).
 #
 # ```@raw html
 # <video src="../10_akeeb_P1.mp4" controls autoplay loop muted playsinline width="640"></video>

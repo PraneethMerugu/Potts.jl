@@ -1,6 +1,6 @@
 # [Tutorial 2: fields and chemotaxis](@id tutorial-chemotaxis)
 
-This tutorial adds a chemical that cells sense and secrete. In Potts.jl a chemical is a
+This tutorial adds a chemical that cells sense and secrete. In PottsDynamics.jl a chemical is a
 **field**: a value at every site that obeys a partial differential equation. You write the
 equation as a ModelingToolkit `PDESystem` and couple it into the model. You will learn:
 
@@ -13,9 +13,9 @@ equation as a ModelingToolkit `PDESystem` and couple it into the model. You will
 The models on this page are generic teaching models, not published ones.
 
 ```@example chemo
-using Potts, CairoMakie
-using Potts.Layouts
-using Potts.Fields
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
+using PottsDynamics.Fields
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -30,7 +30,7 @@ periodic in y:
 \frac{\partial c}{\partial t} = D_c \nabla^2 c + s\,[x > 75] - k c
 ```
 
-First write the field equation as a `PDESystem`. `using Potts.Fields` brings the names
+First write the field equation as a `PDESystem`. `using PottsDynamics.Fields` brings the names
 for it: `t` is the time of the model, and `x` and `y` are the coordinates of the lattice:
 
 ```@example chemo
@@ -84,7 +84,7 @@ New pieces:
 
 !!! note "Two sets of `@parameters` and `@variables`"
     The `@parameters` and `@variables` lines outside `@potts_model` are ModelingToolkit's
-    macros, which `using Potts.Fields` brings in. They make the symbolic names of the
+    macros, which `using PottsDynamics.Fields` brings in. They make the symbolic names of the
     `PDESystem`: `@parameters Dc = 1.0` binds the Julia name `Dc` to a parameter with the
     default 1.0, and `@variables c(..)` declares a function of time and space. The
     `@parameters` and `@variables` sections inside `@potts_model` are Potts syntax. They
@@ -198,7 +198,7 @@ Print the model to see what `Chemotaxis(c; strength = χ)` expands to. In a scri
 gradient
 ```
 
-The printout is Potts's internal form of the model. `LatticePDE.value_at(c(t), target(t))` is
+The printout is PottsDynamics's internal form of the model. `LatticePDE.value_at(c(t), target(t))` is
 the field at the target site, and `LatticePDE.value_at(J, kind(t), neighbor_kind(t))` is the
 table entry. In the notation of `@potts_model` the drive line reads
 `copy => ifelse(new != 0, -χ * (c[target] - c[source]), 0.0)`. Here is the same model
@@ -255,7 +255,7 @@ secretion = PDESystem([Dt(C) ~ Dc * laplacian(C) + s * secreting(t, x, y) - k * 
 nothing # hide
 ```
 
-`@fields` binds the input to an expression of the cells, `secreting => kind == cell`. Potts
+`@fields` binds the input to an expression of the cells, `secreting => kind == cell`. PottsDynamics
 fills it at every site once per MCS, before the field steps:
 
 ```@example chemo

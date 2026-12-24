@@ -1,4 +1,4 @@
-# Entity-local initialization (`@initialization_equations`, `Potts.initialization_system`),
+# Entity-local initialization (`@initialization_equations`, `PottsDynamics.initialization_system`),
 # beside the acceptance file lib/PottsModels/test/acceptance/initialization_tests.jl: the
 # `kind` built-in, parameter expressions as fixed values, vector components with guesses,
 # `D(m)` of a model ODE, `extend`, `Float32` problems, algebraic model variables from the
@@ -6,10 +6,10 @@
 # implementer.
 
 @testsetup module InitializationSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-const INI_M = Potts.ModelingToolkitBase
+const INI_M = PottsDynamics.ModelingToolkitBase
 
 ini_sigma() = (s = zeros(Int32, 12, 8); s[3:6, 3:6] .= 1; s[7:10, 3:5] .= 2; s)
 # volumes 16, 12
@@ -17,7 +17,7 @@ ini_op(extra...; kinds = [1, 1]) = Any[ownership => ini_sigma(), kind => kinds, 
 
 ini_u0(prob, n) = Vector{Float64}(Array(getproperty(prob.u0.cell, n)))
 
-ini_names(xs) = Set{Symbol}(Potts.SymbolicIndexingInterface.getname(x) for x in xs)
+ini_names(xs) = Set{Symbol}(PottsDynamics.SymbolicIndexingInterface.getname(x) for x in xs)
 
 function ini_error(f, words...)
     return try
@@ -37,7 +37,7 @@ function ini_compile_error(f, words...)
         false
     catch err
         e = err isa LoadError ? err.error : err
-        ok = e isa Potts.PottsCompileError &&
+        ok = e isa PottsDynamics.PottsCompileError &&
             (isempty(words) || occursin(first(words), sprint(showerror, e)))
         ok || @info "initialization: expected a PottsCompileError" exception = e
         ok
@@ -398,7 +398,7 @@ end
         )
         @test ini_u0(prob2, :y) ≈ [10 + 16 + 2.0, 20 + 12 + 2.0] rtol = 1.0e-12
         # the template: guesses from the vector's metadata, `w` fixed at its written value
-        s = Potts.initialization_system(mtkcompile(IniKinds(; name = :k)), :cell)
+        s = PottsDynamics.initialization_system(mtkcompile(IniKinds(; name = :k)), :cell)
         @test issubset(Set([:y, :w, :p_1, :p_2]), ini_names(INI_M.unknowns(s)))
         @test :c0 in ini_names(INI_M.parameters(s))
         @test length(INI_M.initialization_equations(s)) == 3
@@ -417,10 +417,10 @@ end
 ] begin
     @testset "initialization: D(m) of a model ODE" begin
         c = mtkcompile(IniModelODE(; name = :m))
-        sm = Potts.initialization_system(c, :model)
+        sm = PottsDynamics.initialization_system(c, :model)
         @test :m in ini_names(INI_M.unknowns(sm)) &&
             issubset(Set([:ka, :kb]), ini_names(INI_M.parameters(sm)))
-        sc = Potts.initialization_system(c, :cell)
+        sc = PottsDynamics.initialization_system(c, :cell)
         @test ini_names(INI_M.unknowns(sc)) == Set([:z])
         prob = PottsProblem(c, ini_op(), (0, 3))
         @test only(Array(prob.u0.model.m)) ≈ 4.0 rtol = 1.0e-12                    # ka / kb
@@ -439,7 +439,7 @@ end
 ] begin
     @testset "initialization: extend keeps the base's equations" begin
         sys = IniExt(; name = :e)
-        @test length(INI_M.initialization_equations(Potts.inner(sys))) == 2
+        @test length(INI_M.initialization_equations(PottsDynamics.inner(sys))) == 2
         @test occursin("initialization", sprint(show, MIME"text/plain"(), sys))
         prob = PottsProblem(sys, ini_op(), (0, 1))
         @test ini_u0(prob, :Vt) == 2 .* INI_VOL
@@ -682,7 +682,7 @@ end
                 )
             ), :kv
         ) == [48.0, 12.0]
-        s = Potts.initialization_system(mtkcompile(IniTable(; name = :t)), :cell)
+        s = PottsDynamics.initialization_system(mtkcompile(IniTable(; name = :t)), :cell)
         @test :g_kind in ini_names(INI_M.parameters(s))
         @test ini_compile_error(
             () -> mtkcompile(IniTable(; name = :t, fixed = true)),
@@ -698,8 +698,8 @@ end
 ] begin
     @testset "initialization: no value written changes nothing else" begin
         a, b = IniBare(; name = :n), IniZero(; name = :n)
-        @test !Potts._written(only(Potts.declared_variables(a))) &&
-            Potts._written(only(Potts.declared_variables(b)))
+        @test !PottsDynamics._written(only(PottsDynamics.declared_variables(a))) &&
+            PottsDynamics._written(only(PottsDynamics.declared_variables(b)))
         function strip_expr(x)
             if x isa Expr
                 return Base.remove_linenums!(deepcopy(x))
@@ -716,11 +716,11 @@ end
         @test pa.f.fingerprint == pb.f.fingerprint
         @test ini_u0(pa, :x) == ini_u0(pb, :x) == [0.0, 0.0]
         @test isempty(getfield(mtkcompile(a), :initialization)) &&
-            Potts.initialization_system(mtkcompile(a), :cell) === nothing
+            PottsDynamics.initialization_system(mtkcompile(a), :cell) === nothing
         # control: the detector sees a written value
-        @test Potts._written(
-            Potts.variable(
-                only(Potts.Symbolics.@variables q(Potts.t)), :cell;
+        @test PottsDynamics._written(
+            PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q(PottsDynamics.t)), :cell;
                 default = 1.0
             )
         )
@@ -730,7 +730,7 @@ end
 @testitem "initialization: SciML's initializealg" setup = [InitializationSetup] tags = [
     :potts, :initialization,
 ] begin
-    SB = Potts.SciMLBase
+    SB = PottsDynamics.SciMLBase
     sys = IniKinds(; name = :k)
     op = ini_op(; kinds = [:A, :B])
     solved = [10 + 16 + 6.0, 20 + 12 + 6.0]
@@ -743,7 +743,7 @@ end
         op,
         (0, 1);
         initializealg = SB.OverrideInit(;
-            nlsolve = Potts.SimpleNonlinearSolve.SimpleNewtonRaphson()
+            nlsolve = PottsDynamics.SimpleNonlinearSolve.SimpleNewtonRaphson()
         )
     )
     @test ini_u0(newton, :p_1) ≈ sqrt.(INI_VOL) rtol = 1.0e-9
@@ -755,7 +755,7 @@ end
         op,
         (0, 1);
         initializealg = SB.OverrideInit(;
-            nlsolve = Potts.SimpleNonlinearSolve.SimpleBroyden()
+            nlsolve = PottsDynamics.SimpleNonlinearSolve.SimpleBroyden()
         )
     )
     @test ini_u0(broyden, :p_1) .^ 2 ≈ INI_VOL rtol = 1.0e-9
@@ -778,35 +778,35 @@ end
     # `NoInit()` keeps the declared values, also on `remake`; `CheckInit()` checks them
     none = PottsProblem(sys, op, (0, 1); initializealg = SB.NoInit())
     @test ini_u0(none, :y) == [0.0, 0.0]
-    @test ini_u0(Potts.SciMLBase.remake(none; u0 = op), :y) == [0.0, 0.0]
+    @test ini_u0(PottsDynamics.SciMLBase.remake(none; u0 = op), :y) == [0.0, 0.0]
     # `remake` keeps the problem's `initializealg` when it replaces the solve keywords, and
     # takes a new one with `u0`
-    again = Potts.SciMLBase.remake(none; kwargs = (; saveat = 1))
+    again = PottsDynamics.SciMLBase.remake(none; kwargs = (; saveat = 1))
     @test again.kwargs.initializealg === SB.NoInit() &&
-        ini_u0(Potts.SciMLBase.remake(again; u0 = op), :y) == [0.0, 0.0]
-    @test ini_u0(Potts.SciMLBase.remake(base; u0 = op, initializealg = SB.NoInit()), :y) ==
+        ini_u0(PottsDynamics.SciMLBase.remake(again; u0 = op), :y) == [0.0, 0.0]
+    @test ini_u0(PottsDynamics.SciMLBase.remake(base; u0 = op, initializealg = SB.NoInit()), :y) ==
         [0.0, 0.0]
     @test ini_u0(
-        Potts.SciMLBase.remake(none; u0 = op, initializealg = SB.OverrideInit()),
+        PottsDynamics.SciMLBase.remake(none; u0 = op, initializealg = SB.OverrideInit()),
         :y
     ) ≈
         solved rtol = 1.0e-12
     # `initializealg = nothing` is stored as the constructor stores it: not at all
-    reset = Potts.SciMLBase.remake(none; u0 = op, initializealg = nothing)
+    reset = PottsDynamics.SciMLBase.remake(none; u0 = op, initializealg = nothing)
     @test !haskey(reset.kwargs, :initializealg)
     @test ini_u0(reset, :y) ≈ solved rtol = 1.0e-12
     # a new algorithm needs a new `u0`; an unknown one is refused whenever it is given
-    @test_throws ArgumentError Potts.SciMLBase.remake(base; initializealg = SB.NoInit())
-    @test_throws ArgumentError Potts.SciMLBase.remake(
+    @test_throws ArgumentError PottsDynamics.SciMLBase.remake(base; initializealg = SB.NoInit())
+    @test_throws ArgumentError PottsDynamics.SciMLBase.remake(
         base; kwargs = (;
             initializealg = SB.NoInit(),
         )
     )
-    @test_throws ArgumentError Potts.SciMLBase.remake(
+    @test_throws ArgumentError PottsDynamics.SciMLBase.remake(
         base; u0 = op,
         initializealg = :newton
     )
-    @test Potts.SciMLBase.remake(none; initializealg = SB.NoInit()).kwargs.initializealg ===
+    @test PottsDynamics.SciMLBase.remake(none; initializealg = SB.NoInit()).kwargs.initializealg ===
         SB.NoInit()
     # at `init`/`solve`: the problem's own or `NoInit()` change nothing
     @test init(base, SequentialCPM(); initializealg = SB.NoInit()).t == 0

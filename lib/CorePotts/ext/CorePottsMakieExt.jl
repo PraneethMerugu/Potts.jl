@@ -1055,7 +1055,7 @@ Makie.@recipe ContactMap (source::Union{Source, StateOf},) begin
 end
 
 # The boundary length between kinds `a - 1` and `b - 1`, a symmetric matrix. A bond is an
-# unordered pair of neighbor sites with different owners, as in `Potts.boundary_lengths`.
+# unordered pair of neighbor sites with different owners, as in `PottsDynamics.boundary_lengths`.
 function _contact_lengths(shot::Shot, normalize::Bool)
     prob = shot.prob
     prob === nothing && throw(

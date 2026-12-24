@@ -48,7 +48,7 @@ variant [`OpenVTGrowingMonolayer`](@ref).
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> OpenVTReferenceMonolayer(; name = :colony, lattice = (100, 100), β = 0.9) isa
            PottsSystem
@@ -122,7 +122,7 @@ even lattice and 45 on an odd one.
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> even = openvt_reference_state(; lattice = (20, 20))[1].second;
 
@@ -175,7 +175,7 @@ Throws an `ArgumentError` when the state is not 2D.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 o = PottsModels.openvt_snapshot(sol.u[end])
 o.f    # the free-surface fraction of each live cell
 ```
@@ -184,7 +184,7 @@ See also [`openvt_frame`](@ref PottsModels.openvt_frame), [`write_openvt`](@ref)
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_snapshot(u; area0 = 50.0, center = (size(u.ownership) .+ 1) ./ 2)
     σ = Array(u.ownership)
@@ -265,7 +265,7 @@ neighbor count.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 frame = PottsModels.openvt_frame(sol.u[end]; beta = 0.9, gamma = 0.0)
 write_openvt("frame.txt", :O1, frame)
 ```
@@ -274,7 +274,7 @@ See also [`openvt_snapshot`](@ref PottsModels.openvt_snapshot), [`write_openvt`]
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_frame(
         u; beta::Real, gamma::Real, area0 = 50.0, center = (size(u.ownership) .+ 1) ./ 2
@@ -348,7 +348,7 @@ See also [`edge_guard`](@ref PottsModels.edge_guard).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function stop_at_cells(n::Integer; every::Integer = 1)
     every >= 1 || throw(ArgumentError("stop_at_cells: `every` must be ≥ 1, got $every"))
@@ -391,7 +391,7 @@ See also [`stop_at_cells`](@ref PottsModels.stop_at_cells).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function edge_guard(margin::Integer; terminate::Bool = false, every::Integer = 1)
     every >= 1 || throw(ArgumentError("edge_guard: `every` must be ≥ 1, got $every"))

@@ -1,6 +1,6 @@
 # [Tutorial 6: links between cells](@id tutorial-links)
 
-Potts.jl ties cells together with **links** of a named **relationship**. Such ties
+PottsDynamics.jl ties cells together with **links** of a named **relationship**. Such ties
 include junctions in an epithelium, tethers between a leader and its followers, and springs
 in a mechanical model. You will learn:
 
@@ -11,8 +11,8 @@ in a mechanical model. You will learn:
 The models on this page are generic teaching models.
 
 ```@example links
-using Potts, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -80,7 +80,7 @@ The links live in the per-cell state. Three functions read them:
 
 
 ```@example links
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 store = CorePotts.link_store(sol.u[end].cell, :bond)
 [CorePotts.linked(store, i, i + 1) for i in 1:(n - 1)]
 ```

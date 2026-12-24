@@ -5,7 +5,7 @@
 # §3.2 and §3.3.
 #
 # Both arms use the layout `akeeb_state(; seed = s)` and the run seed `s`. Arm O passes the
-# old clocks in the operating point (`Potts.layer_rng(s, :clock)`, the recipe of
+# old clocks in the operating point (`PottsDynamics.layer_rng(s, :clock)`, the recipe of
 # `akeeb_state` at main 4f70d6b94); a column given in the operating point is not drawn.
 # Arm N leaves the clocks to the default. The arms differ only in the clock source.
 #
@@ -28,7 +28,7 @@
 # Outputs next to this file: runs.tsv (one row per run; the run resumes from it) and
 # results.toml (statistics and provenance).
 
-using Potts, PottsModels, TOML, Dates
+using PottsDynamics, PottsModels, TOML, Dates
 using Printf: @sprintf
 
 include(
@@ -51,7 +51,7 @@ const DELTA_DIV = 6.0
 
 # the old clock recipe (akeeb_state at main 4f70d6b94)
 function old_clocks(kinds, pp, seed)
-    rng = Potts.layer_rng(seed, :clock)
+    rng = PottsDynamics.layer_rng(seed, :clock)
     return [
         k === :leader || rand(rng) > pp ? -1.0 : Float64(rand(rng, 0:74)) for k in kinds
     ]

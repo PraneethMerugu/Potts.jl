@@ -34,7 +34,7 @@ against time. The manuscript's parameter set is
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> OpenVTGrowingMonolayer(; name = :colony, lattice = (100, 100)) isa PottsSystem
 true
@@ -86,7 +86,7 @@ The square has side `round(Int, √area0)`.
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> σ = openvt_monolayer_state(; lattice = (20, 20))[1].second;
 

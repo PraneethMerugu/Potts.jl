@@ -22,8 +22,8 @@
         end
         @test count(
             ==(:s), [
-                Potts.info(p).name
-                    for p in Potts.declared_parameters(CeNamed(; name = :m))
+                PottsDynamics.info(p).name
+                    for p in PottsDynamics.declared_parameters(CeNamed(; name = :m))
             ]
         ) == 1
         # a name that is neither a field nor a parameter: the refusal lists both
@@ -62,7 +62,7 @@ end
                     for (di, dj) in ((1, 0), (-1, 0), (0, 1), (0, -1))
             ) for i in axes(σ, 1), j in axes(σ, 2)
         ]
-        fi = Potts.field_inputs(PottsProblem(CeAny(; name = :m), op, (0, 1)))[:a]
+        fi = PottsDynamics.field_inputs(PottsProblem(CeAny(; name = :m), op, (0, 1)))[:a]
         # cells' edges and their medium rims
         @test fi == nb && count(nb) > 32
         function hand(σ, kind)
@@ -82,21 +82,21 @@ end
         # (measured 4.4e-16, 2026-11-10: one rounding)
         @test n == 12 && err <= 1.0e-14 || (println("CeAny: $err"); false)
         host = CpHost(; name = :m)
-        k, vol = Potts.kind, Potts.value_at(Potts.B.volume, Potts.B.owner)
+        k, vol = PottsDynamics.kind, PottsDynamics.value_at(PottsDynamics.B.volume, PottsDynamics.B.owner)
         # the other truth-valued forms couple; a numeric one is refused
         for b in (
                 (k == 1) & (vol > 3.0), (k == 1) | (k == 0), !(k == 1),
-                Potts.LatticePDE.ismember(
+                PottsDynamics.LatticePDE.ismember(
                     k, (
                         0, 1,
                     )
                 ),
             )
-            @test Potts.couple(host, CeS.named(); inputs = [CeS.a => b]) isa
-                Potts.PottsSystem
+            @test PottsDynamics.couple(host, CeS.named(); inputs = [CeS.a => b]) isa
+                PottsDynamics.PottsSystem
         end
         for b in (vol, k, vol + 1.0)
-            e = cp_msg(() -> Potts.couple(host, CeS.named(); inputs = [CeS.a => b]))
+            e = cp_msg(() -> PottsDynamics.couple(host, CeS.named(); inputs = [CeS.a => b]))
             @test occursin("the input `a` is a `Bool`", e) &&
                 occursin("is not a truth value", e) || (println(e); false)
         end
@@ -124,7 +124,7 @@ end
         op = [ownership => zeros(Int32, 12, 12), kind => Symbol[]]
         for m in (
                 CeNoLap(; name = :m),
-                Potts.couple(CeNoLapHost(; name = :m), CeB.nolap()),
+                PottsDynamics.couple(CeNoLapHost(; name = :m), CeB.nolap()),
             )
             e = cp_compile_msg(() -> PottsProblem(m, op, (0, 1)))
             @test !startswith(e, "wrong exception") && occursin("faced", e) ||

@@ -14,12 +14,12 @@
 # a `transfer` prefix so that this file can share a session with the acceptance file.
 
 @testsetup module TransferCountsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Test, Potts
+using Test, PottsDynamics
 
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 transfer_counts(s) = (s.syncs, s.transfers, s.transfer_bytes)
 

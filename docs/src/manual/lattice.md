@@ -23,8 +23,8 @@ A closed boundary has no copies across it; fields have zero flux there. Sites ou
 `domain` belong to no cell and act as a closed boundary for copies and fields.
 
 ```@example lattice
-using Potts, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 
 @potts_model InADisk begin

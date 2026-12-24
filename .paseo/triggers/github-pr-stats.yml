@@ -5,7 +5,7 @@ enabled: true
     connection: praneethmerugu-github
     filters:
       label: stats:review
-      repo: PraneethMerugu/Potts.jl
+      repo: PraneethMerugu/PottsDynamics.jl
       from_users:
         - PraneethMerugu
 inputs:
@@ -82,7 +82,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - PraneethMerugu/Potts.jl
+      - PraneethMerugu/PottsDynamics.jl
     permissions:
       contents: read
       issues: write

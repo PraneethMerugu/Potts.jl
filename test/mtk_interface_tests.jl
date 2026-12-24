@@ -2,9 +2,9 @@
 # SymbolicIndexingInterface getters built from a model work on what it solves to.
 
 @testsetup module MTKInterfaceSetup
-using Test, Potts, PottsModels
-using Potts.ModelingToolkitBase: ModelingToolkitBase, System, @variables, @parameters
-using Potts.SymbolicIndexingInterface: SymbolicIndexingInterface as SII
+using Test, PottsDynamics, PottsModels
+using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase, System, @variables, @parameters
+using PottsDynamics.SymbolicIndexingInterface: SymbolicIndexingInterface as SII
 include(joinpath(@__DIR__, "shared", "qa_common.jl"))
 
 const M = ModelingToolkitBase
@@ -12,14 +12,14 @@ const M = ModelingToolkitBase
 """A plain MTK `System`: the reference the Potts models are compared with."""
 function decay_system(; name)
     @parameters k = 0.5
-    @variables y(Potts.t) = 1.0
-    return System([Potts.D(y) ~ -k * y], Potts.t; name)
+    @variables y(PottsDynamics.t) = 1.0
+    return System([PottsDynamics.D(y) ~ -k * y], PottsDynamics.t; name)
 end
 
 """An MTK `System` that a model composes as a component."""
 function clock_system(; name = :clock)
-    @variables z(Potts.t) = 0.0
-    return System([Potts.D(z) ~ 1.0], Potts.t; name)
+    @variables z(PottsDynamics.t) = 0.0
+    return System([PottsDynamics.D(z) ~ 1.0], PottsDynamics.t; name)
 end
 
 """A model whose quantities are named like the fields a compiled model holds."""
@@ -99,10 +99,10 @@ end
     :potts, :mtk_interface,
 ] begin
     gg = GranerGlazier(; name = :gg)
-    @test M.independent_variable(gg) === Potts.t ||
-        isequal(M.independent_variable(gg), Potts.t)
+    @test M.independent_variable(gg) === PottsDynamics.t ||
+        isequal(M.independent_variable(gg), PottsDynamics.t)
     @test M.iscomplete(gg) && !M.does_namespacing(gg) && M.complete(gg) === gg
-    @test isequal(M.get_iv(gg), Potts.t)
+    @test isequal(M.get_iv(gg), PottsDynamics.t)
     err = try
         M.complete(gg; split = false)
     catch e
@@ -111,9 +111,9 @@ end
     @test err isa ArgumentError
     # the metadata is the inner System's: the sweep is there, and a value set stays through
     # mtkcompile
-    @test M.getmetadata(gg, Potts.PottsSweepSpec, nothing) isa Potts.PottsSweepSpec
+    @test M.getmetadata(gg, PottsDynamics.PottsSweepSpec, nothing) isa PottsDynamics.PottsSweepSpec
     tagged = M.setmetadata(gg, MTKInterfaceKey, :tagged)
-    @test M.getmetadata(Potts.inner(tagged), MTKInterfaceKey, nothing) === :tagged
+    @test M.getmetadata(PottsDynamics.inner(tagged), MTKInterfaceKey, nothing) === :tagged
     @test M.getmetadata(mtkcompile(tagged), MTKInterfaceKey, nothing) === :tagged
     # `gg` is unchanged
     @test M.getmetadata(gg, MTKInterfaceKey, nothing) === nothing
@@ -121,7 +121,7 @@ end
     σ, kinds = graner_glazier_state()
     op = [ownership => σ, kind => kinds]
     renamed = M.rename(gg, :other)
-    @test nameof(Potts.inner(renamed)) === :other
+    @test nameof(PottsDynamics.inner(renamed)) === :other
     @test PottsProblem(renamed, op, (0, 1)).f.fingerprint ==
         PottsProblem(gg, op, (0, 1)).f.fingerprint
     # compose takes an MTK System as it is; a Potts model inside a plain System is refused
@@ -131,7 +131,7 @@ end
     @test_throws ArgumentError compose(clock_system(), gg)
     @test_throws ArgumentError compose(clock_system(), [decay_system(; name = :decay), gg])
     @test_throws ArgumentError M.System(
-        M.Equation[], Potts.t; name = :outer,
+        M.Equation[], PottsDynamics.t; name = :outer,
         systems = [gg]
     )
     @test_throws ArgumentError compose(gg, [1.0])
@@ -147,8 +147,8 @@ end
     @test c isa CompiledPottsSystem && c isa M.AbstractSystem && M.iscomplete(c)
     @test isequal(M.parameters(c), M.parameters(gg)) && isequal(c.λ, gg.λ)
     @test mtkcompile(c) === c
-    @test isequal(M.get_iv(c), Potts.t) && Potts.inner(c) isa M.System &&
-        nameof(Potts.inner(c)) === :gg
+    @test isequal(M.get_iv(c), PottsDynamics.t) && PottsDynamics.inner(c) isa M.System &&
+        nameof(PottsDynamics.inner(c)) === :gg
     # a compiled model is read-only: operations that build a new system name the model route
     for op in (
             () -> M.rename(c, :other), () -> compose(c, [clock_system()]),
@@ -165,7 +165,7 @@ end
     @test err isa ArgumentError
     # a compiled model is no ODE system either
     @test_throws ArgumentError M.ODEProblem(c, [], (0.0, 1.0))
-    @test_throws ArgumentError Potts.SciMLBase.NonlinearProblem(c, [])
+    @test_throws ArgumentError PottsDynamics.SciMLBase.NonlinearProblem(c, [])
 end
 
 @testitem "getters and setters built from a model work on its problem, integrator and \
@@ -183,11 +183,11 @@ end
         @test getT(prob) == prob.ps[gg.T] == SII.getp(prob, gg.T)(prob)
         @test getT(integ) == integ.ps[gg.T]
         @test getT(sol) == sol.ps[gg.T]
-        getvol = SII.getu(sys, Potts.B.volume)
-        @test getvol(prob) == SII.getu(prob, Potts.B.volume)(prob)
-        @test getvol(integ) == SII.getu(integ, Potts.B.volume)(integ)
-        @test getvol(sol) == sol[Potts.B.volume]
-        @test getvol(sol, 1) == sol[Potts.B.volume][1]
+        getvol = SII.getu(sys, PottsDynamics.B.volume)
+        @test getvol(prob) == SII.getu(prob, PottsDynamics.B.volume)(prob)
+        @test getvol(integ) == SII.getu(integ, PottsDynamics.B.volume)(integ)
+        @test getvol(sol) == sol[PottsDynamics.B.volume]
+        @test getvol(sol, 1) == sol[PottsDynamics.B.volume][1]
     end
     # a setter built from the model writes the integrator's parameters, and only those
     SII.setp(gg, gg.T)(integ, 7.0)
@@ -199,7 +199,7 @@ end
 ] tags = [
     :potts, :mtk_interface,
 ] begin
-    value(x) = Potts.SymbolicUtils.unwrap_const(x)
+    value(x) = PottsDynamics.SymbolicUtils.unwrap_const(x)
     gg = GranerGlazier(; name = :gg, λ = 3.0)
     @test value(M.initial_conditions(gg)[M.unwrap(gg.λ)]) == 3.0
     @test SII.default_values(gg)[M.unwrap(gg.λ)] == 3.0
@@ -229,7 +229,7 @@ end
     σ[3:5, 3:5] .= 1
     prob = PottsProblem(c, [ownership => σ, kind => [:host]], (0, 2))
     @test prob.ps[c.sys] == 2.0 && prob.ps[c.footprint] == 3.0
-    @test solve(prob, SequentialCPM()).retcode == Potts.SciMLBase.ReturnCode.Success
+    @test solve(prob, SequentialCPM()).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
 end
 
 @testitem "`@description` and `@metadata` set MTK's description and metadata" setup = [
@@ -247,7 +247,7 @@ end
     σ = zeros(Int32, 8, 8)
     σ[3:5, 3:5] .= 1
     prob = PottsProblem(m, [ownership => σ, kind => [:host]], (0, 2))
-    @test solve(prob, SequentialCPM()).retcode == Potts.SciMLBase.ReturnCode.Success
+    @test solve(prob, SequentialCPM()).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
     @test_throws ArgumentError macroexpand(
         @__MODULE__, :(
             @potts_model BadDescription begin
@@ -286,7 +286,7 @@ end
 ] tags = [
     :potts, :mtk_interface,
 ] begin
-    J = Potts.JumpProcesses.JumpProblem
+    J = PottsDynamics.JumpProcesses.JumpProblem
     m = DescribedModel(; name = :m)
     σ = zeros(Int32, 8, 8)
     for sys in (m, mtkcompile(m))

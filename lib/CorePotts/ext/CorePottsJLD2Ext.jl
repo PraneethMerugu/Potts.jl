@@ -12,6 +12,7 @@ module CorePottsJLD2Ext
 using CorePotts: CorePotts, FrameFile
 using JLD2: JLD2
 
+# in every segment on disk: kept from before the package was renamed (D-411)
 const FORMAT = "Potts.jl frames 1"
 
 segment_name(n::Integer) = string("frames-", lpad(n, 6, '0'), ".jld2")

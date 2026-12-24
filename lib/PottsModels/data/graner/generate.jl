@@ -11,7 +11,7 @@
 # 3. each cell dark or light with probability ½ (separately seeded).
 #
 #     julia --project=lib/PottsModels/test lib/PottsModels/data/graner/generate.jl [outdir]
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using DelimitedFiles: writedlm
 using Random: MersenneTwister, shuffle!
 

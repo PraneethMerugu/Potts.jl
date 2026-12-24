@@ -2,16 +2,16 @@
 # include-into-Main suite).
 
 @testsetup module ImplicitSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 using StableRNGs: StableRNG
 using ForwardDiff: ForwardDiff
 
-const FIP = Potts.LatticeFields.Problems
-const FiRC = Potts.SciMLBase.ReturnCode
-using Potts.LatticeFields.IR: fieldid
+const FIP = PottsDynamics.LatticeFields.Problems
+const FiRC = PottsDynamics.SciMLBase.ReturnCode
+using PottsDynamics.LatticeFields.IR: fieldid
 
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
@@ -734,13 +734,13 @@ function fi_runA(M, op, k; field_solver = BackwardEuler(), kw...)
 end
 
 function fi_runB(M, dims, k; u0, inputs = [:kind => fi_kin(dims)], alg = BackwardEuler())
-    bp = Potts.LatticePDE.discretize(
-        Potts.fields(M(; name = :f)),
-        Potts.LatticePDE.LatticeDiscretization(Potts.LatticePDE.Grid(dims); T = Float64);
+    bp = PottsDynamics.LatticePDE.discretize(
+        PottsDynamics.fields(M(; name = :f)),
+        PottsDynamics.LatticePDE.LatticeDiscretization(PottsDynamics.LatticePDE.Grid(dims); T = Float64);
         u0, tspan = (0, k), inputs
     )
     return (s -> [s[:c, i] for i in 2:length(s.t)])(
-        Potts.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
+        PottsDynamics.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
     )
 end
 
@@ -863,10 +863,10 @@ function fc_runA(M, k, names; kw...)
 end
 
 function fc_runB(M, k, names; alg, kw...)
-    bp = Potts.LatticePDE.discretize(
-        Potts.fields(M(; name = :f)),
-        Potts.LatticePDE.LatticeDiscretization(
-            Potts.LatticePDE.Grid((12, 10));
+    bp = PottsDynamics.LatticePDE.discretize(
+        PottsDynamics.fields(M(; name = :f)),
+        PottsDynamics.LatticePDE.LatticeDiscretization(
+            PottsDynamics.LatticePDE.Grid((12, 10));
             T = Float64
         );
         u0 = [n => zeros(12, 10) for n in names], tspan = (0, k), inputs = [
@@ -874,7 +874,7 @@ function fc_runB(M, k, names; alg, kw...)
                 fi_kin((12, 10)),
         ], kw...
     )
-    s = Potts.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
+    s = PottsDynamics.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
     return [[s[n, i] for n in names] for i in 2:(k + 1)], s
 end
 

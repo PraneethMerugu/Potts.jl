@@ -72,9 +72,9 @@
 
 @testsetup module LaunchFusionSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
-using Potts.CorePotts.KernelAbstractions: @kernel, @index
+using PottsDynamics.CorePotts.KernelAbstractions: @kernel, @index
 const ON_DEVICE = PottsDevices.on_device()
 counts(s) = (s.syncs, s.transfers, s.transfer_bytes)
 lifecycle_total(s) = sum(f -> getfield(s.lifecycle, f), fieldnames(typeof(s.lifecycle)))
@@ -197,7 +197,7 @@ function field_oracle(T, N, nmcs)
     end
     return reshape(c, FDIMS)
 end
-# CopyPhase fixture (Potts level): a cell ODE that reads the other cell's unknown is Jacobi,
+# CopyPhase fixture (PottsDynamics level): a cell ODE that reads the other cell's unknown is Jacobi,
 # so the generated code writes the scratch `y__ode` and publishes it with a `CopyPhase`
 # (`cell_ode_jacobi_tests.jl`). k = 1, one explicit-Euler step per MCS: y₁ ← y₂ and y₂ ← y₁
 # exactly. Both cells sit at their target volume with T ≈ 0, so σ does not matter.

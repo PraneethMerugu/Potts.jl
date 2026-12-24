@@ -1,4 +1,4 @@
-# The canonical lowering (moved from Potts `lower.jl`): an MTK term becomes IR nodes
+# The canonical lowering (moved from PottsDynamics `lower.jl`): an MTK term becomes IR nodes
 # in a `KernelBuilder`. Order independence (D-107) comes from the builder: every node is
 # interned and the operands of a commutative op are sorted structurally, so Symbolics' hash
 # order of a sum's operands never reaches the IR. Literals stay Float64 in the IR and are
@@ -21,7 +21,7 @@ Everything a lowering needs. `fields` maps a dependent variable's operation to i
 (one per component) and lanes; `params` a scalar parameter to its slot; `tables` an array
 parameter to its table id; `spacing` a `lattice_spacing` parameter to its axis. `offset` and
 `policy` shift every load (a coefficient evaluated at a neighbor). `map`: offset reads are
-allowed. `leaf(x, env)` may lower a term itself (CPM reads from Potts) or return `nothing`.
+allowed. `leaf(x, env)` may lower a term itself (CPM reads from PottsDynamics) or return `nothing`.
 """
 struct Env{N, B, L}
     kb::B
@@ -746,7 +746,7 @@ Whether the lattice lowering takes a call of `f` inside a term: arithmetic (`+ -
 Base's `ifelse(x > hi, hi, ifelse(x < lo, lo, x))`. A special function (`erf`) or a
 function registered with `@register_symbolic` is not taken: it has no device body in the
 IR. It is the one
-allowlist across callers: any caller that converts its own terms (`Potts`) asks it, so a
+allowlist across callers: any caller that converts its own terms (`PottsDynamics`) asks it, so a
 call lowers consistently everywhere.
 The operators (`laplacian`, `DivKGrad`, `Advect`, `Differential`), the reads (`value_at`,
 `ismember`) and the field reads are terms of their own, not calls in this sense.

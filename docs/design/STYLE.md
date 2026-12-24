@@ -27,7 +27,7 @@ are always allowed. How strictly the rules apply depends on the page tier (§1).
 
 ## 3. Sentence rules
 
-1. **Use the active voice.** "Potts.jl derives ``\Delta H``", not "``\Delta H`` is
+1. **Use the active voice.** "PottsDynamics.jl derives ``\Delta H``", not "``\Delta H`` is
    derived". The passive voice is fine when the actor does not matter ("cells are
    removed when their volume reaches 0").
 2. **At most 25 words** in a descriptive sentence. Split a long sentence at its "and",
@@ -72,7 +72,7 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 | **copy** | writing the source site's cell number into the target site | — | spin flip, index copy, flip |
 | **copy attempt** | one proposed copy and its accept or reject decision | *proposal*, for the choice of source and target only | trial, update, move |
 | **target site**, **source site** | the site that changes, and the site whose cell number is copied | — | destination, origin |
-| **neighborhood** | a set of neighbor offsets (`@neighborhoods`, `@lattice … neighborhood =`) | *relation*, only in CorePotts, where it names the resolved type (`Relation`, `CorePotts.relation(spec, lattice)`, the `relation =` keyword); known exceptions in public Potts names, to be decided in the export split: the `relations` field and keyword of `Potts.PottsPart` (`Potts.part(sys)`, the `PottsSystem` constructor) and the `relation` argument of `Potts.count_contacts(contact_partner, pred, relation)` | stencil, kernel |
+| **neighborhood** | a set of neighbor offsets (`@neighborhoods`, `@lattice … neighborhood =`) | *relation*, only in CorePotts, where it names the resolved type (`Relation`, `CorePotts.relation(spec, lattice)`, the `relation =` keyword); known exceptions in public PottsDynamics names, to be decided in the export split: the `relations` field and keyword of `PottsDynamics.PottsPart` (`PottsDynamics.part(sys)`, the `PottsSystem` constructor) and the `relation` argument of `PottsDynamics.count_contacts(contact_partner, pred, relation)` | stencil, kernel |
 | **proposal neighborhood**, **contact neighborhood** | the neighborhood for copy sources, and the neighborhood for contact energy | *copy neighborhood*, in `coming_from.md` only | — |
 | **neighbor site** | the other site of a contact pair: `neighbor(x)` reads it, `neighbor_kind` is its kind | — | neighbor cell, for a site |
 | **neighbor cell** | a cell that touches a given cell: `neighbors(r)` folds over them, `CorePotts.contact_neighbors(g, c)` lists them | — | neighbor site, for a cell |

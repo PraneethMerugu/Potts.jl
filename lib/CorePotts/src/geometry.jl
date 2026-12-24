@@ -328,7 +328,7 @@ See also [`centroid_position`](@ref), [`init_moments`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function centroid(::Type{T}, cell, l::Lattice, c) where {T}
     return _centroid(
@@ -445,7 +445,7 @@ See also [`principal_moments`](@ref), [`cell_shape`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function covariance(::Type{T}, cell, c, ::Val{N}) where {T, N}
     # bounds: c is a cell id ≤ capacity; p ≤ npairs(N) rows of m2
@@ -492,7 +492,7 @@ See also [`covariance`](@ref), [`cell_shape`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function principal_moments(C::NTuple{3, T}) where {T}
     a, b, d = C                                   # [a b; b d]
@@ -569,7 +569,7 @@ See also [`major_length`](@ref), [`covariance`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function cell_shape(::Type{T}, cell, l::Lattice{2}, c) where {T}
     C = embed_covariance(l, covariance(T, cell, c, Val(2)))
@@ -627,7 +627,7 @@ See also [`major_length_after`](@ref), [`cell_shape`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function major_length(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     # bounds: c is a cell id ≤ capacity
@@ -659,7 +659,7 @@ See also [`major_length`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function major_length_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int},
@@ -881,7 +881,7 @@ See also `CorePotts.minor_length_after`, [`major_length`](@ref), [`cell_shape`](
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function minor_length(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _minor_length(T, l, _moments(cell, c, Val(N))...)
@@ -909,7 +909,7 @@ See also [`major_length_after`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function minor_length_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
@@ -949,7 +949,7 @@ See also `CorePotts.eccentricity_after`, [`cell_shape`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function eccentricity(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _eccentricity(T, l, _moments(cell, c, Val(N))...)
@@ -966,7 +966,7 @@ The arguments are those of `CorePotts.minor_length_after`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function eccentricity_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int
@@ -1003,7 +1003,7 @@ See also `CorePotts.orientation_after`, [`cell_shape`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function orientation(::Type{T}, cell, l::Lattice{2}, c) where {T}
     return _orientation(T, l, _moments(cell, c, Val(2))...)
@@ -1020,7 +1020,7 @@ The arguments are those of `CorePotts.minor_length_after`, on a `Lattice{2}`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function orientation_after(
         ::Type{T}, cell, l::Lattice{2}, c, x::NTuple{2, Int}, s::Int
@@ -1052,7 +1052,7 @@ See also `CorePotts.polar_moment_after`, [`covariance`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function polar_moment(::Type{T}, cell, l::Lattice{N}, c) where {T, N}
     return _polar_moment(T, l, _moments(cell, c, Val(N))...)
@@ -1069,7 +1069,7 @@ The arguments are those of `CorePotts.minor_length_after`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function polar_moment_after(
         ::Type{T}, cell, l::Lattice{N}, c, x::NTuple{N, Int}, s::Int

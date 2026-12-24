@@ -208,7 +208,7 @@ jobs:
               --note="Item seconds on ubuntu-latest, CI (CPU) run $GITHUB_RUN_ID ($GITHUB_SHA)" \
               --out="weights/$1/shard_weights.toml" "${logs[@]}"
           }
-          w test 'cpu-potts-*-of-5'
+          w test 'cpu-pottsdynamics-*-of-5'
           w lib/LatticePDE/test 'cpu-latticepde-*'
           w lib/CorePotts/test 'cpu-corepotts-[0-9]*'
           w lib/PottsModels/test 'cpu-pottsmodels-*'

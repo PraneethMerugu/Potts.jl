@@ -11,7 +11,7 @@
 # ones used here.
 #
 # usage: julia -t 12 --project=lib/PottsModels/test <this file> <outdir>
-using Potts, PottsModels, Test, TOML, Dates, Serialization
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization
 using Statistics: mean
 
 const OUT = abspath(ARGS[1])

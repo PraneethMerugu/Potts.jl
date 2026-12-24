@@ -36,7 +36,7 @@ See also [`CellPhase`](@ref), [`ModelPhase`](@ref), [`Phases`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct SitePhase{F}
     f!::F
@@ -63,7 +63,7 @@ See also [`SitePhase`](@ref), [`CellReduce`](@ref), [`Phases`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct CellPhase{F}
     f!::F
@@ -146,7 +146,7 @@ See also [`CellPhase`](@ref), [`Phases`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct ModelPhase{F}
     f!::F
@@ -212,7 +212,7 @@ See also [`SitePhase`](@ref), [`Part`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct CopyPhase{D <: Part, S <: Part}
     dst::D
@@ -264,7 +264,7 @@ See also [`history_buffer`](@ref), [`history_slot`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct HistoryPush{D <: Part, S <: Part, B <: Union{Nothing, Part}}
     ring::D
@@ -372,7 +372,7 @@ See also [`HistoryPush`](@ref), [`history_buffer`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct HistoryFill{D <: Part, S <: Part, F <: Part}
     ring::D
@@ -497,7 +497,7 @@ See also [`Phases`](@ref), [`LifecyclePhase`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct SweepPhase end
 
@@ -534,7 +534,7 @@ See also [`Phases`](@ref), [`SweepPhase`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Repeat{E}
     n::Int
@@ -566,7 +566,7 @@ See also [`Phases`](@ref), [`Lifecycle`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct LifecyclePhase end
 
@@ -584,7 +584,7 @@ synchronizing: [`SitePhase`](@ref), [`CellPhase`](@ref), [`ModelPhase`](@ref),
 
 Without `mcs`, the order is `(before_mcs, SweepPhase(), after_mcs, LifecyclePhase(),
 end_mcs)`, and the positional forms mean the same. With an explicit `mcs`, the three role
-tuples name the phases for inspection only and are not run; `mcs` is what runs. Potts'
+tuples name the phases for inspection only and are not run; `mcs` is what runs. PottsDynamics'
 `@schedule` builds one. `step!` unrolls the order at compile time.
 
 # Keywords
@@ -615,7 +615,7 @@ See also [`CPMFunction`](@ref), [`SweepPhase`](@ref), [`Repeat`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Phases{B, A, E, I, M}
     before_mcs::B

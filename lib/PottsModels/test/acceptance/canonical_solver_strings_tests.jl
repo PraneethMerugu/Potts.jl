@@ -32,7 +32,7 @@
 #     For a solver, building the problem (`PottsProblem`, `remake`) throws and the message
 #     names `Adaptive` and, for a keyword, the keyword. Values within the cap keep their
 #     canonical strings (no pin moves).
-#  C. Every name Potts declares is checked for the reserved suffixes: also the name of a
+#  C. Every name PottsDynamics declares is checked for the reserved suffixes: also the name of a
 #     vector quantity, `@observed` names and component observed names. The `ArgumentError`
 #     (when the model is built or compiled) names the quantity and the suffix. Names that
 #     merely contain a suffix elsewhere are accepted.
@@ -54,13 +54,13 @@
 
 @testsetup module CanonicalSolverStringsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex
 using OrdinaryDiffEqRosenbrock: Rodas5P
 using TOML: TOML
-const solver_string_Adaptive = Potts.Adaptive
-const solver_string_RK4 = Potts.RK4
-const solver_string_EE = Potts.ExplicitEuler
+const solver_string_Adaptive = PottsDynamics.Adaptive
+const solver_string_RK4 = PottsDynamics.RK4
+const solver_string_EE = PottsDynamics.ExplicitEuler
 # ---------------------------------------------------------------------------------------
 # Fixtures. The solver definitions are one source string, evaluated here and in the
 # subprocess (part D), so both sessions build exactly the same solvers.
@@ -121,10 +121,10 @@ stable_problem(label; T = Float64) = problem(Dict(STABLE)[label]; T)
 include(joinpath(@__DIR__, "..", "shared", "main_definitions.jl"))
 define_in_main(
     @__MODULE__, :SolverStringPair, quote
-        using Potts, PottsModels, TOML
+        using PottsDynamics, PottsModels, TOML
         using OrdinaryDiffEqRosenbrock: Rodas5P
-        const solver_string_Adaptive = Potts.Adaptive
-        const solver_string_RK4 = Potts.RK4
+        const solver_string_Adaptive = PottsDynamics.Adaptive
+        const solver_string_RK4 = PottsDynamics.RK4
     end,
     DEFS, "canonical_solver_strings_definitions"
 )
@@ -142,11 +142,11 @@ function rejection(f, words...)
     end
     return "accepted silently"
 end
-adaptive_phases(prob) = count(ph -> ph isa Potts._AdaptiveODE, prob.f.phases.after_mcs)
+adaptive_phases(prob) = count(ph -> ph isa PottsDynamics._AdaptiveODE, prob.f.phases.after_mcs)
 function solver_string_var(sys, n)
     return only(
         filter(
-            x -> string(x) in (string(n), string(n, "(t)")), Potts.declared_variables(sys)
+            x -> string(x) in (string(n), string(n, "(t)")), PottsDynamics.declared_variables(sys)
         )
     )
 end
@@ -286,11 +286,11 @@ function solver_string_component(sys, comp::Symbol)
     return build(:(@components cells(A) $comp = SYSTEM[]))
 end
 function continuous(names...; observed = nothing)
-    t = Potts.t
-    xs = [only(Potts.ModelingToolkitBase.@variables $n(t) = 1.0) for n in names]
-    eqs = [Potts.D(x) ~ -0.1 * x for x in xs]
+    t = PottsDynamics.t
+    xs = [only(PottsDynamics.ModelingToolkitBase.@variables $n(t) = 1.0) for n in names]
+    eqs = [PottsDynamics.D(x) ~ -0.1 * x for x in xs]
     if observed !== nothing
-        w = only(Potts.ModelingToolkitBase.@variables $observed(t))
+        w = only(PottsDynamics.ModelingToolkitBase.@variables $observed(t))
         push!(eqs, w ~ 2 * xs[1])
     end
     return System(eqs, t; name = :comp)
@@ -309,10 +309,10 @@ function solver_string_session(dir, tag, body; other = nothing)
     ckpath = joinpath(dir, "session $tag.jls")
     write(
         script, """
-        using Potts, PottsModels, TOML
+        using PottsDynamics, PottsModels, TOML
         using OrdinaryDiffEqRosenbrock: Rodas5P
-        const solver_string_Adaptive = Potts.Adaptive
-        const solver_string_RK4 = Potts.RK4
+        const solver_string_Adaptive = PottsDynamics.Adaptive
+        const solver_string_RK4 = PottsDynamics.RK4
         """ * DEFS *
             """
             const SESSION_CLOSURE = $body
@@ -347,10 +347,10 @@ function solver_string_worker(dir)
     script = joinpath(dir, "worker.jl")
     write(
         script, """
-        using Potts, PottsModels, TOML
+        using PottsDynamics, PottsModels, TOML
         using OrdinaryDiffEqRosenbrock: Rodas5P
-        const solver_string_Adaptive = Potts.Adaptive
-        const solver_string_RK4 = Potts.RK4
+        const solver_string_Adaptive = PottsDynamics.Adaptive
+        const solver_string_RK4 = PottsDynamics.RK4
         # perturb the session: compiler-generated names now start elsewhere
         for i in 1:9
             @eval noise = (x -> x + \$i)
@@ -540,17 +540,17 @@ end
             "x__ode", "__ode"
         ) ===
             :ok
-        t = Potts.t
+        t = PottsDynamics.t
         k = ShiftIndex(t, 0)
-        Xs = Potts.ModelingToolkitBase.@variables X(t)::Bool = false X__tick(t)::Bool = true
+        Xs = PottsDynamics.ModelingToolkitBase.@variables X(t)::Bool = false X__tick(t)::Bool = true
         net = System([Xs[1](k) ~ !Xs[1](k - 1), Xs[2](k) ~ Xs[1](k - 1)], t; name = :net)
         @test rejection(() -> solver_string_component(net, :net), "X__tick", "__tick") ===
             :ok
-        yk = only(Potts.ModelingToolkitBase.@variables yk(t) = 1.0)
-        kk = only(Potts.ModelingToolkitBase.@parameters k__ode = 0.3)
+        yk = only(PottsDynamics.ModelingToolkitBase.@variables yk(t) = 1.0)
+        kk = only(PottsDynamics.ModelingToolkitBase.@parameters k__ode = 0.3)
         @test rejection(
             () -> solver_string_component(
-                System([Potts.D(yk) ~ -kk * yk], t; name = :comp),
+                System([PottsDynamics.D(yk) ~ -kk * yk], t; name = :comp),
                 :comp
             ),
             "k__ode",

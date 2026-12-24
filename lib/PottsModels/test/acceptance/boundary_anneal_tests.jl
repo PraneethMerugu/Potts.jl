@@ -1,11 +1,11 @@
 # the two measurements behind the
 # Graner–Glazier sorting analysis (spec 09 §9.0, PRE §II D1), as model-agnostic public
-# functions of Potts, documented on a manual page and used by the 09 tutorial.
+# functions of PottsDynamics, documented on a manual page and used by the 09 tutorial.
 #
 # The surface (D-139):
 #
-#   Potts.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
-#           -> AbstractDict{Tuple{Symbol, Symbol}, <:Real}                 (public in Potts)
+#   PottsDynamics.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
+#           -> AbstractDict{Tuple{Symbol, Symbol}, <:Real}                 (public in PottsDynamics)
 #       The boundary length of state `u` decomposed by kind pair. A bond is an unordered
 #       pair of sites {i, j} with j = i + o for an offset o of `relation` (a
 #       AbstractRelationSpec resolved on the problem's lattice; `nothing` = the problem's
@@ -21,8 +21,8 @@
 #           Σ_{(a, b)} J[a, b] · L[(a, b)] == total_energy(prob, u).
 #       Square, hexagonal and 3D lattices; host only.
 #
-#   Potts.anneal(prob, [u = prob.u0,] mcs; seed = 0, alg = SequentialCPM()) -> state
-#                                                                         (public in Potts)
+#   PottsDynamics.anneal(prob, [u = prob.u0,] mcs; seed = 0, alg = SequentialCPM()) -> state
+#                                                                         (public in PottsDynamics)
 #       The annealed copy of PRE p. 2134 ("we anneal the displayed data only"): a new state,
 #       `u` after `mcs` MCS of `prob`'s copy dynamics with the copy temperature 0 for every
 #       proposal, whatever the model's temperature expression. Everything else is the run's
@@ -36,7 +36,7 @@
 
 @testsetup module BoundaryAnnealSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # A lattice from a picture: rows top (y = Y) to bottom (y = 1), σ[x, y].
 function anneal_lattice(rows)
     Y = length(rows)
@@ -199,14 +199,14 @@ end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
-@testitem "boundary anneal: boundary_lengths is public in Potts" setup = [
+@testitem "boundary anneal: boundary_lengths is public in PottsDynamics" setup = [
     BoundaryAnnealSetup,
 ] tags = [
     :pottsmodels, :acceptance,
 ] begin
-    @testset "boundary anneal: boundary_lengths is public in Potts" begin
-        @test isdefined(Potts, :boundary_lengths) && Base.ispublic(Potts, :boundary_lengths)
-        @test isdefined(Potts, :anneal) && Base.ispublic(Potts, :anneal)
+    @testset "boundary anneal: boundary_lengths is public in PottsDynamics" begin
+        @test isdefined(PottsDynamics, :boundary_lengths) && Base.ispublic(PottsDynamics, :boundary_lengths)
+        @test isdefined(PottsDynamics, :anneal) && Base.ispublic(PottsDynamics, :anneal)
     end
 end
 
@@ -217,29 +217,29 @@ end
     @testset "boundary anneal: boundary_lengths, square 2D closed (hand counts, energy \
         oracle)" begin
         prob = anneal_prob(:sq_closed, ANNEAL_F1, [:A, :A, :B])
-        L = Potts.boundary_lengths(prob)
+        L = PottsDynamics.boundary_lengths(prob)
         @test L isa AbstractDict
         @test Set(keys(L)) == Set(keys(expect()))            # every pair, ordered by @kinds
         @test Dict(L) == expect(; MA = 6, MB = 7, AA = 4, AB = 3)
-        @test L == Potts.boundary_lengths(prob, prob.u0)
+        @test L == PottsDynamics.boundary_lengths(prob, prob.u0)
         # oracle: the contact energy is Σ J·L; ANNEAL_J makes it spell 0 000 003 004 007 006
         @test total_energy(prob) == 3_004_007_006
         @test anneal_energy(L) == total_energy(prob)
         # another relation than the contact one: VonNeumann(1) keeps the axial bonds only
-        @test Dict(Potts.boundary_lengths(prob; neighborhood = VonNeumann(1))) ==
+        @test Dict(PottsDynamics.boundary_lengths(prob; neighborhood = VonNeumann(1))) ==
             expect(; MA = 3, MB = 4, AA = 2, AB = 1)
         # negative control: kinds swapped (cells 1, 2 B and 3 A) move the counts to the
         # swapped keys
         swapped = anneal_prob(:sq_closed, ANNEAL_F1, [:B, :B, :A])
-        @test Dict(Potts.boundary_lengths(swapped)) ==
+        @test Dict(PottsDynamics.boundary_lengths(swapped)) ==
             expect(; MA = 7, MB = 6, BB = 4, AB = 3)
-        @test anneal_energy(Potts.boundary_lengths(swapped)) == total_energy(swapped)
+        @test anneal_energy(PottsDynamics.boundary_lengths(swapped)) == total_energy(swapped)
         # negative control: one site moved from medium to cell 3 changes the counts
         σ2 = copy(ANNEAL_F1)
         σ2[4, 1] = 3                                              # (4,1): 0 → 3
         moved = anneal_prob(:sq_closed, σ2, [:A, :A, :B])
-        @test Dict(Potts.boundary_lengths(moved)) != Dict(L)
-        @test anneal_energy(Potts.boundary_lengths(moved)) == total_energy(moved)
+        @test Dict(PottsDynamics.boundary_lengths(moved)) != Dict(L)
+        @test anneal_energy(PottsDynamics.boundary_lengths(moved)) == total_energy(moved)
     end
 end
 
@@ -252,7 +252,7 @@ end
         # F1 with Weighted(Moore(1), 1/|o|): axial bonds weigh 1, diagonal ones w =
         # Float32(1/√2)
         prob = anneal_prob(:sq_closed_w, ANNEAL_F1, [:A, :A, :B])
-        L = Potts.boundary_lengths(prob)
+        L = PottsDynamics.boundary_lengths(prob)
         w = Float64(Float32(1 / sqrt(2)))
         want = Dict(
             (:medium, :medium) => 0.0, (:medium, :A) => 3 + 3w, (:medium, :B) => 4 + 3w,
@@ -281,12 +281,12 @@ end
         kinds = [:A, :A, :B, :B]
         per = anneal_prob(:stripes_periodic, σ, kinds)
         clo = anneal_prob(:stripes_closed, σ, kinds)
-        @test Dict(Potts.boundary_lengths(per)) ==
+        @test Dict(PottsDynamics.boundary_lengths(per)) ==
             expect(; MA = 12, AA = 12, AB = 12, BB = 12, MB = 12)
-        @test Dict(Potts.boundary_lengths(clo)) ==
+        @test Dict(PottsDynamics.boundary_lengths(clo)) ==
             expect(; MA = 0, AA = 10, AB = 10, BB = 10, MB = 10)
-        @test anneal_energy(Potts.boundary_lengths(per)) == total_energy(per)
-        @test anneal_energy(Potts.boundary_lengths(clo)) == total_energy(clo)
+        @test anneal_energy(PottsDynamics.boundary_lengths(per)) == total_energy(per)
+        @test anneal_energy(PottsDynamics.boundary_lengths(clo)) == total_energy(clo)
     end
 end
 
@@ -309,12 +309,12 @@ end
         # Totals: MA 6, AB 2, MB 2.
         σ = anneal_lattice([[0, 2, 2], [1, 1, 2], [1, 0, 0]])
         hex = anneal_prob(:hex_closed, σ, [:A, :B])
-        @test Dict(Potts.boundary_lengths(hex)) == expect(; MA = 6, AB = 2, MB = 2)
-        @test anneal_energy(Potts.boundary_lengths(hex)) == total_energy(hex)
+        @test Dict(PottsDynamics.boundary_lengths(hex)) == expect(; MA = 6, AB = 2, MB = 2)
+        @test anneal_energy(PottsDynamics.boundary_lengths(hex)) == total_energy(hex)
         # negative control: the same σ on a square Moore(1) lattice adds the (1,1) diagonals
         # (2,1)-(3,2) 0-2 MB, (1,2)-(2,3) 1-2 AB, (2,2)-(3,3) 1-2 AB: MA 6, AB 4, MB 3
         sq = anneal_prob(:sq3_closed, σ, [:A, :B])
-        @test Dict(Potts.boundary_lengths(sq)) == expect(; MA = 6, AB = 4, MB = 3)
+        @test Dict(PottsDynamics.boundary_lengths(sq)) == expect(; MA = 6, AB = 4, MB = 3)
         # Hex stripes on 4×4, one owner per column q: 1 (A), 2 (B), medium, medium. A site
         # has two neighbours in column q + 1, (q+1, r) and (q+1, r-1). Periodic: 8 bonds per
         # adjacent column pair; q = 4 → 1 is MA, q = 3 | 4 is medium–medium. Closed: (q+1,
@@ -322,10 +322,10 @@ end
         σs = Int32[(1, 2, 0, 0)[q] for q in 1:4, r in 1:4]
         per = anneal_prob(:hex_stripes_periodic, σs, [:A, :B])
         clo = anneal_prob(:hex_stripes_closed, σs, [:A, :B])
-        @test Dict(Potts.boundary_lengths(per)) == expect(; MA = 8, AB = 8, MB = 8)
-        @test Dict(Potts.boundary_lengths(clo)) == expect(; MA = 0, AB = 7, MB = 7)
-        @test anneal_energy(Potts.boundary_lengths(per)) == total_energy(per)
-        @test anneal_energy(Potts.boundary_lengths(clo)) == total_energy(clo)
+        @test Dict(PottsDynamics.boundary_lengths(per)) == expect(; MA = 8, AB = 8, MB = 8)
+        @test Dict(PottsDynamics.boundary_lengths(clo)) == expect(; MA = 0, AB = 7, MB = 7)
+        @test anneal_energy(PottsDynamics.boundary_lengths(per)) == total_energy(per)
+        @test anneal_energy(PottsDynamics.boundary_lengths(clo)) == total_energy(clo)
     end
 end
 
@@ -341,20 +341,20 @@ end
         σ = Int32[(1, 2, 3, 0)[x] for x in 1:4, y in 1:4, z in 1:4]
         per = anneal_prob(:slabs_periodic, σ, [:A, :A, :B])
         clo = anneal_prob(:slabs_closed, σ, [:A, :A, :B])
-        @test Dict(Potts.boundary_lengths(per)) ==
+        @test Dict(PottsDynamics.boundary_lengths(per)) ==
             expect(; MA = 144, AA = 144, AB = 144, MB = 144)
-        @test Dict(Potts.boundary_lengths(clo)) ==
+        @test Dict(PottsDynamics.boundary_lengths(clo)) ==
             expect(; MA = 0, AA = 100, AB = 100, MB = 100)
-        @test anneal_energy(Potts.boundary_lengths(per)) == total_energy(per)
-        @test anneal_energy(Potts.boundary_lengths(clo)) == total_energy(clo)
+        @test anneal_energy(PottsDynamics.boundary_lengths(per)) == total_energy(per)
+        @test anneal_energy(PottsDynamics.boundary_lengths(clo)) == total_energy(clo)
         # One A cube 2×2×2 at (2:3)³ in a closed 4×4×4 medium. Moore(1): each of its 8 sites
         # has 26 in-bounds neighbours, 7 of them in the cube: 8 · 19 = 152. VonNeumann(1): 6
         # neighbours, 3 in the cube: 8 · 3 = 24.
         σc = zeros(Int32, 4, 4, 4)
         σc[2:3, 2:3, 2:3] .= 1
         cube = anneal_prob(:cube_closed, σc, [:A])
-        @test Dict(Potts.boundary_lengths(cube)) == expect(; MA = 152)
-        @test Dict(Potts.boundary_lengths(cube; neighborhood = VonNeumann(1))) ==
+        @test Dict(PottsDynamics.boundary_lengths(cube)) == expect(; MA = 152)
+        @test Dict(PottsDynamics.boundary_lengths(cube; neighborhood = VonNeumann(1))) ==
             expect(; MA = 24)
         @test total_energy(cube) == 152
     end
@@ -373,13 +373,13 @@ end
                 0, 64,
             ); seed = 5
         )
-        L = Potts.boundary_lengths(prob)
+        L = PottsDynamics.boundary_lengths(prob)
         @test L[(:medium, :medium)] == 0
         @test as09(L) == bond_counts_09(σ, k)
         # and on a state the run has moved (sorting under way, T = 10)
         u = solve(prob, SequentialCPM()).u[end]
         @test ownership(u) != σ
-        @test as09(Potts.boundary_lengths(prob, u)) == bond_counts_09(ownership(u), k)
+        @test as09(PottsDynamics.boundary_lengths(prob, u)) == bond_counts_09(ownership(u), k)
     end
 end
 
@@ -391,14 +391,14 @@ end
         energies)" begin
         prob = hole_gg()
         for s in 1:5
-            a = Potts.anneal(prob, prob.u0, 32; seed = s)
+            a = PottsDynamics.anneal(prob, prob.u0, 32; seed = s)
             @test ownership(a) == FILLED
             @test a.cell.volume[1:2] == [32, 32]
         end
         # u defaults to prob.u0
-        @test ownership(Potts.anneal(prob, 32; seed = 1)) == FILLED
+        @test ownership(PottsDynamics.anneal(prob, 32; seed = 1)) == FILLED
         @test ownership(
-            Potts.anneal(
+            PottsDynamics.anneal(
                 prob, prob.u0, 4; seed = 2, alg = CheckerboardCPM()
             )
         ) == FILLED
@@ -408,7 +408,7 @@ end
             [ownership => copy(HOLE), kind => [:A, :B]], (0, 32); seed = 3
         )
         for s in 1:3
-            @test ownership(Potts.anneal(hot, hot.u0, 32; seed = s)) == FILLED
+            @test ownership(PottsDynamics.anneal(hot, hot.u0, 32; seed = s)) == FILLED
         end
         # negative control: the run itself (T = 10, and 3θ = 30) moves more than the hole
         @test ownership(solve(prob, SequentialCPM()).u[end]) != FILLED
@@ -420,7 +420,7 @@ end
         # annealed copy is the input
         stiff = remake(prob; p = [:λ => 200.0, :V₀ => 31.0])
         for s in 1:3
-            @test ownership(Potts.anneal(stiff, stiff.u0, 32; seed = s)) == HOLE
+            @test ownership(PottsDynamics.anneal(stiff, stiff.u0, 32; seed = s)) == HOLE
         end
     end
 end
@@ -435,13 +435,13 @@ end
         σ0 = copy(prob.u0.ownership)
         v0 = copy(prob.u0.cell.volume)
         p0 = deepcopy(prob.p)
-        a = Potts.anneal(prob, prob.u0, 32; seed = 1)
+        a = PottsDynamics.anneal(prob, prob.u0, 32; seed = 1)
         @test a !== prob.u0
         # the input state is unchanged
         @test prob.u0.ownership == σ0 && prob.u0.cell.volume == v0
         @test prob.p == p0 && prob.tspan == (0, 32) && prob.seed == 3
         # it can be measured like any state
-        @test Dict(Potts.boundary_lengths(prob, a)) == Dict(
+        @test Dict(PottsDynamics.boundary_lengths(prob, a)) == Dict(
             (:medium, :medium) => 0, (:medium, :dark) => 0,
             (:medium, :light) => 0, (:dark, :dark) => 0, (:dark, :light) => 48, (
                 :light, :light,
@@ -455,11 +455,11 @@ end
                 0, 64,
             ); seed = 5
         )
-        @test ownership(Potts.anneal(gg, gg.u0, 32; seed = 7)) ==
-            ownership(Potts.anneal(gg, gg.u0, 32; seed = 7))
-        z = Potts.anneal(gg, gg.u0, 0; seed = 7)
+        @test ownership(PottsDynamics.anneal(gg, gg.u0, 32; seed = 7)) ==
+            ownership(PottsDynamics.anneal(gg, gg.u0, 32; seed = 7))
+        z = PottsDynamics.anneal(gg, gg.u0, 0; seed = 7)
         @test z !== gg.u0 && ownership(z) == σ
-        @test_throws ArgumentError Potts.anneal(gg, gg.u0, -1)
+        @test_throws ArgumentError PottsDynamics.anneal(gg, gg.u0, -1)
     end
 end
 
@@ -477,12 +477,12 @@ end
         )
         H0 = total_energy(prob)
         for s in 1:3
-            a = Potts.anneal(prob, prob.u0, 32; seed = s)
+            a = PottsDynamics.anneal(prob, prob.u0, 32; seed = s)
             # every accepted T = 0 copy has ΔH ≤ 0 (a killing one lowers H by more), so H
             # falls
             @test total_energy(prob, a) < H0
-            @test sum(values(Potts.boundary_lengths(prob, a))) <
-                sum(values(Potts.boundary_lengths(prob)))
+            @test sum(values(PottsDynamics.boundary_lengths(prob, a))) <
+                sum(values(PottsDynamics.boundary_lengths(prob)))
             # negative control: the run's own dynamics (T = 10) from the annealed state
             # raise H
             r = solve(
@@ -514,7 +514,7 @@ end
         u = solve(run, SequentialCPM()).u[end]
         σu = ownership(u)
         ours = [
-            as09(Potts.boundary_lengths(run, Potts.anneal(run, u, 32; seed = s)))
+            as09(PottsDynamics.boundary_lengths(run, PottsDynamics.anneal(run, u, 32; seed = s)))
                 for s in 1:8
         ]
         ref = [bond_counts_09(annealed_09(σu, k, run; seed = s), k) for s in 1:8]

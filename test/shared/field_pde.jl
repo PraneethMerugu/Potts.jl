@@ -1,15 +1,15 @@
-# The names the PDESystems of the Potts test models use: a test file defines its
+# The names the PDESystems of the PottsDynamics test models use: a test file defines its
 # PDESystems in a module of its own, `module XxPDE; using ..FieldPDE; … end`, and couples
 # them into its models with `@fields`. `pdesys(eqs, bcs, dims, dvs, ps)` is MTK's
 # `PDESystem` on the domain of a lattice of `dims` sites (`lattice_domain`, axis `d`
 # spanning `[0, dims[d] · spacing[d]]`), with the time and one coordinate per axis as its
 # independent variables.
 module FieldPDE
-using Potts: Potts
-using Potts.ModelingToolkitBase: PDESystem, Differential, Shift, @variables, @parameters
-using Potts.LatticePDE: laplacian, masked, lattice_domain, pdesystem, DivKGrad, Advect,
+using PottsDynamics: PottsDynamics
+using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, Shift, @variables, @parameters
+using PottsDynamics.LatticePDE: laplacian, masked, lattice_domain, pdesystem, DivKGrad, Advect,
     Upwind1, Coarse, step_index, ismember
-const t = Potts.t
+const t = PottsDynamics.t
 const Dt = Differential(t)
 @parameters x y z
 

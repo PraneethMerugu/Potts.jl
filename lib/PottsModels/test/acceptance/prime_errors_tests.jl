@@ -1,6 +1,6 @@
 # `x′` (the value at the pair's other
 # site) exists only for site and field variables. Writing `m′` for a cell or model variable
-# `m` is a Potts error that names `m′` and says "primes exist only for site/field
+# `m` is a PottsDynamics error that names `m′` and says "primes exist only for site/field
 # variables", wherever the expression is written; it is not a bare `UndefVarError`. A
 # programmatically built `PottsSystem` that declares a quantity `c′` next to a site
 # variable `c` is rejected at construction, as `@potts_model` and `@extend` already do.
@@ -41,7 +41,7 @@ function rejection(f, words...)
         f()
     catch e
         e isa LoadError && (e = e.error)
-        e isa Union{ArgumentError, Potts.PottsCompileError} ||
+        e isa Union{ArgumentError, PottsDynamics.PottsCompileError} ||
             return "not an ArgumentError or \
                 PottsCompileError: $(typeof(e)): $(first(sprint(showerror, e), 300))"
         isempty(words) || occursin(first(words), sprint(showerror, e)) ||
@@ -53,12 +53,12 @@ end
 # a field `w` with `D(w) ~ src − w`, a plain MTK PDESystem on the 10 × 10 lattice; its input
 # `src` is bound at `@fields` (where `m′` is written)
 function field_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables w(..) src(..) [input = true]
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables w(..) src(..) [input = true]
     W = w(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(W) ~ src(t, x, y) - W], [w(0, x, y) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(W) ~ src(t, x, y) - W], [w(0, x, y) ~ 0.0],
         L.lattice_domain(t, (x, y), (10, 10)), [t, x, y], [W, src(t, x, y)], Any[];
         name = :prime_field
     )
@@ -114,15 +114,15 @@ end
         @testset "a programmatic PottsSystem may not declare `c′` next to a site variable \
             `c`" begin
             base = prime_model()
-            t = Potts.t
+            t = PottsDynamics.t
             # a cell variable named `c′`
-            cprime = Potts.variable(only(Potts.Symbolics.@variables c′(t)), :cell)
+            cprime = PottsDynamics.variable(only(PottsDynamics.Symbolics.@variables c′(t)), :cell)
             @test rejection("c′") do
                 sys = PottsSystem(;
                     name = :prog, kinds = getfield(getfield(base, :part), :kinds),
-                    lattice = Potts.lattice(base),
-                    parameters = Potts.declared_parameters(base), variables = [
-                        Potts.declared_variables(base);
+                    lattice = PottsDynamics.lattice(base),
+                    parameters = PottsDynamics.declared_parameters(base), variables = [
+                        PottsDynamics.declared_variables(base);
                         cprime
                     ],
                     energies = getfield(getfield(base, :part), :energies), sweep = getfield(
@@ -132,13 +132,13 @@ end
                 mtkcompile(sys)
             end === :ok
             # a parameter named `c′`
-            pprime = Potts.parameter(Symbol("c′"), 1.0)
+            pprime = PottsDynamics.parameter(Symbol("c′"), 1.0)
             @test rejection("c′") do
                 sys = PottsSystem(;
                     name = :prog, kinds = getfield(getfield(base, :part), :kinds),
-                    lattice = Potts.lattice(base),
-                    parameters = [Potts.declared_parameters(base); pprime],
-                    variables = Potts.declared_variables(base),
+                    lattice = PottsDynamics.lattice(base),
+                    parameters = [PottsDynamics.declared_parameters(base); pprime],
+                    variables = PottsDynamics.declared_variables(base),
                     energies = getfield(getfield(base, :part), :energies), sweep = getfield(
                         getfield(base, :part), :sweep
                     )
@@ -148,9 +148,9 @@ end
             # control: the same programmatic rebuild without the clash builds and runs
             ok = PottsSystem(;
                 name = :prog, kinds = getfield(getfield(base, :part), :kinds),
-                lattice = Potts.lattice(base),
-                parameters = Potts.declared_parameters(base),
-                variables = Potts.declared_variables(base),
+                lattice = PottsDynamics.lattice(base),
+                parameters = PottsDynamics.declared_parameters(base),
+                variables = PottsDynamics.declared_variables(base),
                 energies = getfield(getfield(base, :part), :energies), sweep = getfield(
                     getfield(base, :part), :sweep
                 )

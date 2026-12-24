@@ -2,9 +2,9 @@
 # `layouts_insert_voronoi_tests.jl`, `layouts_eden_splits_tests.jl`).
 
 @testsetup module LayoutsSetup
-using Potts, Test
-using Potts.Layouts
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics.Layouts
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using PottsModels: akeeb_state
 
@@ -123,31 +123,31 @@ function _touching(σ, per)
     return false
 end
 
-# The extension API: a layout defined outside Potts, through public names only.
+# The extension API: a layout defined outside PottsDynamics, through public names only.
 module ScratchLayouts
-    using Potts: Potts, AbstractLayout
+    using PottsDynamics: PottsDynamics, AbstractLayout
     using CorePotts: CorePotts
     """Paint the given sites as one cell of kind `k`."""
     struct Sites{N} <: AbstractLayout
         idx::Vector{NTuple{N, Int}}
         k::Symbol
     end
-    function Potts.paint!(op::Potts.LayoutState, l::Sites, lat)
+    function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Sites, lat)
         # CorePotts view, e.g. for `shift`
-        clat = Potts.core_lattice(lat)
-        id = Potts.new_cell!(op, l.k)
+        clat = PottsDynamics.core_lattice(lat)
+        id = PottsDynamics.new_cell!(op, l.k)
         for i in l.idx
             _, j = CorePotts.shift(clat, i, ntuple(_ -> Int32(0), length(i)))
-            Potts.assign!(op, Tuple(j), id)
+            PottsDynamics.assign!(op, Tuple(j), id)
         end
-        Potts.record!(op; requested = 1, painted = 1)
+        PottsDynamics.record!(op; requested = 1, painted = 1)
     end
     # every qualified access above, as ExplicitImports'
     # `check_all_qualified_accesses_are_public` sees them
     const QUALIFIED = (
-        (Potts, :paint!), (Potts, :LayoutState), (Potts, :core_lattice),
-        (Potts, :new_cell!),
-        (Potts, :assign!), (Potts, :record!), (CorePotts, :shift),
+        (PottsDynamics, :paint!), (PottsDynamics, :LayoutState), (PottsDynamics, :core_lattice),
+        (PottsDynamics, :new_cell!),
+        (PottsDynamics, :assign!), (PottsDynamics, :record!), (CorePotts, :shift),
     )
 end
 
@@ -232,10 +232,10 @@ struct _SiteSets <: AbstractLayout
     cells::Vector{Vector{NTuple{N, Int}}} where {N}
 end
 
-function Potts.paint!(op::Potts.LayoutState, l::_SiteSets, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::_SiteSets, lat)
     for c in l.cells
-        id = Potts.new_cell!(op, :c)
-        foreach(x -> Potts.assign!(op, x, id), c)
+        id = PottsDynamics.new_cell!(op, :c)
+        foreach(x -> PottsDynamics.assign!(op, x, id), c)
     end
     return nothing
 end

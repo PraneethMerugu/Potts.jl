@@ -51,7 +51,7 @@
 @testsetup module EdgeVariableRedeclarationSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 @potts_model Spring begin                      # base: `rest(link)` means `bond`
     @kinds medium blob
     @parameters begin
@@ -199,7 +199,7 @@ function edge_op(extra...)
 end
 op2(extra...) = edge_op(:tether => [(2, 3)], extra...)
 compile(M) = mtkcompile(M(; name = :m))
-edge_names(c, r) = [Potts.info(x).name for x in getfield(c, :edge_vars)[r]]
+edge_names(c, r) = [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[r]]
 problem(M, op; kw...) = PottsProblem(M(; name = :m), op, (0, 10); kw...)
 # payload `x` of the `rel` link between `a` and `b`, read at `a`'s end
 function payload(u, rel, x, a, b)
@@ -278,7 +278,7 @@ end
     @testset "edge variable redeclaration: the re-declared variable is the base \
         relationship's, not the extension's" begin
         # the extension's own edge term may not read it (it has no slot on `tether` links)
-        @test_throws Potts.PottsCompileError compile(RedeclareOwnRead)
+        @test_throws PottsDynamics.PottsCompileError compile(RedeclareOwnRead)
     end
 end
 
@@ -304,7 +304,7 @@ end
         (controls)" begin
         c = compile(NewUnscoped)
         @test edge_names(c, :tether) == [:len] && edge_names(c, :bond) == [:rest]
-        @test_throws Potts.PottsCompileError compile(NewAmbiguous)
+        @test_throws PottsDynamics.PottsCompileError compile(NewAmbiguous)
         c = compile(RedeclareNoRel)
         @test edge_names(c, :bond) == [:rest]
         prob = problem(RedeclareNoRel, edge_op())

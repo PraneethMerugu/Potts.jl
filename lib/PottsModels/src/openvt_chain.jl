@@ -39,7 +39,7 @@ Seed with [`openvt_chain`](@ref) and release with [`openvt_release`](@ref), whic
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 sys = OpenVTChain(; name = :chain, λ = 2.0)
 prob = PottsProblem(sys, openvt_chain(11), (0, 100 + 775); seed = 1)
 sol = solve(prob, SequentialCPM(; proposal = Moore(1)); callback = openvt_release(100),
@@ -51,7 +51,7 @@ See also [`openvt_chain`](@ref), [`openvt_release`](@ref), [`spring_dashpot_widt
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @potts_model OpenVTChain begin
     @structural_parameters begin
@@ -98,7 +98,7 @@ Morpheus's box origin `L/2 − 27` (0-based), which centers the 11-chain within 
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> u0 = openvt_chain(21);
 
@@ -110,7 +110,7 @@ See also [`OpenVTChain`](@ref), [`openvt_release`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_chain(n::Integer = 11)
     n in (11, 21) || throw(ArgumentError("openvt_chain: n must be 11 or 21, got $n"))
@@ -150,7 +150,7 @@ See also [`OpenVTChain`](@ref), [`openvt_chain`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function openvt_release(at::Integer = 100)
     # a parameter write: the state is unchanged, so no save of its own (`saveat` saves MCS
@@ -206,7 +206,7 @@ See also [`OpenVTChain`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function spring_dashpot_width(
         t::Real; n::Integer = 11, rate::Real = 18.2816647214633,

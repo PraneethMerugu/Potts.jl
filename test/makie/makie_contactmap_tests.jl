@@ -27,7 +27,7 @@
     oracle = lengths.(sol.u)
     @test allunique(oracle) && oracle[1][2, 3] > 0
     # the oracle agrees with the library's own count
-    library = Potts.boundary_lengths(prob, sol.u[1])
+    library = PottsDynamics.boundary_lengths(prob, sol.u[1])
     @test all(library[(kinds[a], kinds[b])] == oracle[1][a, b] for a in 1:3 for b in a:3)
     drawn(plt) = only(plots_of(Heatmap, plt))[3][]        # Makie stores Float32
     fig, ax, plt = contactmap(sol)

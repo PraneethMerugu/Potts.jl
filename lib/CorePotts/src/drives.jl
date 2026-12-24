@@ -128,7 +128,7 @@ The supertype of the folds of [`neighborhood_mean`](@ref): [`ArithmeticMean`](@r
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 abstract type AbstractNeighborhoodMean end
 """
@@ -138,7 +138,7 @@ The arithmetic mean, a fold of [`neighborhood_mean`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct ArithmeticMean <: AbstractNeighborhoodMean end
 """
@@ -149,7 +149,7 @@ zero.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct GeometricMean <: AbstractNeighborhoodMean end
 """
@@ -159,7 +159,7 @@ The fold `exp(mean(log1p(max(x, 0)))) − 1` of [`neighborhood_mean`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Log1pGeometricMean <: AbstractNeighborhoodMean end
 
@@ -213,7 +213,7 @@ julia> neighborhood_mean([1.0, 4.0, 9.0], σ, ctx, 2, 1; relation = r)
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function neighborhood_mean(
         x, σ, ctx, site, owner; relation,
@@ -306,7 +306,7 @@ See also [`locally_connected`](@ref), [`ring_arcs`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function local_components(σ, ctx, prop::Proposal)
     return prop.old == 0 ? 0 : Int(_old_pieces(read_shell(σ, ctx, prop), ctx.lattice, prop))
@@ -332,7 +332,7 @@ See also [`local_components`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function locally_connected(σ, ctx, prop::Proposal)
     return prop.old == 0 ||
@@ -363,7 +363,7 @@ See also [`ring_cells`](@ref), [`ring_medium`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline ring_arcs(σ, ctx, prop::Proposal) = local_components(σ, ctx, prop)
 
@@ -398,7 +398,7 @@ See also [`ring_arcs`](@ref), [`ring_medium`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline function ring_cells(
         σ, ctx,
@@ -427,7 +427,7 @@ See also [`ring_arcs`](@ref), [`ring_cells`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 @inline ring_medium(σ, ctx, prop::Proposal) = _count_medium(read_shell(σ, ctx, prop).owners)
 

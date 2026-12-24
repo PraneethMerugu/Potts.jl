@@ -11,8 +11,8 @@ state as a stack of simple layers. You will learn:
 - how to write your own layer.
 
 ```@example layouts
-using Potts, PottsModels, CairoMakie
-using Potts.Layouts
+using PottsDynamics, PottsModels, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -226,12 +226,12 @@ show_layout([ownership => σ, kind => [:wall, :dark, :light]])
 
 ## Your own layer
 
-A new layer is a type and one method, `Potts.paint!(op, layer, lattice)`. Inside it, use
+A new layer is a type and one method, `PottsDynamics.paint!(op, layer, lattice)`. Inside it, use
 these functions:
 
-- `Potts.new_cell!(op, kind)` makes a cell and returns its number;
-- `Potts.assign!(op, x, id)` paints a site or a box of sites;
-- `Potts.record!` fills the layer's report row.
+- `PottsDynamics.new_cell!(op, kind)` makes a cell and returns its number;
+- `PottsDynamics.assign!(op, x, id)` paints a site or a box of sites;
+- `PottsDynamics.record!` fills the layer's report row.
 
 These functions are experimental: they can change in a 0.x release (see [Experimental
 API](@ref experimental-api)).
@@ -245,12 +245,12 @@ struct Disk <: AbstractLayout
     kind::Symbol
 end
 
-function Potts.paint!(op::Potts.LayoutState, d::Disk, lat)
-    id = Potts.new_cell!(op, d.kind)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, d::Disk, lat)
+    id = PottsDynamics.new_cell!(op, d.kind)
     for x in CartesianIndices(size(lat))
-        sum(abs2, Tuple(x) .- d.center) <= d.radius^2 && Potts.assign!(op, Tuple(x), id)
+        sum(abs2, Tuple(x) .- d.center) <= d.radius^2 && PottsDynamics.assign!(op, Tuple(x), id)
     end
-    Potts.record!(op; requested = 1, painted = 1)
+    PottsDynamics.record!(op; requested = 1, painted = 1)
     return nothing
 end
 
@@ -258,8 +258,8 @@ show_layout(layout(overlay(Tiling((4, 4); kinds = [:dark]), Disk((20, 20), 9.0, 
 ```
 
 The disk overwrites the tiles under it. Tiles left without a site are dropped. Other
-queries are `Potts.owner(op, x)`, `Potts.kindof(op, id)` and `Potts.ncells(op)` for the
-paint so far. `Potts.isperiodic(lat, d)` and `Potts.indomain(lat, x)` query the lattice.
+queries are `PottsDynamics.owner(op, x)`, `PottsDynamics.kindof(op, id)` and `PottsDynamics.ncells(op)` for the
+paint so far. `PottsDynamics.isperiodic(lat, d)` and `PottsDynamics.indomain(lat, x)` query the lattice.
 See [Layouts](@ref manual-layouts).
 
 !!! tip "Published initial states are layouts too"
@@ -273,7 +273,7 @@ See [Layouts](@ref manual-layouts).
   `overlay` stacks them.
 - Shapes (`Circle`, `Sphere`) and points (`Point`, `Center()`, `RandomPoints`) are Cartesian.
 - `layout(l, sys)` gives the operating point. `report = true` explains what each layer did.
-- A custom layer is a struct and a `Potts.paint!` method.
+- A custom layer is a struct and a `PottsDynamics.paint!` method.
 
 **See also:** [`AkeebInvasion`](@ref model-akeeb) for the layout of a published model.
 

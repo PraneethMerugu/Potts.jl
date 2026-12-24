@@ -9,10 +9,10 @@
 #     run_tests(file = "fields_short_tests.jl")           # every item of one file
 #     run_tests(name = "is_kind", workers = 1)            # in a fresh worker process
 #
-# The package under test (Potts, CorePotts, …) is loaded into Main.
+# The package under test (PottsDynamics, CorePotts, …) is loaded into Main.
 #
 # In the session the items run in this process (POTTS_TEST_WORKERS=0), and at the root the
-# group is the Potts suite (GROUP=Potts), not every package; set either variable before
+# group is the PottsDynamics suite (GROUP=PottsDynamics), not every package; set either variable before
 # loading this file to choose otherwise (GROUP=Makie for the plots). Revise picks up `src`
 # edits when it is on the load path (for example in your default environment); test files
 # are read again on every call.

@@ -1,7 +1,7 @@
-# The Potts test suites
+# The PottsDynamics test suites
 
 Every package of the monorepo keeps its tests in its own test environment: `test/` for
-`Potts` (the `src/` package) and the monorepo as a whole, and `lib/<Package>/test/` for each
+`PottsDynamics` (the `src/` package) and the monorepo as a whole, and `lib/<Package>/test/` for each
 package in `lib/`. The tests are [ReTestItems](https://github.com/JuliaTesting/ReTestItems.jl)
 test items: every `*_tests.jl` file holds `@testitem`s, and the models and helpers that they
 share are `@testsetup` modules or files in `shared/`.
@@ -21,7 +21,7 @@ test/
     session.jl           # a warm REPL session: Revise and the runner
     kaimon_profiles.jl   # writes every kaimon.toml from its test_groups.toml
   shared/                # fixtures that the items of test/ share
-  *_tests.jl             # the items of Potts
+  *_tests.jl             # the items of PottsDynamics
   device_coverage.jl     # the ROCm check at the end of GROUP=GPU and of the gate's GPU lanes
 kaimon.toml              # Kaimon's test profiles of the root (generated)
 lib/<Package>/kaimon.toml  # Kaimon's test profiles of the package (generated)
@@ -36,11 +36,11 @@ lib/<Package>/test/
 
 ```sh
 julia --project=test test/runtests.jl                                  # GROUP=All
-GROUP=Potts julia --project=test test/runtests.jl                      # the Potts suite
+GROUP=PottsDynamics julia --project=test test/runtests.jl              # the PottsDynamics suite
 GROUP=CorePotts_qa julia --project=test test/runtests.jl               # one group of a package
 GROUP=qa julia --project=lib/CorePotts/test lib/CorePotts/test/runtests.jl   # the same group
-POTTS_TEST_NAME="coarse field" GROUP=Potts julia --project=test test/runtests.jl
-GROUP=Gate julia --project=test test/runtests.jl "GPU|Libs|Potts|PottsModels"  # the gate
+POTTS_TEST_NAME="coarse field" GROUP=PottsDynamics julia --project=test test/runtests.jl
+GROUP=Gate julia --project=test test/runtests.jl "GPU|Libs|PottsDynamics|PottsModels"  # the gate
 ```
 
 The environment variables choose what runs. Every package reads the same names.
@@ -92,7 +92,7 @@ The Kaimon MCP tool `run_tests(project_path, profile, pattern)` is a supported r
 `project_path` is the package root (the repository root, or `lib/<Package>`). `profile` is
 the test group: the package's `kaimon.toml` has one profile per group of its
 `test_groups.toml` and `All`, each setting `GROUP`, and `threads` from the group's
-`min_threads`. Without a profile a run gets the `kaimon_default` group of the table: `Potts_core`
+`min_threads`. Without a profile a run gets the `kaimon_default` group of the table: `PottsDynamics_core`
 at the root, `core` in a package that has one. `pattern` is the argument.
 
 ```
@@ -125,14 +125,14 @@ as the `[Gate]` table of `test/test_groups.toml` sets out:
 | Lane | Runs | Default |
 |---|---|---|
 | `GPU-CorePDE` (set `GPU`) | `GPU_corepde` | no |
-| `Potts` | `Potts` | yes |
+| `PottsDynamics` | `PottsDynamics` | yes |
 | `GPU-Potts` (set `GPU`) | `GPU_potts` | no |
 | `LatticePDE`, `CorePotts` (set `Libs`) | that group | yes |
 | `PottsModels-k-of-3` (set `PottsModels`) | shard k of 3 of `PottsModels`, 4 threads | yes |
 | `LatticeFields`, `Makie`, `Multithreaded` (set `Libs`) | that group | yes |
 
-The pattern selects lanes by their set, a full match: `"GPU"`, `"Potts|Libs"`,
-`"GPU|Libs|Potts|PottsModels"` (all). With no pattern the default lanes run; a pattern that
+The pattern selects lanes by their set, a full match: `"GPU"`, `"PottsDynamics|Libs"`,
+`"GPU|Libs|PottsDynamics|PottsModels"` (all). With no pattern the default lanes run; a pattern that
 matches no set throws. The test environments compile first. The lanes start in table order
 (longest first), each in the first free slot, at most `max_lanes` at once; a lane frees its
 slot when it ends, so the short lanes fill the cores the long ones leave. Each process ends
@@ -141,7 +141,7 @@ stopping at the first failure; the table has none.
 
 The two GPU lanes together run the members of `GROUP=GPU`, each once. Each lane holds one
 of the two suites that write a device IR scan (`CorePotts_gpu` writes `CorePotts.txt`,
-`Potts_gpu` writes `Potts.txt`), so the gate runs `device_coverage.jl` itself, once, after
+`PottsDynamics_gpu` writes `PottsDynamics.txt`), so the gate runs `device_coverage.jl` itself, once, after
 both. The `[Gate]` keys `rocm_check` (the script) and `rocm_check_set` (the lane set, here
 `GPU`) set this up. When a lane of that set is selected, the gate empties
 `<logs>/device-ir` and passes it as `POTTS_DEVICE_IR_DIR` to the lanes of the set only;
@@ -180,15 +180,15 @@ the same variables. The subprocess gets `--check-bounds=auto` unless the caller 
 
 | GROUP | What runs |
 |---|---|
-| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `Potts`, `Makie` and `PottsModels`, in that order |
-| `Potts` | the `:potts` items: every item of `test/` without the `:makie` tag |
+| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `PottsDynamics`, `Makie` and `PottsModels`, in that order |
+| `PottsDynamics` | the `:potts` items: every item of `test/` without the `:makie` tag |
 | `Makie` | the `:makie` items (`test/makie/`): the items that load a Makie backend, with their `:qa` items |
-| `Potts_core`, `Potts_fields`, `Potts_symbolic` | parts of `Potts` without the `:qa` items, chosen by file tag |
-| `Potts_qa` | the `:qa` items of `Potts` |
-| `Potts_gpu` | the items of `Potts` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
+| `PottsDynamics_core`, `PottsDynamics_fields`, `PottsDynamics_symbolic` | parts of `PottsDynamics` without the `:qa` items, chosen by file tag |
+| `PottsDynamics_qa` | the `:qa` items of `PottsDynamics` |
+| `PottsDynamics_gpu` | the items of `PottsDynamics` that name a device (`:device`) and the device files' items (`:gpu`), on one device |
 | `Multithreaded` | the `:multithreaded` items, in the calling process; run with `julia -t 4` |
-| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` (not on a run that a name pattern, tags, a file or a shard filters) |
-| `GPU_corepde`, `GPU_potts` | the two halves of `GPU` (`CorePotts_gpu` and `LatticePDE_gpu`; `Potts_gpu` and `LatticeFields_gpu`), as `GPU` runs them but without `device_coverage.jl`; the gate's GPU lanes |
+| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `PottsDynamics_gpu` on one device (`POTTS_GPU`, else the platform's), without the `:qa` items; on ROCm, then `device_coverage.jl` (not on a run that a name pattern, tags, a file or a shard filters) |
+| `GPU_corepde`, `GPU_potts` | the two halves of `GPU` (`CorePotts_gpu` and `LatticePDE_gpu`; `PottsDynamics_gpu` and `LatticeFields_gpu`), as `GPU` runs them but without `device_coverage.jl`; the gate's GPU lanes |
 | `Gate` | the gate: suites in parallel lanes (see above); not part of `All` |
 | `<Package>` | the `All` group of `lib/<Package>/test` |
 | `<Package>_<group>` | one group of `lib/<Package>/test` |
@@ -202,7 +202,7 @@ The items run on worker processes, one item at a time on each worker. The defaul
 
 | Package | Workers | Threads per worker | Time limit per item |
 |---|---|---|---|
-| `Potts` (`test/`) | 4 | 1 | 20 min |
+| `PottsDynamics` (`test/`) | 4 | 1 | 20 min |
 | `CorePotts`, `LatticeFields`, `LatticePDE` | 3 | the caller's | 60 min |
 | `PottsModels` | 0 (the calling process) | the caller's | 120 min |
 
@@ -295,8 +295,8 @@ The keywords of `run_tests` override the variables: `group`, `name`, `tags`, `fi
 `shard`. `shard` is a tuple `(k, n)` of integers; any other value throws an
 `ArgumentError`. A `Regex` name keeps its flags (`i`, `m`, `s`, `x`) when it passes to a
 package's subprocess. In a session, the items run in the session's process
-(`POTTS_TEST_WORKERS=0`), and at the root `GROUP` is `Potts`, so that a name selects among
-the Potts items and starts no subprocess. Set either variable before you load the file to
+(`POTTS_TEST_WORKERS=0`), and at the root `GROUP` is `PottsDynamics`, so that a name selects among
+the PottsDynamics items and starts no subprocess. Set either variable before you load the file to
 choose otherwise.
 
 The test files are read again on every call. Revise picks up `src` edits when it is on the

@@ -1,16 +1,16 @@
-# D-139: `Potts.boundary_lengths` against an independent brute-force count over all site
-# pairs, and `Potts.anneal`'s contract (T = 0 whatever the temperature, the run's own ΔH
+# D-139: `PottsDynamics.boundary_lengths` against an independent brute-force count over all site
+# pairs, and `PottsDynamics.anneal`'s contract (T = 0 whatever the temperature, the run's own ΔH
 # with drives and acceptance law, copy attempts only), each claim with a negative control.
 # The frozen acceptance file (lib/PottsModels/test/acceptance/boundary_anneal_tests.jl) has
 # the hand-counted fixtures and the agreement with reproduction 09.
 
 @testsetup module AnalysisSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Test, Potts
+using Test, PottsDynamics
 
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 using Random: Xoshiro
 
@@ -68,14 +68,14 @@ end
 
 const AN_LATTICES = (
     sq_periodic = () ->
-    Potts.lattice_spec((7, 6); boundary = Periodic(), neighborhood = Moore(1)),
-    sq_disk = () -> Potts.lattice_spec(
+    PottsDynamics.lattice_spec((7, 6); boundary = Periodic(), neighborhood = Moore(1)),
+    sq_disk = () -> PottsDynamics.lattice_spec(
         (9, 8); boundary = Closed(), neighborhood = Moore(1),
         domain = x -> (x[1] - 5)^2 + (x[2] - 4.5)^2 <= 12
     ),
     hex_periodic = () ->
-    Potts.lattice_spec((6, 6); boundary = Periodic(), geometry = Hexagonal()),
-    cube_mixed = () -> Potts.lattice_spec(
+    PottsDynamics.lattice_spec((6, 6); boundary = Periodic(), geometry = Hexagonal()),
+    cube_mixed = () -> PottsDynamics.lattice_spec(
         (5, 4, 4); boundary = (Periodic(), Closed(), Periodic()), neighborhood = Moore(1)
     ),
 )
@@ -93,7 +93,7 @@ end
 
 function an_random_problem(key, seed)
     sys = AnContact(; name = Symbol(:an_, key), lat = AN_LATTICES[key])
-    lat = Potts.core_lattice(Potts.lattice(sys))
+    lat = PottsDynamics.core_lattice(PottsDynamics.lattice(sys))
     rng = Xoshiro(seed)
     σ = Int32.(rand(rng, 0:5, lat.dims))
     lat.mask === nothing || (σ[.!lat.mask] .= 0)
@@ -238,7 +238,7 @@ end
             r = rel === nothing ? prob.contact : CorePotts.relation(rel, lat)
             # the initial state and a state the run has moved
             for u in (prob.u0, solve(prob, SequentialCPM(; proposal = Moore(1))).u[end])
-                L = Potts.boundary_lengths(prob, u; neighborhood = rel)
+                L = PottsDynamics.boundary_lengths(prob, u; neighborhood = rel)
                 want = an_boundary_oracle(u.ownership, kinds, lat, r)
                 @test Set(keys(L)) == Set(keys(want))
                 @test all(isapprox(L[k], want[k]; rtol = 1.0e-12) for k in keys(want))
@@ -250,8 +250,8 @@ end
             # agree
             u = deepcopy(prob.u0)
             u.ownership[findfirst(!iszero, u.ownership)] = 0
-            L1 = Potts.boundary_lengths(prob, u; neighborhood = rel)
-            @test L1 != Potts.boundary_lengths(prob; neighborhood = rel)
+            L1 = PottsDynamics.boundary_lengths(prob, u; neighborhood = rel)
+            @test L1 != PottsDynamics.boundary_lengths(prob; neighborhood = rel)
             want1 = an_boundary_oracle(u.ownership, kinds, lat, r)
             @test all(isapprox(L1[k], want1[k]; rtol = 1.0e-12) for k in keys(want1))
         end
@@ -262,7 +262,7 @@ end
         )
         for key in keys(AN_LATTICES)
             prob, _ = an_random_problem(key, 9)
-            @test sum(J[k] * v for (k, v) in Potts.boundary_lengths(prob)) ≈
+            @test sum(J[k] * v for (k, v) in PottsDynamics.boundary_lengths(prob)) ≈
                 total_energy(prob)
         end
     end
@@ -274,25 +274,25 @@ end
     @testset "boundary_lengths: neighborhoods and rejections" begin
         prob, kinds = an_random_problem(:sq_periodic, 3)
         # a two-offset stencil counts the horizontal bonds only, once each
-        h = Potts.boundary_lengths(prob; neighborhood = Stencil([[1, 0], [-1, 0]]))
+        h = PottsDynamics.boundary_lengths(prob; neighborhood = Stencil([[1, 0], [-1, 0]]))
         @test h == an_boundary_oracle(
             prob.u0.ownership, kinds, prob.lattice,
             CorePotts.relation(Stencil([[1, 0], [-1, 0]]), prob.lattice)
         )
-        v = Potts.boundary_lengths(prob; neighborhood = Stencil([[0, 1], [0, -1]]))
+        v = PottsDynamics.boundary_lengths(prob; neighborhood = Stencil([[0, 1], [0, -1]]))
         @test Dict(k => h[k] + v[k] for k in keys(h)) ==
-            Potts.boundary_lengths(prob; neighborhood = VonNeumann(1))
+            PottsDynamics.boundary_lengths(prob; neighborhood = VonNeumann(1))
         # an asymmetric neighborhood has no unordered bonds, and non-model problems are
         # refused
         an_throws(
             ArgumentError,
             ["the neighborhood is not symmetric", "pass a symmetric neighborhood"],
-            () -> Potts.boundary_lengths(prob; neighborhood = Stencil([[1, 0]]))
+            () -> PottsDynamics.boundary_lengths(prob; neighborhood = Stencil([[1, 0]]))
         )
         an_throws(
             ArgumentError,
             ["the neighborhood is not symmetric", "pass a symmetric neighborhood"],
-            () -> Potts.boundary_lengths(
+            () -> PottsDynamics.boundary_lengths(
                 prob; neighborhood = Weighted(
                     Moore(1), o -> 1.0 +
                         o[1]
@@ -307,11 +307,11 @@ end
         non_potts = remake(prob; f = raw_f)
         an_throws(
             ArgumentError, ["not a problem of a Potts model", "with `PottsProblem`"],
-            () -> Potts.boundary_lengths(non_potts)
+            () -> PottsDynamics.boundary_lengths(non_potts)
         )
         # the input is not modified
         σ0 = copy(prob.u0.ownership)
-        Potts.boundary_lengths(prob)
+        PottsDynamics.boundary_lengths(prob)
         @test prob.u0.ownership == σ0
     end
 end
@@ -325,17 +325,17 @@ end
         prob = an_stripes(AnStripes(; name = :an_s); seed = 4)
         for alg in (SequentialCPM(), CheckerboardCPM())
             # the stripes are a T = 0 local minimum: the annealed copy is the input
-            @test Potts.anneal(prob, 10; seed = 1, alg).ownership == AN_STRIPES
+            @test PottsDynamics.anneal(prob, 10; seed = 1, alg).ownership == AN_STRIPES
             # negative control: the run itself (T = 5) roughens the interface
             @test solve(prob, alg).u[end].ownership != AN_STRIPES
             # the drive is part of ΔH: μ = 3 makes every interface copy downhill
             driven = remake(prob; p = [:μ => 3.0])
-            @test Potts.anneal(driven, 2; seed = 1, alg).ownership != AN_STRIPES
+            @test PottsDynamics.anneal(driven, 2; seed = 1, alg).ownership != AN_STRIPES
             # oracle: the same copies as a run of the problem with T = 0 and the same seed
             # (its after-MCS update does not feed ΔH); negative control: the run at T = 5
             # differs
             for s in 1:3
-                a = Potts.anneal(driven, 3; seed = s, alg)
+                a = PottsDynamics.anneal(driven, 3; seed = s, alg)
                 @test a.ownership ==
                     solve(
                     remake(driven; p = [:T => 0.0], seed = s, tspan = (0, 3)),
@@ -348,14 +348,14 @@ end
         # the model's acceptance law: offset 3 > ΔH = 2, so interface copies pass at T = 0
         # ...
         off = an_stripes(AnStripesOffset(; name = :an_o); seed = 4)
-        @test Potts.anneal(off, 2; seed = 1).ownership != AN_STRIPES
+        @test PottsDynamics.anneal(off, 2; seed = 1).ownership != AN_STRIPES
         # ... and the algorithm's law overrides it as in a run (offset 0: none pass)
-        @test Potts.anneal(
+        @test PottsDynamics.anneal(
             off, 10; seed = 1, alg = SequentialCPM(;
                 acceptance = Barker()
             )
         ).ownership == AN_STRIPES
-        @test Potts.anneal(
+        @test PottsDynamics.anneal(
             off, 2; seed = 1, alg = SequentialCPM(;
                 acceptance = Metropolis(; offset = 3.0)
             )
@@ -370,7 +370,7 @@ end
     @testset "anneal: copy attempts only" begin
         prob = an_stripes(AnStripes(; name = :an_t); seed = 2)
         driven = remake(prob; p = [:μ => 3.0])
-        a = Potts.anneal(driven, 5; seed = 1)
+        a = PottsDynamics.anneal(driven, 5; seed = 1)
         @test a.ownership != AN_STRIPES                                  # copies ran ...
         # ... the after-MCS update did not
         @test all(iszero, a.cell.ticks)
@@ -380,7 +380,7 @@ end
         @test all(==(8.0), solve(driven, SequentialCPM()).u[end].cell.ticks)
         # a state with ticks set keeps them
         u = solve(prob, SequentialCPM()).u[end]
-        @test Potts.anneal(prob, u, 3; seed = 1).cell.ticks == u.cell.ticks
+        @test PottsDynamics.anneal(prob, u, 3; seed = 1).cell.ticks == u.cell.ticks
     end
 end
 
@@ -397,7 +397,7 @@ end
         )
         sol = solve(prob, SequentialCPM())
         @test sol.stats.lifecycle.divisions >= 1                 # negative control
-        a = Potts.anneal(prob, 4; seed = 1)
+        a = PottsDynamics.anneal(prob, 4; seed = 1)
         @test maximum(a.ownership) == 1 && count(>(0), a.cell.volume) == 1
     end
 end
@@ -411,24 +411,24 @@ end
         driven = remake(prob; p = [:μ => 3.0])
         f, u0, p0 = driven.f, deepcopy(driven.u0), deepcopy(driven.p)
         for alg in (SequentialCPM(), CheckerboardCPM())
-            a = Potts.anneal(driven, 3; seed = 5, alg)
-            @test a.ownership == Potts.anneal(driven, 3; seed = 5, alg).ownership
+            a = PottsDynamics.anneal(driven, 3; seed = 5, alg)
+            @test a.ownership == PottsDynamics.anneal(driven, 3; seed = 5, alg).ownership
             # the seed is used
-            @test a.ownership != Potts.anneal(driven, 3; seed = 6, alg).ownership
+            @test a.ownership != PottsDynamics.anneal(driven, 3; seed = 6, alg).ownership
             @test driven.f === f && driven.u0.ownership == u0.ownership &&
                 driven.u0.cell.volume == u0.cell.volume && driven.p == p0
         end
         # the problem's own seed does not enter (only `seed`)
-        @test Potts.anneal(driven, 3; seed = 5).ownership ==
-            Potts.anneal(remake(driven; seed = 99), 3; seed = 5).ownership
-        z = Potts.anneal(driven, 0)
+        @test PottsDynamics.anneal(driven, 3; seed = 5).ownership ==
+            PottsDynamics.anneal(remake(driven; seed = 99), 3; seed = 5).ownership
+        z = PottsDynamics.anneal(driven, 0)
         @test z !== driven.u0 && z.ownership == σ && z.ownership !== driven.u0.ownership
         an_throws(
             ArgumentError, ["`mcs` must be non-negative", "pass `mcs >= 0`"],
-            () -> Potts.anneal(driven, -1)
+            () -> PottsDynamics.anneal(driven, -1)
         )
         # an annealed state can be annealed again and measured
-        @test valtype(Potts.boundary_lengths(driven, Potts.anneal(driven, z, 1))) === Int
+        @test valtype(PottsDynamics.boundary_lengths(driven, PottsDynamics.anneal(driven, z, 1))) === Int
     end
 end
 
@@ -452,7 +452,7 @@ end
         f = prob.f
         frozen = CorePotts.CPMFunction(
             f.delta_H; f.commit!, f.constraint,
-            temperature = Potts._ZeroTemperature(f.temperature), f.bias, f.acceptance,
+            temperature = PottsDynamics._ZeroTemperature(f.temperature), f.bias, f.acceptance,
             f.footprint, f.fingerprint, f.sys
         )
         for alg in (SequentialCPM(), CheckerboardCPM())
@@ -462,7 +462,7 @@ end
                     remake(prob; p = [:T => 0.0], seed = s, tspan = (0, 6)),
                     alg
                 ).u[end]
-                @test Potts.anneal(prob, 6; seed = s, alg).ownership == run0.ownership
+                @test PottsDynamics.anneal(prob, 6; seed = s, alg).ownership == run0.ownership
                 stale = solve(
                     remake(prob; f = frozen, seed = s, tspan = (0, 6)), alg;
                     save_start = false
@@ -490,11 +490,11 @@ end
         @test Symbol(solve(prob, SequentialCPM()).retcode) === :Unstable
         for alg in (SequentialCPM(), CheckerboardCPM())
             an_throws(
-                Potts.PottsSolveError, ["Unstable"],
-                () -> Potts.anneal(prob, 5; seed = 1, alg)
+                PottsDynamics.PottsSolveError, ["Unstable"],
+                () -> PottsDynamics.anneal(prob, 5; seed = 1, alg)
             )
         end
-        @test sprint(showerror, Potts.PottsSolveError("step failed")) == "step failed"
+        @test sprint(showerror, PottsDynamics.PottsSolveError("step failed")) == "step failed"
         # negative control: away from volume 8 the same model anneals
         σ2 = zeros(Int32, 16, 16)
         # volume 16: T = 0 grows it, ΔH finite
@@ -504,10 +504,10 @@ end
                 0, 5,
             ); seed = 1
         )
-        @test Potts.anneal(ok, 2; seed = 1).cell.volume[1] > 16
+        @test PottsDynamics.anneal(ok, 2; seed = 1).cell.volume[1] > 16
         an_throws(
             ArgumentError, ["`seed` must be non-negative", "pass `seed >= 0`"],
-            () -> Potts.anneal(ok, 1; seed = -1)
+            () -> PottsDynamics.anneal(ok, 1; seed = -1)
         )
     end
 end

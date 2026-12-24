@@ -1,5 +1,5 @@
 # Reviewer probe (P6.1h review; not a record). 4 threads.
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 const PM = 16
 function bond_counts(σ, k)
     n = Dict(:dd => 0, :ll => 0, :dl => 0, :dM => 0, :lM => 0)

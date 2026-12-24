@@ -48,7 +48,7 @@
 
 @testsetup module BarkerOffsetSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ------------------------------------------------------------------------------------------
 # Reference acceptance law (independent of CorePotts.Barker)
 # ------------------------------------------------------------------------------------------

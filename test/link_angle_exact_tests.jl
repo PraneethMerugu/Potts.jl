@@ -7,8 +7,8 @@
 # in Float64 and Float32. The ROCm item is in gpu_link_angle_exact_tests.jl.
 
 @testsetup module LinkExactSetup
-using Potts, Test
-using Potts: CorePotts, PottsCompileError
+using PottsDynamics, Test
+using PottsDynamics: CorePotts, PottsCompileError
 using Random: Xoshiro
 
 const NMODEL = Ref(0)
@@ -20,7 +20,7 @@ function chain_model(
         ordered = true
     )
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     name = Symbol(:LinkExact, NMODEL[] += 1)
     return Core.eval(
         m, quote
@@ -140,7 +140,7 @@ function selfcheck(prob, pairs)
         dH = energy_change(prob, u, prop)
         finite &= isfinite(dH)
         dtot = total_energy(prob, a) - total_energy(prob, u) +
-            Potts._killing_credit(prob, u, prop, a)
+            PottsDynamics._killing_credit(prob, u, prop, a)
         worst = max(worst, abs(dH - dtot))
         S = CorePotts.link_store(u.cell, :chain)
         inchain(c) = c != 0 && CorePotts.link_count(S, c) > 0
@@ -157,10 +157,10 @@ end
 @testitem "link and angle terms: exact ΔH, after-copy cell values (#232, D-398)" setup = [
     LinkExactSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     names = (:eccentricity, :orientation, :major_length, :minor_length, :polar_moment)
-    @test Set(Potts._SHAPE_NAMES) == Set(names)
+    @test Set(PottsDynamics._SHAPE_NAMES) == Set(names)
     function problem(
             body; lattice = :(Lattice((40, 24); boundary = Closed())), shift = 0,
             dims = (40, 24), T = Float64
@@ -327,7 +327,7 @@ end
         for (u, prop) in copies(prob)
             a = after(prob, u, prop)
             Hu, Ha = total_energy(prob, u), total_energy(prob, a)
-            dtot = Ha - Hu + Potts._killing_credit(prob, u, prop, a)
+            dtot = Ha - Hu + PottsDynamics._killing_credit(prob, u, prop, a)
             tol = (n + 20) * eps(Float32) * (abs(Hu) + abs(Ha))
             worst = max(worst, abs(energy_change(prob, u, prop) - dtot) / tol)
         end
@@ -338,8 +338,8 @@ end
 @testitem "links: the order of `a` and `b` in terms, rules and updates (D-398)" setup = [
     LinkExactSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # each cell its own `y`, so a term that reads `y[a]` and not `y[b]` sees the order
     Y = [1.0, 4.0, 2.0, 8.0, 3.0, 5.0]
     # a chain whose links run from the lower cell and from the higher one: 3 → 1 → 2 → 4 →
@@ -476,8 +476,8 @@ end
                 (:(k * (y[a] - y[b]) * distance), false),
             )
             sys = chain_model(Expr(:block, :(links(chain) => $E)))
-            e = only(e for e in Potts._p(sys, :energies) if e.domain isa Potts.EdgeDomain)
-            @test Potts._symmetric_ends(e.expr) == sym
+            e = only(e for e in PottsDynamics._p(sys, :energies) if e.domain isa PottsDynamics.EdgeDomain)
+            @test PottsDynamics._symmetric_ends(e.expr) == sym
         end
     end
 end
@@ -485,7 +485,7 @@ end
 @testitem "link and angle terms: population folds are snapshots (D-041, D-398)" setup = [
     LinkExactSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     body = quote
         links(chain) => mean(volume for c in cells) / 25 * (distance - 5)^2
         angles(chain) => maximum(eccentricity for c in cells) * curvature^2
@@ -512,7 +512,7 @@ end
 @testitem "link and angle terms: what stays refused (D-398)" setup = [
     LinkExactSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # an `@on_copy`-written cell variable, as in cell terms
     oncopy = (:(@on_copy y[new] ~ y[old] + 1.0),)
     e = refusal(
@@ -535,7 +535,7 @@ end
             ),
         )
         e = refusal(body)
-        @test e isa Potts.PottsCompileError && occursin("`$n`", sprint(showerror, e))
+        @test e isa PottsDynamics.PottsCompileError && occursin("`$n`", sprint(showerror, e))
     end
     # a fixed cell id: ΔH evaluates only the links and triples of the copy's two cells
     for (body, n) in (

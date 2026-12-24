@@ -12,9 +12,9 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
 - **Verify** in a fresh process with Kaimon `run_tests(project_path=<wt> or <wt>/lib/<Pkg>,
   profile="<group>", pattern="<regex>")`. The profile is the test group: each package root
   has a generated `kaimon.toml` with one profile per group of its `test_groups.toml`. Without
-  a profile, a run is the package's `kaimon_default`: `Potts_core` at the root, `core` in
+  a profile, a run is the package's `kaimon_default`: `PottsDynamics_core` at the root, `core` in
   CorePotts, LatticePDE and PottsModels, and `All` in LatticeFields. Examples:
-  `project_path=<wt>/lib/CorePotts, profile="qa"`; `project_path=<wt>, profile="Potts_qa"`;
+  `project_path=<wt>/lib/CorePotts, profile="qa"`; `project_path=<wt>, profile="PottsDynamics_qa"`;
   ROCm: `project_path=<wt>/lib/<Pkg>, profile="gpu", pattern="<regex>"` or
   `project_path=<wt>, profile="GPU", pattern="<regex>"`. A `pattern="group=..."` throws.
 - **One `check_tests` per run**, after the reported `~eta`; do Runic, `ExplicitImports` and
@@ -26,7 +26,7 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
 - **The gate** is `GROUP=Gate`: whole suites in parallel lanes, each pinned to its own cores
   and 40G scope. Start it from Bash with `run_in_background: true` and `timeout: 7200000`:
   `~/potts-queue/gate.sh "$(pwd)" '<lanes>'`. `<lanes>` is a regex on the lane sets `GPU`,
-  `Libs`, `Potts` and `PottsModels` (a full match); without it, `Libs`, `Potts` and
+  `Libs`, `PottsDynamics` and `PottsModels` (a full match); without it, `Libs`, `PottsDynamics` and
   `PottsModels` run. The logs and `summary.txt` are in `/tmp/gate-$(basename "$(pwd)")`; the
   exit code is non-zero when a lane failed. Without `timeout`, Bash stops a background
   command after 30 min. At the timeout, the gate and all its lanes stop and no
@@ -50,7 +50,7 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   Under Hub triggers (`D-374`, 1h token cap), no trigger runs CPU `gate.sh` lanes: the review
   starts when the PR's "CPU tests" check ends (`pr-cpu-review.yml` adds `needs-review`) and
   reads it, and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites. A local CPU gate is optional; for local/manual gates,
-  when `src/` or `lib/*/src/` changes run `Libs|Potts`, add `PottsModels` when `src/` or
+  when `src/` or `lib/*/src/` changes run `Libs|PottsDynamics`, add `PottsModels` when `src/` or
   `lib/PottsModels` changes, and add `GPU` when device or kernel code changes.
 - Direct Julia runs go through `~/potts-queue/julia-scoped.sh` inside `timeout -s KILL
   <secs>`. Never use `kill`, `pkill`, `pgrep -f` or `pkill -f`.

@@ -13,7 +13,7 @@
 
 @testsetup module AkeebClockLawSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 # no Statistics dependency in this test environment
 law_mean(x) = sum(x) / length(x)
 function law_cor(a, b)

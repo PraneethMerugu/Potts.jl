@@ -308,7 +308,7 @@ function warm(dir, o)
     else
         ""
     end
-    code = "using BenchmarkTools, Potts, PottsModels, KernelAbstractions$dev"
+    code = "using BenchmarkTools, PottsDynamics, PottsModels, KernelAbstractions$dev"
     proj = joinpath(dir, "benchmark")
     cmd = `$(BenchMachine.mem_cmd(o.machine)) $(BenchMachine.work_cmd(o.machine)) \
         $(julia_bin()) --startup-file=no --project=$proj -e $code`

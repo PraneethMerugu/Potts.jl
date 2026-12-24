@@ -3,9 +3,9 @@
 # `plot(sol; idxs)`. The recipes have their own tests, in the items that load Makie.
 
 @testsetup module PlottingContractSetup
-using Potts, Test
-using Potts: CorePotts
-using Potts.LatticeFields: field_frame
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
+using PottsDynamics.LatticeFields: field_frame
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
 module PlotPDE
@@ -57,7 +57,7 @@ end
 @testitem "plotting contract: field_frame of a coupled run" setup = [
     PlottingContractSetup,
 ] tags = [:potts, :plotting] begin
-    using Potts
+    using PottsDynamics
     using .PlottingContractSetup: plot_problem, KeptFrames, field_frame, PlotPDE
     prob = plot_problem()
     sol = solve(prob, SequentialCPM(); saveat = 2)
@@ -101,9 +101,9 @@ end
 @testitem "plotting contract: kind names and exports" setup = [
     PlottingContractSetup,
 ] tags = [:potts, :plotting] begin
-    using Potts
+    using PottsDynamics
     using .PlottingContractSetup: plot_problem, KeptFrames
-    using Potts: CorePotts, LatticeFields
+    using PottsDynamics: CorePotts, LatticeFields
     prob = plot_problem()
     sol = solve(prob, SequentialCPM(); saveat = 3)
     names = [:medium, :dark, :light]
@@ -117,18 +117,18 @@ end
             :pottsplot, :pottsplot!, :pottsboundaries, :pottsboundaries!, :contactmap,
             :contactmap!,
         )
-        @test Base.isexported(Potts, n) && getglobal(Potts, n) === getglobal(CorePotts, n)
+        @test Base.isexported(PottsDynamics, n) && getglobal(PottsDynamics, n) === getglobal(CorePotts, n)
     end
     for n in (:fieldplot, :fieldplot!)
-        @test Base.isexported(Potts, n) &&
-            getglobal(Potts, n) === getglobal(LatticeFields, n)
+        @test Base.isexported(PottsDynamics, n) &&
+            getglobal(PottsDynamics, n) === getglobal(LatticeFields, n)
     end
 end
 
 @testitem "plotting contract: sol(ts; idxs) of a list of quantities" setup = [
     PlottingContractSetup,
 ] tags = [:potts, :plotting] begin
-    using Potts
+    using PottsDynamics
     using .PlottingContractSetup: plot_problem
     sol = solve(plot_problem(), SequentialCPM(); saveat = 2)
     ts = [0, 4, 6]

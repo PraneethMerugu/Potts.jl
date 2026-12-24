@@ -4,8 +4,8 @@
 # rule and the status word.
 
 @testsetup module SmallFoldsSetup
-using Potts, Test, StableRNGs, Statistics
-using Potts: CorePotts
+using PottsDynamics, Test, StableRNGs, Statistics
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 # Folds over the cells of kind A (several) and B (one); `istop` and `bw` are cell updates,
@@ -152,7 +152,7 @@ end
 # replaces the update
 function sf_fail_system(ex; section = :(@after_mcs r ~ $ex))
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     return mtkcompile(
         Core.eval(
             m, quote
@@ -173,7 +173,7 @@ function sf_fail_system(ex; section = :(@after_mcs r ~ $ex))
     )
 end
 
-const RC = Potts.SciMLBase.ReturnCode
+const RC = PottsDynamics.SciMLBase.ReturnCode
 const SF_REASON = r"an `only` fold found no element or several"
 
 # Solve; a run expected to fail must end in `Failure` and warn with the fold's reason
@@ -188,7 +188,7 @@ end
 # strip of sites (5:10, 5)) converts its gated sites at MCS 1
 function sf_convert_system(at)
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     return mtkcompile(
         Core.eval(
             m, quote
@@ -328,7 +328,7 @@ end
 # `@on_copy pick[target] ~ ex`: a copy writes a site fold around the target
 function sf_copy_system(ex)
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     return mtkcompile(
         Core.eval(
             m, quote
@@ -528,19 +528,19 @@ end
         for _ in 1:20
             x = 1.0e4 .+ randn(rng, rand(rng, 2:40))
             ref = var(x)
-            @test Potts.DSL.var(Float32.(x)) ≈ var(Float32.(x)) rtol = 1.0e-3
-            @test Potts.DSL.var(x) ≈ ref rtol = 1.0e-10
-            @test Potts.DSL.var(x; corrected = false) ≈ var(x; corrected = false) rtol =
+            @test PottsDynamics.DSL.var(Float32.(x)) ≈ var(Float32.(x)) rtol = 1.0e-3
+            @test PottsDynamics.DSL.var(x) ≈ ref rtol = 1.0e-10
+            @test PottsDynamics.DSL.var(x; corrected = false) ≈ var(x; corrected = false) rtol =
                 1.0e-10
             # d/dt var((1 + t) x) at t = 0 is 2 var(x)
-            d = Potts.DSL.var(ForwardDiff.Dual.(x, x))
+            d = PottsDynamics.DSL.var(ForwardDiff.Dual.(x, x))
             @test ForwardDiff.value(d) ≈ ref rtol = 1.0e-10
             @test ForwardDiff.partials(d, 1) ≈ 2ref rtol = 1.0e-8
         end
-        @test isnan(Potts.DSL.var([1.0])) && Potts.DSL.var([1.0]; corrected = false) == 0
-        @test isnan(Potts.DSL.var(Float64[]; corrected = false))
-        @test Potts.DSL.var(Float32[]) isa Float32 && isnan(Potts.DSL.var(Float32[]))
-        @test nameof(Potts.DSL.var) === :var
+        @test isnan(PottsDynamics.DSL.var([1.0])) && PottsDynamics.DSL.var([1.0]; corrected = false) == 0
+        @test isnan(PottsDynamics.DSL.var(Float64[]; corrected = false))
+        @test PottsDynamics.DSL.var(Float32[]) isa Float32 && isnan(PottsDynamics.DSL.var(Float32[]))
+        @test nameof(PottsDynamics.DSL.var) === :var
     end
 end
 
@@ -549,7 +549,7 @@ end
 ] tags = [:potts, :small_folds] begin
     @testset "fold keywords and domains are checked when the model is built" begin
         m = Module()
-        Core.eval(m, :(using Potts))
+        Core.eval(m, :(using PottsDynamics))
         model(ex) = Core.eval(
             m, quote
                 @potts_model SFBad begin

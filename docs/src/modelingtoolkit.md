@@ -1,6 +1,6 @@
 # [Relation to ModelingToolkit](@id modelingtoolkit)
 
-This page states exactly what Potts.jl takes from
+This page states exactly what PottsDynamics.jl takes from
 [ModelingToolkit](https://docs.sciml.ai/ModelingToolkit/stable/) (MTK) and what it does
 itself. Each claim below comes with the public function that makes it true and a short
 example that you can run. The acceptance test
@@ -10,17 +10,17 @@ claim is given in brackets, e.g. [C1].
 
 ## The claim in brief
 
-Potts.jl is built on ModelingToolkit. Every Potts model is a ModelingToolkit system: an
+PottsDynamics.jl is built on ModelingToolkit. Every Potts model is a ModelingToolkit system: an
 `AbstractSystem` whose parameters, state variables, equations, observables, update rules
 and Hamiltonian are Symbolics expressions that ModelingToolkit's generic tools can
 inspect and index. The model wraps a complete ModelingToolkit `System`,
-`Potts.inner(sys)`, which MTK's tools take where they need a `System`. The continuous parts of a model, its cell- and model-scale
-ODEs, are ModelingToolkit systems compiled by `mtkcompile`; Potts.jl lowers the simplified
+`PottsDynamics.inner(sys)`, which MTK's tools take where they need a `System`. The continuous parts of a model, its cell- and model-scale
+ODEs, are ModelingToolkit systems compiled by `mtkcompile`; PottsDynamics.jl lowers the simplified
 equations into its batched kernels. Entity-local initialization equations are
 ModelingToolkit initialization systems, solved per cell by MTK's `InitializationProblem`.
 Existing ModelingToolkit models plug in as components, continuous ones and clocked ones.
 The stochastic lattice dynamics, a Markov operator over cell ownership with no equation
-form in ModelingToolkit, are compiled from the symbolic Hamiltonian by Potts.jl's own code
+form in ModelingToolkit, are compiled from the symbolic Hamiltonian by PottsDynamics.jl's own code
 generator into fused CPU and GPU kernels. This is the same division of labor Catalyst
 uses for spatial reaction networks.
 
@@ -31,19 +31,19 @@ variable, a model ODE, a diffusing field from a `PDESystem`, an update rule, an
 initialization equation and a ModelingToolkit component in every cell:
 
 ```@example mtk
-using Potts
-using Potts.ModelingToolkitBase: System
-using Potts.Fields: PDESystem, Differential, @variables, @parameters, laplacian, lattice_domain
+using PottsDynamics
+using PottsDynamics.ModelingToolkitBase: System
+using PottsDynamics.Fields: PDESystem, Differential, @variables, @parameters, laplacian, lattice_domain
 
-@variables y(Potts.t) = 1.0
+@variables y(PottsDynamics.t) = 1.0
 @parameters kc = 0.1
-@named decay = System([Potts.D(y) ~ -kc * y], Potts.t)   # an ordinary MTK model
+@named decay = System([PottsDynamics.D(y) ~ -kc * y], PottsDynamics.t)   # an ordinary MTK model
 
 @parameters px py Dc = 0.1
 @variables c(..) = 0.0
-C = c(Potts.t, px, py)
-@named heat = PDESystem([Differential(Potts.t)(C) ~ Dc * laplacian(C) - 0.1 * C], [],   # a field PDE, stepped by Potts
-    lattice_domain(Potts.t, (px, py), (12, 8)), [Potts.t, px, py], [C], [Dc])
+C = c(PottsDynamics.t, px, py)
+@named heat = PDESystem([Differential(PottsDynamics.t)(C) ~ Dc * laplacian(C) - 0.1 * C], [],   # a field PDE, stepped by PottsDynamics
+    lattice_domain(PottsDynamics.t, (px, py), (12, 8)), [PottsDynamics.t, px, py], [C], [Dc])
 
 @potts_model AllParts begin
     @kinds medium A
@@ -84,12 +84,12 @@ nothing # hide
 ## A model is an `AbstractSystem` [C1, C2]
 
 A Potts model is a `PottsSystem`, a subtype of ModelingToolkit's `AbstractSystem` that
-holds a complete MTK `System` (`Potts.inner(sys)`) for its quantities, equations and
+holds a complete MTK `System` (`PottsDynamics.inner(sys)`) for its quantities, equations and
 observed quantities. The lattice, kinds and sweep are the Potts layer around it.
 
 ```@example mtk
-const MTK = Potts.ModelingToolkitBase
-(sys isa MTK.AbstractSystem, sys isa MTK.System, Potts.inner(sys) isa MTK.System, MTK.iscomplete(Potts.inner(sys)))
+const MTK = PottsDynamics.ModelingToolkitBase
+(sys isa MTK.AbstractSystem, sys isa MTK.System, PottsDynamics.inner(sys) isa MTK.System, MTK.iscomplete(PottsDynamics.inner(sys)))
 ```
 
 MTK's own accessors work on it and return Symbolics objects:
@@ -107,7 +107,7 @@ Parameters are MTK parameters, and built-ins such as `kind` and `volume` are MTK
 cell variable, a built-in, …) is its `potts_entity` metadata:
 
 ```@example mtk
-(all(MTK.isparameter, MTK.parameters(sys)), MTK.isinput(kind), Potts.get_potts_entity(kind))
+(all(MTK.isparameter, MTK.parameters(sys)), MTK.isinput(kind), PottsDynamics.get_potts_entity(kind))
 ```
 
 `MTK.unknowns`, `MTK.observed`, `MTK.initial_conditions` (each parameter's value),
@@ -115,15 +115,15 @@ cell variable, a built-in, …) is its `potts_entity` metadata:
 `nameof` work too, and `sys.k` is the declared symbol `k`. A model is complete
 (`MTK.iscomplete(sys)` is `true`), so `sys.k` is never namespaced. Potts models merge with
 MTK's `extend` (`@extend`), compose with MTK's `compose`, and rename with MTK's `rename` (and
-`@named models[1:n] = Model()`). `Potts.component(name, system, model)` makes an MTK `System` a
+`@named models[1:n] = Model()`). `PottsDynamics.component(name, system, model)` makes an MTK `System` a
 component of the model (for a Catalyst reaction network the system is
 `Catalyst.ode_model(complete(rn))`). The component joins as a model-scope component, as with
 `@components model name = system`, and its quantities are namespaced, `name₊x`:
 
 ```@example mtk
-@variables z(Potts.t) = 1.0
+@variables z(PottsDynamics.t) = 1.0
 @parameters kz = 0.5
-@named zdecay = System([Potts.D(z) ~ -kz * z], Potts.t)
+@named zdecay = System([PottsDynamics.D(z) ~ -kz * z], PottsDynamics.t)
 composed = compose(sys, [zdecay])
 zsol = solve(PottsProblem(composed, [ownership => σ, kind => [:A, :A]], (0, 5); seed = 3,
     field_solver = ExplicitEuler(substeps = 2)), SequentialCPM(); save_everystep = false)
@@ -142,20 +142,20 @@ SymbolicIndexingInterface (SII) indexes a problem, a solution and an integrator 
 including an algebraic variable that is not stored:
 
 ```@example mtk
-using Potts.SymbolicIndexingInterface: getp, getu
+using PottsDynamics.SymbolicIndexingInterface: getp, getu
 sol = solve(prob, SequentialCPM(); saveat = 1)
 (k = getp(prob, :k)(prob), x = getu(sol, :x)(sol)[end], excess = sol[:excess][end])
 ```
 
-`LatticePDE.discretize(Potts.fields(sys), disc)` gives one SciML problem: an `ODEProblem` of
+`LatticePDE.discretize(PottsDynamics.fields(sys), disc)` gives one SciML problem: an `ODEProblem` of
 the rates, or a `DiscreteProblem` of the maps. A field algorithm steps it, and so does an
 OrdinaryDiffEq solver. [SciML interop](@ref fields-sciml) shows the keywords of
 `discretize`, sparse Jacobians, the integrator and the solution.
 
-A `PDESystem` coupled by `@fields` or `Potts.couple` stays a plain ModelingToolkit system.
-`Potts.fields(model)` is the `PDESystem` of the model's fields, and
-`Potts.field_inputs(integ)` gives its inputs at the CPM state of an integrator, so
-`discretize(Potts.fields(model), disc; inputs = collect(Potts.field_inputs(integ)))` solves the
+A `PDESystem` coupled by `@fields` or `PottsDynamics.couple` stays a plain ModelingToolkit system.
+`PottsDynamics.fields(model)` is the `PDESystem` of the model's fields, and
+`PottsDynamics.field_inputs(integ)` gives its inputs at the CPM state of an integrator, so
+`discretize(PottsDynamics.fields(model), disc; inputs = collect(PottsDynamics.field_inputs(integ)))` solves the
 fields with any SciML solver. The result matches the owned run only while σ is frozen: see
 [The SciML path](@ref manual-sciml-path).
 
@@ -165,11 +165,11 @@ saved MCS.
 
 ## [The fields under another discretization](@id mtk-discretization)
 
-As above, `Potts.fields(model)` is a plain ModelingToolkit `PDESystem`, with each binding
+As above, `PottsDynamics.fields(model)` is a plain ModelingToolkit `PDESystem`, with each binding
 written in as its CPM input:
 
 ```@example mtk
-Potts.fields(sys) isa PDESystem
+PottsDynamics.fields(sys) isa PDESystem
 ```
 
 `PottsProblem(…; discretization)` gives the model's fields to any
@@ -178,11 +178,11 @@ Potts.fields(sys) isa PDESystem
 1. Leave `discretization` out, or give a `LatticeDiscretization` of the model's lattice:
    the fields are the fused lattice fields, and the run is the same.
 2. Give any other discretization: each MCS window steps
-   `discretize(Potts.fields(model), discretization; inputs)`, solved with `field_solver`
+   `discretize(PottsDynamics.fields(model), discretization; inputs)`, solved with `field_solver`
    (a SciML algorithm such as `Tsit5()`), on the CPU.
 
 ```@example mtk
-using Potts.LatticePDE: LatticeDiscretization, Grid
+using PottsDynamics.LatticePDE: LatticeDiscretization, Grid
 lprob = remake(prob; discretization = LatticeDiscretization(Grid((12, 8))))
 solve(lprob, SequentialCPM())[:c][end] == solve(prob, SequentialCPM())[:c][end]
 ```
@@ -191,7 +191,7 @@ A discretization of the second kind must meet these rules. `PottsProblem` and `r
 check them and throw an `ArgumentError` otherwise:
 
 - `discretize` takes `inputs = [name => array, …]`, the CPM inputs at that MCS
-  ([`Potts.field_inputs`](@ref) names them).
+  ([`PottsDynamics.field_inputs`](@ref) names them).
 - The integrator reads and writes each field by name (`getu`, `setu`) as a vector of the
   lattice's sites in column-major order.
 - The integrator sets each input and parameter by name (`setp`).
@@ -219,30 +219,30 @@ not exposed yet.
 
 ## The Hamiltonian as Symbolics expressions [C3]
 
-`Potts.hamiltonian(sys)` gives the `@energy` terms as `domain => expr` pairs of Symbolics
-expressions; `Potts.drives(sys)` gives the drives, and the sweep payload's `constraints`
+`PottsDynamics.hamiltonian(sys)` gives the `@energy` terms as `domain => expr` pairs of Symbolics
+expressions; `PottsDynamics.drives(sys)` gives the drives, and the sweep payload's `constraints`
 gives the constraints. Generic code reads the whole sweep definition through MTK's metadata API:
 
 ```@example mtk
-Potts.hamiltonian(sys)
+PottsDynamics.hamiltonian(sys)
 ```
 
 ```@example mtk
-spec = MTK.getmetadata(Potts.inner(sys), Potts.PottsSweepSpec, nothing)
-(MTK.hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec), MTK.hasmetadata(decay, Potts.PottsSweepSpec),
- isequal(spec.hamiltonian, Potts.hamiltonian(sys)))
+spec = MTK.getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing)
+(MTK.hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec), MTK.hasmetadata(decay, PottsDynamics.PottsSweepSpec),
+ isequal(spec.hamiltonian, PottsDynamics.hamiltonian(sys)))
 ```
 
 ## Cell and model ODEs through `mtkcompile` [C4]
 
-`Potts.ode_system(csys, :cell)` and `Potts.ode_system(csys, :model)` return the
+`PottsDynamics.ode_system(csys, :cell)` and `PottsDynamics.ode_system(csys, :model)` return the
 ModelingToolkit `System` that `mtkcompile` produced from a compiled model `csys` (`nothing`
 for a scope without ODEs). The algebraic variable `excess` is one of its `observed`
 equations, not an unknown, and the problem does not store it:
 
 ```@example mtk
 csys = mtkcompile(sys)
-o = Potts.ode_system(csys, :cell)
+o = PottsDynamics.ode_system(csys, :cell)
 (MTK.isscheduled(o), MTK.unknowns(o), MTK.observed(o))
 ```
 
@@ -250,7 +250,7 @@ o = Potts.ode_system(csys, :cell)
 propertynames(prob.u0.cell)
 ```
 
-Potts then lowers these simplified equations into one batched kernel that steps every
+PottsDynamics then lowers these simplified equations into one batched kernel that steps every
 cell at once (see [Equations and solvers](@ref manual-equations)).
 
 ## Components [C5]
@@ -267,42 +267,42 @@ sol[:decay₊y][end]
 ## Update rules in MTK's `Pre` form [C6]
 
 A model's update rules are Symbolics equations in ModelingToolkit's `Pre` form that MTK's
-generic tools can inspect. `Potts.updates(sys)` lists each `@before_mcs`, `@after_mcs` and
+generic tools can inspect. `PottsDynamics.updates(sys)` lists each `@before_mcs`, `@after_mcs` and
 `@on_copy` statement with its phase, scope and cadence:
 
 ```@example mtk
-u = only(Potts.updates(sys))
+u = only(PottsDynamics.updates(sys))
 (u.phase, u.scope, u.every, u.eq)
 ```
 
-Update rules are not ModelingToolkit events: Potts compiles and runs them in its sweep,
-and the events of its inner `System`, `MTK.discrete_events(Potts.inner(sys))` and
-`MTK.continuous_events(Potts.inner(sys))`, are empty:
+Update rules are not ModelingToolkit events: PottsDynamics compiles and runs them in its sweep,
+and the events of its inner `System`, `MTK.discrete_events(PottsDynamics.inner(sys))` and
+`MTK.continuous_events(PottsDynamics.inner(sys))`, are empty:
 
 ```@example mtk
-(MTK.discrete_events(Potts.inner(sys)), MTK.continuous_events(Potts.inner(sys)))
+(MTK.discrete_events(PottsDynamics.inner(sys)), MTK.continuous_events(PottsDynamics.inner(sys)))
 ```
 
 ## Initialization per cell [C7]
 
-`Potts.initialization_system(csys, :cell)` is a complete `System` whose
+`PottsDynamics.initialization_system(csys, :cell)` is a complete `System` whose
 `initialization_equations` are the model's `@initialization_equations`, with inputs such
-as `volume` as its parameters. When a problem is built, Potts builds MTK's
+as `volume` as its parameters. When a problem is built, PottsDynamics builds MTK's
 `InitializationProblem` of that system and solves its residual for every cell. Here `rt = √volume`, so the two
 cells start with different values:
 
 ```@example mtk
-isys = Potts.initialization_system(csys, :cell)
+isys = PottsDynamics.initialization_system(csys, :cell)
 integ = init(prob, SequentialCPM(); save_everystep = false)
 (MTK.initialization_equations(isys), integ[:rt])
 ```
 
-Cross-entity and lattice initialization stay in Potts' own initialization phase (see
+Cross-entity and lattice initialization stay in PottsDynamics' own initialization phase (see
 [Variables](@ref manual-variables)).
 
 ## What ModelingToolkit does not do
 
-- **It does not simulate the CPM sweep** [C9]. `mtkcompile` of a Potts model is Potts'
+- **It does not simulate the CPM sweep** [C9]. `mtkcompile` of a Potts model is PottsDynamics'
   own method and returns a `CompiledPottsSystem`, not an MTK `System`. A Potts model is
   solved through `PottsProblem`; MTK's `ODEProblem` and `JumpProblem` of a Potts model are
   `ArgumentError`s that point there:
@@ -317,11 +317,11 @@ Cross-entity and lattice initialization stay in Potts' own initialization phase 
 
 - **Fields are not compiled by MTK** [C8]. A field's equations come from a
   ModelingToolkit `PDESystem`, and `MTK.equations` lists them. MTK does not discretize or
-  step them. LatticePDE lowers the `PDESystem` to lattice kernels, and Potts steps them in
-  the MCS loop with the problem's `field_solver`. `Potts.ode_system(csys, :field)` is an
+  step them. LatticePDE lowers the `PDESystem` to lattice kernels, and PottsDynamics steps them in
+  the MCS loop with the problem's `field_solver`. `PottsDynamics.ode_system(csys, :field)` is an
   `ArgumentError` that gives the SciML route below.
 
-- **Update rules are not MTK events** [C6]. They are compiled and run by Potts, so a
+- **Update rules are not MTK events** [C6]. They are compiled and run by PottsDynamics, so a
   reader of `MTK.discrete_events` sees none.
 
 Planned: update rules as ModelingToolkit callbacks (`SymbolicDiscreteCallback`), and

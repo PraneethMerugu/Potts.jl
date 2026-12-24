@@ -7,7 +7,7 @@
 
 @testsetup module AkeebInitialStateSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 # leaders and followers among the live cells of a state, by kind code (1 leader, 2 follower)
 function akeeb_u0_counts(u)
     k, v = Array(u.cell.kind), Array(u.cell.volume)

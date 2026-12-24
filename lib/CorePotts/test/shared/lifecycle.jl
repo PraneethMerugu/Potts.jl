@@ -42,7 +42,7 @@ function wide_walk(w)
         b.pint isa CorePotts._PairedArray
 end
 
-# D-081: a frozen mask that derives from the state (as Potts' `[frozen]` kinds) is
+# D-081: a frozen mask that derives from the state (as PottsDynamics' `[frozen]` kinds) is
 # recomputed after every MCS with a lifecycle event, by `refresh_frozen!` and by `reinit!`.
 # `FrozenKind(k)`: the standard rule (built on the device), the sites of cells of kind `k`
 # are frozen. `nothing`: a static mask. `fk_mask` is the oracle: the rule written out on a

@@ -44,7 +44,7 @@
 
 @testsetup module OnCopyIntegralSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures rejected after the change
 @potts_model SiteBare begin
@@ -223,7 +223,7 @@ end
             )
             e, msg = on_copy_error(build)
             # DEFECT CHECK (folds: build today)
-            @test e isa Potts.PottsCompileError
+            @test e isa PottsDynamics.PottsCompileError
             @test occursin("integral", msg)
         end
     end

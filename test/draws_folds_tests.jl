@@ -4,17 +4,17 @@
 # never silently becomes a build-time constant), and that models without them are unchanged.
 
 @testsetup module DrawsFoldsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Test, Potts
+using Test, PottsDynamics
 
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 # a model whose body is `ex` (an update, energy, …) on a small two-kind lattice
 function _df_model(sections::Expr...; extra = false, temperature = :T)
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     Core.eval(
         m, quote
             @potts_model DF begin
@@ -94,8 +94,8 @@ end
             if shown === nothing
                 c = _df_build(ex)
                 @test any(
-                    u -> Potts._has_draw(u.eq.rhs),
-                    Potts._p(getfield(c, :sys), :updates)
+                    u -> PottsDynamics._has_draw(u.eq.rhs),
+                    PottsDynamics._p(getfield(c, :sys), :updates)
                 )
             else
                 msg = _df_msg(() -> _df_build(ex))
@@ -108,7 +108,7 @@ end
                 :(randn(q, 2.0; lower_bound = 0.0)),
             )
             c = _df_build(:(@after_mcs x ~ $call))
-            @test any(u -> Potts._has_draw(u.eq.rhs), Potts._p(getfield(c, :sys), :updates))
+            @test any(u -> PottsDynamics._has_draw(u.eq.rhs), PottsDynamics._p(getfield(c, :sys), :updates))
         end
         # a negative SD is an error when it is a number
         @test occursin(
@@ -155,8 +155,8 @@ end
             :(@observed m ~ count(neighbor_kind == medium for _ in contacts(big)));
             extra = true
         )
-        @test length(Potts._contact_folds(getfield(c, :sys))) == 4
-        @test Set(r for (_, r, _) in Potts._contact_folds(getfield(c, :sys))) ==
+        @test length(PottsDynamics._contact_folds(getfield(c, :sys))) == 4
+        @test Set(r for (_, r, _) in PottsDynamics._contact_folds(getfield(c, :sys))) ==
             Set([:contact, :vn, :big])
         # the Moore(2) fold's commit reads that far
         @test getfield(c, :footprint).read == 2
@@ -178,8 +178,8 @@ end
                 )
             )
         )
-        @test length(Potts._contact_folds(getfield(a, :sys))) == 2
-        @test sort(last.(Potts._contact_trackers(a))) == [UInt64(0b011), UInt64(0b100)]
+        @test length(PottsDynamics._contact_folds(getfield(a, :sys))) == 2
+        @test sort(last.(PottsDynamics._contact_trackers(a))) == [UInt64(0b011), UInt64(0b100)]
         # rejected, each with a message naming the rule
         for (sections, needle) in (
                 (
@@ -221,9 +221,9 @@ end
         p = _df_build(:(@after_mcs z ~ count(volume > 5 for c in cells)))
         @test !any(
             u -> occursin("contacts_", string(u.eq.rhs)),
-            Potts._p(getfield(p, :sys), :updates)
+            PottsDynamics._p(getfield(p, :sys), :updates)
         )
-        @test Potts.DSL.count(isodd, [1, 2, 3]) == 2 && nameof(Potts.DSL.count) === :count
+        @test PottsDynamics.DSL.count(isodd, [1, 2, 3]) == 2 && nameof(PottsDynamics.DSL.count) === :count
     end
 end
 
@@ -236,9 +236,9 @@ end
         c = _df_build(:(@after_mcs x ~ volume + 1))
         # the constructor records that it built neither, so mtkcompile and PottsProblem skip
         # the walks (review F1)
-        @test !Potts._may_have(getfield(c, :sys), :folds) &&
-            !Potts._may_have(getfield(c, :sys), :bounded)
-        @test isempty(Potts._contact_trackers(c))
+        @test !PottsDynamics._may_have(getfield(c, :sys), :folds) &&
+            !PottsDynamics._may_have(getfield(c, :sys), :bounded)
+        @test isempty(PottsDynamics._contact_trackers(c))
         f = _df_build(
             :(
                 @after_mcs x ~
@@ -246,16 +246,16 @@ end
                     randn(0.0, 1.0; lower_bound = -1.0)
             )
         )
-        @test Potts._may_have(getfield(f, :sys), :folds) &&
-            Potts._may_have(getfield(f, :sys), :bounded) &&
-            length(Potts._contact_trackers(f)) == 1
+        @test PottsDynamics._may_have(getfield(f, :sys), :folds) &&
+            PottsDynamics._may_have(getfield(f, :sys), :bounded) &&
+            length(PottsDynamics._contact_trackers(f)) == 1
         prob = PottsProblem(c, _df_state(), (0, 1))
         @test !haskey(prob.relations, :contact_counts) &&
             !haskey(prob.u0.model, CorePotts.MODEL_STATUS)
         integ = init(prob, SequentialCPM(); save_everystep = false)
         step!(integ)
         @test (@allocated step!(integ)) == 0
-        @inferred Potts.SciMLBase.step!(integ)
+        @inferred PottsDynamics.SciMLBase.step!(integ)
         b = PottsProblem(
             _df_build(:(@after_mcs x ~ randn(0.0, 1.0; lower_bound = 5.0))), _df_state(), (
                 0, 1,
@@ -272,7 +272,7 @@ end
                 b10, alg;
                 saveat = 1
             )
-            @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure &&
+            @test sol.retcode == PottsDynamics.SciMLBase.ReturnCode.Failure &&
                 isnan(sol.u[end].cell.x[1]) && sol.t[end] == 1
         end
     end
@@ -286,9 +286,9 @@ end
 ] tags = [
     :potts, :draws_folds,
 ] begin
-    using Potts: Symbolics, SymbolicUtils
+    using PottsDynamics: Symbolics, SymbolicUtils
     using Random: Xoshiro
-    R = Potts.DSL.rand
+    R = PottsDynamics.DSL.rand
     # the number of nodes of a symbolic expression
     nodes(x) = (
         y = Symbolics.unwrap(x); SymbolicUtils.iscall(y) ?
@@ -300,7 +300,7 @@ end
         y = Symbolics.unwrap(x)
         SymbolicUtils.isconst(y) && return SymbolicUtils.unwrap_const(y)
         op = SymbolicUtils.operation(y)
-        op === Potts.random_uniform && return u
+        op === PottsDynamics.random_uniform && return u
         return op(map(a -> at(a, u), SymbolicUtils.arguments(y))...)
     end
     @testset "constant size, one draw" begin
@@ -309,8 +309,8 @@ end
         @test nodes(R(1:10_000)) < 10 < nodes(R(Tuple(1:10)))
         for r in (1:6, -3:5, Base.OneTo(7), 10:-2:0, 0.0:0.25:1.0, Int32(2):Int32(9))
             x = R(r)
-            @test Potts._has_draw(x)
-            @test Potts._has_op(Symbolics.unwrap(x), Potts._range_index)
+            @test PottsDynamics._has_draw(x)
+            @test PottsDynamics._has_op(Symbolics.unwrap(x), PottsDynamics._range_index)
         end
     end
     @testset "the tuple's element for the same draw: $r" for r in (
@@ -333,11 +333,11 @@ end
     end
     @testset "Float32 and Float64 indices" begin
         for T in (Float32, Float64), n in (1, 2, 6, 10_000, 2^23)
-            ks = map(u -> Potts._range_index(n * u, n), T[1.0e-7, 0.5, prevfloat(T(1))])
+            ks = map(u -> PottsDynamics._range_index(n * u, n), T[1.0e-7, 0.5, prevfloat(T(1))])
             @test eltype(ks) === Int32 && all(k -> 0 <= k < n, ks)
         end
-        @test Potts._range_index(6.0f0, 6) === Int32(5)
-        @test Potts._range_index(NaN32, 6) in Int32(0):Int32(5)
+        @test PottsDynamics._range_index(6.0f0, 6) === Int32(5)
+        @test PottsDynamics._range_index(NaN32, 6) in Int32(0):Int32(5)
     end
     @testset "one element: no draw; empty or too long: refused" begin
         @test R(5:5) === 5 && R(Base.OneTo(1)) === 1 && R(2.5:1.0:2.5) === 2.5
@@ -403,7 +403,7 @@ end
         catch err
             err isa LoadError ? err.error : err
         end
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("random draw", sprint(showerror, e))
     end
     # an ODE whose rate draws from a range (once per MCS) integrates

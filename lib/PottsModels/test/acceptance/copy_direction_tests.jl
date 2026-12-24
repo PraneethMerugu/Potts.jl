@@ -8,7 +8,7 @@
 # A/B decides speed), D-157 (POTTS_GPU device selection).
 #
 # Names and forms pinned (the DSL surface; a new DSL name must be documented, and the
-# reviewer checks the diff of `Potts.DSL`).
+# reviewer checks the diff of `PottsDynamics.DSL`).
 # - `direction[k]`, k = 1..N: component k of x_target − x_source, a scalar of the model's
 #   type `T`. Why this form: it mirrors `position[k]`, the one vector builtin of the DSL,
 #   which is already indexed by axis with `[k]` and is in the same Cartesian units. A tuple
@@ -133,8 +133,8 @@
 @testsetup module CopyDirectionSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using Statistics: mean, std, var
 using StableRNGs: StableRNG
 const ON_DEVICE = PottsDevices.on_device()
@@ -288,7 +288,7 @@ function direction_shift(x, o, dims, periodic)
 end
 # the drive part of ΔH (ΔH − ΔE) of one scripted copy, through the host hook
 function direction_drive(prob, u, prop)
-    return prob.f.delta_H(u, prob.p, prop, Potts._host_ctx(prob)) -
+    return prob.f.delta_H(u, prob.p, prop, PottsDynamics._host_ctx(prob)) -
         energy_change(prob, u, prop)
 end
 """

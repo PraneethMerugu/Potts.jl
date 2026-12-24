@@ -5,16 +5,16 @@ Models are authored as a global Hamiltonian with `@potts_model` (see
 `docs/design/AUTHORING.md`); `mtkcompile` derives the energy change of a copy and
 `PottsProblem` generates the `CorePotts` functions. The numerical layer is re-exported.
 """
-module Potts
+module PottsDynamics
 
 # First, on purpose: Symbolics loads before CorePotts' KernelAbstractions stack, whose CEnum
 # (through GPUCompiler and LLVM) would invalidate the cached `Symbolics.__init__`, which
-# then recompiled at every load (1.5 s of `using Potts`; see LatticePDE).
+# then recompiled at every load (1.5 s of `using PottsDynamics`; see LatticePDE).
 using Symbolics: Symbolics, Num
 using ADTypes: AutoFiniteDiff
 using ConstructionBase: ConstructionBase
 # The bare `using CorePotts` only backs the re-export loop below (`export $name` needs each
-# exported CorePotts name to resolve in Potts); every name Potts itself uses is listed
+# exported CorePotts name to resolve in PottsDynamics); every name PottsDynamics itself uses is listed
 # explicitly on the next line (ExplicitImports).
 using CorePotts
 using CorePotts: CorePotts, Footprint, Lattice, embed, PottsProblem, Periodic, Closed,
@@ -45,26 +45,26 @@ using StaticArrays: StaticArrays, SMatrix, SVector
 using SymbolicUtils: SymbolicUtils, iscall, operation, arguments, issym
 using SymbolicIndexingInterface: SymbolicIndexingInterface
 # Last, on purpose (D-138): GeometryBasics' `OffsetInteger` `convert` methods invalidate the
-# symbolic stack's cached code when GeometryBasics loads before it (`using Potts` 4.8 → 6.2
+# symbolic stack's cached code when GeometryBasics loads before it (`using PottsDynamics` 4.8 → 6.2
 # s; 4.9 s from here). Later dependencies go above this line.
 using GeometryBasics: HyperSphere, Point
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
 """
-    Potts.t
+    PottsDynamics.t
 
 The time of a model: ModelingToolkit's unitless independent variable
 (`ModelingToolkitBase.t_nounits`). One MCS is `mcs_duration` units of it (default 1). Cell
-and model ODEs and the fields are written in it: `@variables x(Potts.t)`,
-`Potts.D(x) ~ …`. `using Potts.Fields` brings it in as `t`.
+and model ODEs and the fields are written in it: `@variables x(PottsDynamics.t)`,
+`PottsDynamics.D(x) ~ …`. `using PottsDynamics.Fields` brings it in as `t`.
 
 Public, not exported: `t` is a common name.
 """
 const t = ModelingToolkitBase.t_nounits
 
 """
-    Potts.D
+    PottsDynamics.D
 
 The time derivative of ModelingToolkit, `Differential(t)` with the unitless time `t`
 (`ModelingToolkitBase.D_nounits`), for cell and model ODEs: `D(x) ~ …`.
@@ -109,7 +109,7 @@ public PottsCompileError
 """
     PottsSolveError(msg)
 
-The exception thrown when [`Potts.anneal`](@ref) stops with non-finite dynamics and cannot
+The exception thrown when [`PottsDynamics.anneal`](@ref) stops with non-finite dynamics and cannot
 return a state.
 
 # Fields
@@ -137,7 +137,7 @@ include("neighbor_folds.jl")
 include("solvers.jl")
 include("fields.jl")
 include("field_components.jl")
-include("field_vocabulary.jl")       # `using Potts.Fields`
+include("field_vocabulary.jl")       # `using PottsDynamics.Fields`
 # names the docs teach, public and not exported (D-395): the field vocabulary, the time,
 # the time derivative and the name lookup of `@extend`
 public Fields, t, D, lookup
@@ -186,14 +186,14 @@ export kind, cluster
 
 include("layouts.jl")
 include("layouts_bands.jl")
-# the initial-state vocabulary is opt-in: `using Potts.Layouts`
+# the initial-state vocabulary is opt-in: `using PottsDynamics.Layouts`
 public Layouts
 """
-    Potts.Layouts
+    PottsDynamics.Layouts
 
 The module of the initial-state vocabulary.
 
-`using Potts.Layouts` brings these names into scope:
+`using PottsDynamics.Layouts` brings these names into scope:
 
 - [`layout`](@ref) and its layers: [`Tiling`](@ref), [`Scattered`](@ref),
   [`Border`](@ref), [`InsertUntil`](@ref) and [`overlay`](@ref).
@@ -207,11 +207,11 @@ The module of the initial-state vocabulary.
   [`Chains`](@ref).
 - [`AbstractLayout`](@ref), the supertype of a layer.
 
-Each layout name is also public as `Potts.name`.
+Each layout name is also public as `PottsDynamics.name`.
 """
 module Layouts
 
-    using ..Potts: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout,
+    using ..PottsDynamics: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout,
         Center, RandomPoints,
         Voronoi, Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
     using GeometryBasics: HyperSphere, Circle, Sphere, Point
@@ -223,14 +223,14 @@ module Layouts
     export Bar, Rod, Fibers, Chains
 
 end
-# the layout words, also public on Potts; `set_column!` is the custom layer's seam for
+# the layout words, also public on PottsDynamics; `set_column!` is the custom layer's seam for
 # per-cell columns
 public AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout, Center,
     RandomPoints, Voronoi,
     Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
 public set_column!, link!
 public points, layer_rng
-# the layout extension API (D-091): `Potts.paint!(op::LayoutState, l, lat)`, the paint-state
+# the layout extension API (D-091): `PottsDynamics.paint!(op::LayoutState, l, lat)`, the paint-state
 # accessors and the lattice queries (`size(lat)` is Base's); `core_lattice(lat)`
 public lattice, paint!, LayoutState, new_cell!, assign!, owner, kindof, ncells, record!,
     isperiodic, indomain,
@@ -241,7 +241,7 @@ public boundary_lengths, anneal
 # kind_classes)`
 public KindClass
 # the sweep as MTK-visible metadata (D-160): the Hamiltonian terms, the drives and the
-# payload read with `ModelingToolkitBase.getmetadata(Potts.inner(sys), Potts.PottsSweepSpec,
+# payload read with `ModelingToolkitBase.getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec,
 # default)`
 public hamiltonian, drives, PottsSweepSpec
 # the container around MTK's System: the inner System, the field PDESystem, the payload;
@@ -266,8 +266,8 @@ public updates, Every, count_contacts
 public divide, transition, remove, create
 
 # The session token (D-130, `_SESSION_TOKEN` in solvers.jl), made at every load: `__init__`
-# runs when Potts loads, never into the precompile image. It reads the clock and the process
-# id, never a random number generator: loading Potts leaves the caller's global and
+# runs when PottsDynamics loads, never into the precompile image. It reads the clock and the process
+# id, never a random number generator: loading PottsDynamics leaves the caller's global and
 # task RNG states as they were, so a seeded run draws the same numbers with or without it.
 function __init__()
     _SESSION_TOKEN[] = hash((time_ns(), getpid(), objectid(Ref(0))))
@@ -278,11 +278,11 @@ end
 # A name renamed in v0.5 that a script may still use: the `UndefVarError` names the new
 # one. The hint only adds to the message; the old name stays undefined (no shim, D-254).
 const _RENAMED = Dict(
-    :Frame => "`Border` (`Border(kind; width)`, from `using Potts.Layouts`)",
+    :Frame => "`Border` (`Border(kind; width)`, from `using PottsDynamics.Layouts`)",
 )
 function _renamed_hint(io::IO, e::UndefVarError)
     new = get(_RENAMED, e.var, nothing)
-    new === nothing || print(io, "\nHint: Potts v0.5 renamed `", e.var, "` to ", new, ".")
+    new === nothing || print(io, "\nHint: PottsDynamics v0.5 renamed `", e.var, "` to ", new, ".")
     return nothing
 end
 

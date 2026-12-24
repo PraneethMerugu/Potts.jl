@@ -5,8 +5,8 @@
 
 @testsetup module DivisionPlaneSetup
 include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # one division of every cell at MCS 1, along a fixed normal
 @potts_model DPSide begin
@@ -140,7 +140,7 @@ end
 @testitem "division side: CanonicalSide and RandomSide (square, hex, 3D)" setup = [
     DivisionPlaneSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # (lattice, the axis of the normal, the daughter's volume): the layer of sites on the
     # plane stays with the parent; on the hexagonal lattice the normal (0, 1) is the
     # embedded second axis, the rows
@@ -182,7 +182,7 @@ end
 @testitem "division plane: a vector expression; `daughter` in state rules" setup = [
     DivisionPlaneSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     # θ = 0: the normal (1, 0); θ = π/2: (cos(π/2) ≈ 6e-17, 1), a site of the middle column
@@ -220,7 +220,7 @@ end
 @testitem "division plane: drawn from a set, seed determinism" setup = [
     DivisionPlaneSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     n = 36
     σ = dp_blocks((40, 40), n)
     @testset "$(nameof(typeof(alg)))" for alg in DP_ALGS
@@ -252,7 +252,7 @@ end
 @testitem "division plane and side: invalid rules" setup = [
     DivisionPlaneSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     @potts_model DPBad begin
         @structural_parameters begin
             what = :when
@@ -289,19 +289,19 @@ end
             (:along_zero, "zero"), (:along_ref, "cell_alive"),
         )
         sys = DPBad(; name = :b, what)
-        @test_throws Potts.PottsCompileError mtkcompile(sys)
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(sys)
         @test_throws token mtkcompile(sys)
     end
     # construction: the side (`RandomSide()` by default, as in CompuCell3D), the plane and
     # the set
-    @test Potts.divide(Potts.DSL.cells; when = true).side isa RandomSide
-    @test_throws ArgumentError Potts.divide(Potts.DSL.cells; when = true, side = :left)
-    @test_throws "side" Potts.divide(Potts.DSL.cells; when = true, side = 1)
-    @test_throws "along" Potts.divide(Potts.DSL.cells; when = true, along = "x")
-    @test_throws "normal" Potts.divide(Potts.DSL.cells; when = true, normal = ())
-    @test_throws "empty" Potts.DSL.rand(())
-    @test_throws "one length" Potts.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
-    @test_throws "rand(set)" Potts.DSL.rand(((1.0, "a"),))
+    @test PottsDynamics.divide(PottsDynamics.DSL.cells; when = true).side isa RandomSide
+    @test_throws ArgumentError PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, side = :left)
+    @test_throws "side" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, side = 1)
+    @test_throws "along" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, along = "x")
+    @test_throws "normal" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, normal = ())
+    @test_throws "empty" PottsDynamics.DSL.rand(())
+    @test_throws "one length" PottsDynamics.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
+    @test_throws "rand(set)" PottsDynamics.DSL.rand(((1.0, "a"),))
     # two rules of one domain on different sides (refused before W2.4; now each rule has
     # its own side: `division_plane_rules_tests.jl`)
     @potts_model DPTwoSides begin
@@ -329,8 +329,8 @@ end
     stable" setup = [
     DivisionPlaneSetup,
 ] tags = [:potts, :qa] begin
-    using Potts, JET
-    using Potts: CorePotts
+    using PottsDynamics, JET
+    using PottsDynamics: CorePotts
     n = 36
     σ = dp_blocks((40, 40), n)
     θ = [isodd(c) ? 0.0 : π / 2 for c in 1:n]
@@ -349,7 +349,7 @@ end
             # threaded CPU launch); the other MCSs nothing
             @test bytes == base
             Base.JLOptions().check_bounds == 1 || @test bytes[[1, 3, 4]] == zeros(Int, 3)
-            @test_opt target_modules = (CorePotts, Potts) step!(integ)
+            @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
         end
     end
 end
@@ -357,7 +357,7 @@ end
 @testitem "division plane and side on the device (Float32)" setup = [
     GpuSetup, DivisionPlaneSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     n = 36
     σ = dp_blocks((40, 40), n)
@@ -387,12 +387,12 @@ end
 @testitem "division plane: `along` takes a named plane, `normal` a vector (D-394)" tags = [
     :potts, :symbolic,
 ] begin
-    using Potts
+    using PottsDynamics
     # the message of the error that a model definition or its construction throws, or
     # "built"
     function build_err(div)
         mod = Module(:DPKeywords)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model DPKw begin
                 @kinds medium A
@@ -448,18 +448,18 @@ end
     @test occursin("`principal_axis()`", e) && occursin("`along = minor_axis()`", e) &&
         !occursin("UndefVarError", e) || (println(e); false)
     # the same rules without the macro, for `cells` and `clusters`
-    for d in (Potts.DSL.cells, Potts.DSL.clusters)
-        @test Potts.divide(d; when = true, normal = (0.0, 1.0)).along == (0.0, 1.0)
-        @test_throws "`normal = (0.0, 1.0)`" Potts.divide(
+    for d in (PottsDynamics.DSL.cells, PottsDynamics.DSL.clusters)
+        @test PottsDynamics.divide(d; when = true, normal = (0.0, 1.0)).along == (0.0, 1.0)
+        @test_throws "`normal = (0.0, 1.0)`" PottsDynamics.divide(
             d; when = true, along = (0.0, 1.0)
         )
-        @test_throws "not both" Potts.divide(
-            d; when = true, along = Potts.DSL.minor_axis(), normal = (0.0, 1.0)
+        @test_throws "not both" PottsDynamics.divide(
+            d; when = true, along = PottsDynamics.DSL.minor_axis(), normal = (0.0, 1.0)
         )
     end
     # an empty vector given to `along`: the hint is a normal that works, not `normal = ()`
     e = try
-        Potts.divide(Potts.DSL.cells; when = true, along = ())
+        PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, along = ())
         "built"
     catch err
         sprint(showerror, err)

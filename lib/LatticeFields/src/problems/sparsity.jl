@@ -311,7 +311,7 @@ See also [`column_colors`](@ref), [`LatticeJacobian`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 field_jacobian_sparsity(prob) = _sparsity(lattice_metadata(prob)::LatticeMetadata)
 function _sparsity(m::LatticeMetadata)

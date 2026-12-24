@@ -61,8 +61,8 @@ GPU, or when the model has a `RemoveTo` rule (even if nothing is removed), it is
 bound, and the warning says so. Later divisions can need more slots in both cases.
 
 ```@example lifecycle
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Divider begin
     @kinds medium cell

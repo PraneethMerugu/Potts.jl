@@ -7,13 +7,13 @@
 # refusal methods deleted.
 module RefusalMatrix
 
-using Potts
-const MTKB = Potts.ModelingToolkitBase
-const SB = Potts.SciMLBase
+using PottsDynamics
+const MTKB = PottsDynamics.ModelingToolkitBase
+const SB = PottsDynamics.SciMLBase
 
 const CONSTRUCTORS = Any[
     SB.ODEProblem, SB.NonlinearProblem, SB.SteadyStateProblem, SB.SDEProblem, SB.DAEProblem,
-    Potts.JumpProcesses.JumpProblem, SB.OptimizationProblem, SB.DDEProblem, SB.SDDEProblem,
+    PottsDynamics.JumpProcesses.JumpProblem, SB.OptimizationProblem, SB.DDEProblem, SB.SDDEProblem,
     SB.BVProblem,
     SB.DiscreteProblem, SB.ImplicitDiscreteProblem, SB.NonlinearLeastSquaresProblem,
     SB.LinearProblem,
@@ -50,9 +50,9 @@ function matrix(W, other)
                 classify(() -> P{true, SB.FullSpecialize}(W, [], (0.0, 1.0)))
         )
     end
-    t = Potts.t
+    t = PottsDynamics.t
     x = first(MTKB.unknowns(other))
-    empty() = MTKB.System(Potts.Equation[], t; name = :p)
+    empty() = MTKB.System(PottsDynamics.Equation[], t; name = :p)
     paths = [
         "mtkcompile(W)" => () -> MTKB.mtkcompile(W),
         "mtkcompile(W; inputs)" => () -> MTKB.mtkcompile(W; inputs = [x]),
@@ -86,7 +86,7 @@ end
 variable after the system; a steady-state call without `tspan`): every one must be
 REFUSED."""
 function shapes(W)
-    x = first(MTKB.unknowns(Potts.inner(W)) ∪ MTKB.parameters(Potts.inner(W)))
+    x = first(MTKB.unknowns(PottsDynamics.inner(W)) ∪ MTKB.parameters(PottsDynamics.inner(W)))
     out = Pair{String, Symbol}[]
     for P in CONSTRUCTORS
         n = nameof(P)
@@ -126,7 +126,7 @@ function refusal_methods()
                     },
                 )
                 for m in methods(Q)
-                if m.module === Potts &&
+                if m.module === PottsDynamics &&
                 any(==(PottsSystem), Base.unwrap_unionall(m.sig).parameters)
         ]
     )

@@ -5,7 +5,7 @@
 # (the host loop: the scheme without concurrency) at three paper points, the page's protocol
 # (500 × 300, 701 MCS, the six invasion metrics of `akeeb_observables`, the authors' "MCS
 # 700"), at the same MCS clock.
-using Potts, PottsModels, AMDGPU, Random, Printf
+using PottsDynamics, PottsModels, AMDGPU, Random, Printf
 using Statistics: mean, std, quantile
 const NRUN = parse(Int, ARGS[1])
 const OUT = expanduser(ARGS[2])

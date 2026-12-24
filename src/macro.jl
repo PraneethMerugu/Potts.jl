@@ -204,7 +204,7 @@ function _warn_coordinate_globals(name, body, parts)
 end
 # The names of a field's PDESystem (LatticePDE's operators and `masked`, MTK's
 # `Differential` and `Shift`) are not names of the model body: a field is a PDESystem
-# written with `using Potts.Fields` and coupled with `@fields`. A body that reads one the
+# written with `using PottsDynamics.Fields` and coupled with `@fields`. A body that reads one the
 # calling module does not define meets this error at expansion (a module that defines one
 # reads its own, as Julia does)
 const _FIELD_BODY_NAMES = (
@@ -225,7 +225,7 @@ function _check_field_body_names(name, body, parts)
                     "` is not defined in the model body; a field and its ",
                     "operators (`laplacian`, `DivKGrad`, `Advect`, `masked`, \
                         `Differential`, …) are written as a PDESystem with ",
-                    "`using Potts.Fields` and coupled into the model with `@fields c = \
+                    "`using PottsDynamics.Fields` and coupled into the model with `@fields c = \
                         pdesys (input => expression)`"
                 )
             )
@@ -239,7 +239,7 @@ end
 # uses its own)
 const _OLD_BCS_TEXT = string(
     "a field's conditions are the second argument of its PDESystem (`using \
-        Potts.Fields`): ",
+        PottsDynamics.Fields`): ",
     "`PDESystem(eqs, [c(t, 0, y) ~ v, Differential(x)(c(t, L, y)) ~ 0, c ~ masked(wall(t, \
         x, y), 0.0)], domain, ivs, ",
     "dvs, ps)` with `wall(..)::Bool [input = true]` among the dependent variables, \
@@ -248,7 +248,7 @@ const _OLD_BCS_TEXT = string(
 )
 const _OLD_BOUNDARY_TEXT = string(
     "a face condition is an equation in the second argument of the field's PDESystem ",
-    "(`using Potts.Fields`), coupled into the model with `@fields c = pdesys`. On the low \
+    "(`using PottsDynamics.Fields`), coupled into the model with `@fields c = pdesys`. On the low \
         face of `x`: Dirichlet ",
     "`c(t, 0, y) ~ v`; NoFlux `Differential(x)(c(t, 0, y)) ~ 0` (a closed axis without a \
         condition has no flux); Robin ",
@@ -442,7 +442,7 @@ function _potts_model(name::Symbol, body::Expr, mod)
     # the parameters of `@fields` PDESystems are keywords too (`Model(; Dc = 1.0)`); their
     # names are known only when the constructor runs
     _has_section(body, Symbol("@fields")) && push!(kws, Expr(:..., :__fields_kw))
-    P = :(Potts)
+    P = :(PottsDynamics)
     # `@schedule` state only in models that use it (anywhere, conditionals included): a
     # model without it builds exactly as before (first-construction latency)
     sched = _has_section(body, Symbol("@schedule"))
@@ -678,7 +678,7 @@ end
 # contact pair; `@variables` declares it alongside `x`). Any other `x′` the section code
 # reads is unbound, so the constructor fails with an `UndefVarError`; the constructor
 # catches it and, when `x` is a declared or inherited quantity that is not a site/field
-# variable, rethrows it as a Potts error (`_prime_error`). A local named `x′` (a `let`,
+# variable, rethrows it as a PottsDynamics error (`_prime_error`). A local named `x′` (a `let`,
 # generator or closure variable) never raises, so it stays valid Julia; the happy path pays
 # nothing.
 """Name → description (`"a cell variable"`, `"a parameter"`, …) of the declared quantities
@@ -771,7 +771,7 @@ end
 """
 Called by a `@potts_model` constructor that failed with `e`: if `e` is the `UndefVarError`
 of `x′` for a quantity `x` that is not a site/field variable (declared in the model,
-`targets`, or inherited from one of `bases`), throw the Potts error. Otherwise return, and
+`targets`, or inherited from one of `bases`), throw the PottsDynamics error. Otherwise return, and
 the caller rethrows `e`.
 """
 function _prime_error(e, targets::Dict{Symbol, String}, bases)
@@ -927,15 +927,15 @@ function _lines_ln(args, ln)
     return out
 end
 # `push!(list, x)` recording where `x` was written (diagnostics)
-_located_push(list, x, ln) = :(Potts._push_located!($list, __sources, $x, $(QuoteNode(ln))))
+_located_push(list, x, ln) = :(PottsDynamics._push_located!($list, __sources, $x, $(QuoteNode(ln))))
 _push_located!(list, sources, x, ln) = push!(list, _source!(sources, x, ln))
 function _push_located!(list, sources, xs::AbstractVector, ln)
     return foreach(x -> _push_located!(list, sources, x, ln), xs)
 end
-# `lhs ~ rhs` → `Potts._eq(lhs, rhs)` (component-wise for vector quantities)
+# `lhs ~ rhs` → `PottsDynamics._eq(lhs, rhs)` (component-wise for vector quantities)
 function _rewrite_eq(l)
     if l isa Expr && l.head === :call && l.args[1] === :~ && length(l.args) == 3
-        return :(Potts._eq($(rewrite(l.args[2])), $(rewrite(l.args[3]))))
+        return :(PottsDynamics._eq($(rewrite(l.args[2])), $(rewrite(l.args[3]))))
     else
         return rewrite(l)
     end
@@ -973,12 +973,12 @@ function _checked_kind_names(ex)
         a === :kind && b isa Symbol &&
             return Expr(
             :call, ex.args[1], a,
-            :(Potts._binding_kind(() -> $b, $(QuoteNode(b)), __kinds))
+            :(PottsDynamics._binding_kind(() -> $b, $(QuoteNode(b)), __kinds))
         )
         b === :kind && a isa Symbol &&
             return Expr(
             :call, ex.args[1],
-            :(Potts._binding_kind(() -> $a, $(QuoteNode(a)), __kinds)), b
+            :(PottsDynamics._binding_kind(() -> $a, $(QuoteNode(a)), __kinds)), b
         )
     end
     return Expr(ex.head, map(_checked_kind_names, ex.args)...)
@@ -1036,7 +1036,7 @@ function _combine_compound(lines)
 end
 """
 `(x[n] ~ rhs for n in R(target) if cond)` (or `x[n] += e`, …) in an update block: the
-neighbor write `Potts._neighbor_update`, which writes `x` at each site `n` of `R` around
+neighbor write `PottsDynamics._neighbor_update`, which writes `x` at each site `n` of `R` around
 the target where `cond` holds (D-051 Q7). Compound writes read the previous value,
 `x[n] ~ Pre(x[n]) + e`.
 """
@@ -1066,7 +1066,7 @@ function _neighbor_gen(l, phase)
     )
     condf = cond === nothing ? :nothing : :($n -> $(rewrite(cond)))
     return :(
-        Potts._neighbor_update(
+        PottsDynamics._neighbor_update(
             $phase, $n -> $(_rewrite_eq(body)), $(rewrite(iter.args[1])),
             $(rewrite(iter.args[2])), $condf
         )
@@ -1081,7 +1081,7 @@ function _strip(ex)
 end
 
 function _section!(parts, sec, args, ln = nothing)
-    P = :(Potts)
+    P = :(PottsDynamics)
     code = parts.code
     if sec === Symbol("@structural_parameters")
         for l in _lines(args)
@@ -1533,7 +1533,7 @@ function _section!(parts, sec, args, ln = nothing)
     elseif sec === Symbol("@fields")
         # `@fields c, u = pdesys (endo => kind == A, vol => volume[owner])`: the
         # PDESystem's fields, parameters, equations and conditions join the model here,
-        # under their own names (as `Potts.couple`), each binding an input of it to a CPM
+        # under their own names (as `PottsDynamics.couple`), each binding an input of it to a CPM
         # expression; the names before `=` are bound to those fields (or parameters) for the
         # statements after this line. The names and the bindings are optional.
         usage = "@fields takes optional field names, a PDESystem and its input bindings: " *
@@ -1760,7 +1760,7 @@ end
 # `p`, its `transfer(…)` calls and compound writes, evaluated with `from` and `to` bound to
 # the pass's cells (`created` is a DSL name)
 function _convert_section(args, ln)
-    P = :(Potts)
+    P = :(PottsDynamics)
     (
         length(args) == 3 && args[1] isa Symbol && args[3] isa Expr &&
             args[3].head === :block
@@ -1834,7 +1834,7 @@ end
 # declaration can be named `a`/`b` (`_ENDPOINT_NAMES`), so nothing is shadowed.
 function _link_scope(ex)
     return :(
-        let a = Potts.B.a, b = Potts.B.b
+        let a = PottsDynamics.B.a, b = PottsDynamics.B.b
             $ex
         end
     )
@@ -1849,8 +1849,8 @@ end
 # only there; reserved like `a`, `b`)
 function _angle_scope(ex)
     return :(
-        let a = Potts.B.a, b = Potts.B.b, pivot = Potts.B.pivot, angle = Potts.B.angle,
-                curvature = Potts.B.curvature
+        let a = PottsDynamics.B.a, b = PottsDynamics.B.b, pivot = PottsDynamics.B.pivot, angle = PottsDynamics.B.angle,
+                curvature = PottsDynamics.B.curvature
             $ex
         end
     )
@@ -1871,9 +1871,9 @@ end
 # mean contact point `interface_centroid` (bound only there; reserved like `a`, `b`)
 function _interface_scope(ex)
     return :(
-        let a = Potts.B.a, b = Potts.B.b,
-                common_surface_area = Potts.B.common_surface_area,
-                interface_centroid = Potts.B.interface_centroid
+        let a = PottsDynamics.B.a, b = PottsDynamics.B.b,
+                common_surface_area = PottsDynamics.B.common_surface_area,
+                interface_centroid = PottsDynamics.B.interface_centroid
             $ex
         end
     )
@@ -1887,7 +1887,7 @@ _is_interfaces(l) = _is_links(l, :interfaces)
 # leave the name to `common_surface_area(a, b)` (#172, D-392).
 function _copy_scope(ex)
     return :(
-        let common_surface_area = Potts.B.common_surface_area
+        let common_surface_area = PottsDynamics.B.common_surface_area
             $(_copy_calls(ex))
         end
     )
@@ -1919,7 +1919,7 @@ end
 
 function _replace_copy(ex)
     if ex isa Expr && ex.head === :call && ex.args[1] === :(=>) && ex.args[2] === :copy
-        return Expr(:call, :(=>), :(Potts.COPY), ex.args[3])
+        return Expr(:call, :(=>), :(PottsDynamics.COPY), ex.args[3])
     else
         return ex
     end
@@ -1948,12 +1948,12 @@ function _lift_compound(e)
 end
 
 # The site set of `@create … at = Sphere(center, r)` (or `Circle`, `HyperSphere`): its
-# center and radius as symbolic expressions (`Potts._create_sphere`), since a
+# center and radius as symbolic expressions (`PottsDynamics._create_sphere`), since a
 # GeometryBasics sphere holds numbers only
 function _create_at(v)
     v isa Expr && v.head === :call && v.args[1] in (:Sphere, :Circle, :HyperSphere) &&
         length(v.args) == 3 || return rewrite(v)
-    return :(Potts._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
+    return :(PottsDynamics._create_sphere($(rewrite(v.args[2])), $(rewrite(v.args[3]))))
 end
 
 # The plane of `@divide`: `along = plane` or `normal = v` (D-394). The wrapper `normal(v)`
@@ -2186,7 +2186,7 @@ end
 # value and the entries; one with entries, `Model(; J = [(:dark, :light) => 1.0])`, sets
 # them over the declared table), then `kind_parameter` the parameter
 function _kind_table_code(parts, k, t)
-    P = :(Potts)
+    P = :(PottsDynamics)
     sym = findfirst(o -> o.args[1] === :symmetric, t.kw)
     symmetric = sym === nothing ? true : t.kw[sym].args[2]
     meta = [o for o in t.kw if o.args[1] !== :symmetric]
@@ -2280,12 +2280,12 @@ Make user syntax symbolic: `x[i…]` → `_index`, `&&`/`||`/`!` → symbolic lo
 function rewrite(ex)
     # `interface_links` is reserved (D-386): every use, indexed or in arithmetic too, is
     # the typed refusal when the model is built
-    ex === :interface_links && return :(throw(Potts._interface_links_error()))
+    ex === :interface_links && return :(throw(PottsDynamics._interface_links_error()))
     # a bare `common_surface_area` is the built-in of `interfaces` terms (bound by their
     # `let`) and a typed refusal elsewhere (`_bare_csa`); a call keeps its head (#172)
-    ex === :common_surface_area && return :(Potts._bare_csa(common_surface_area))
+    ex === :common_surface_area && return :(PottsDynamics._bare_csa(common_surface_area))
     ex isa Expr || return ex
-    P = :(Potts)
+    P = :(PottsDynamics)
     h = ex.head
     h === :call && ex.args[1] === :integral && _check_integral_over(ex)
     if h === :ref
@@ -2353,16 +2353,16 @@ function rewrite(ex)
     end
     return Expr(h, map(_rewrite_arg, ex.args)...)
 end
-_rewrite_arg(a) = a === :pieces ? :(Potts._bare_pieces(pieces)) : rewrite(a)
+_rewrite_arg(a) = a === :pieces ? :(PottsDynamics._bare_pieces(pieces)) : rewrite(a)
 _isblock(e) = e isa Expr && e.head === :block
 
-# an RNG call in a model body: `Potts._rng_call(:name, args…; kws…)`, which keeps `rand()`
+# an RNG call in a model body: `PottsDynamics._rng_call(:name, args…; kws…)`, which keeps `rand()`
 # and `randn(…)` as the model's draws and rejects every other form, naming it
 function _rewrite_rng(ex, name = _rng_callee(ex.args[1]))
     args = map(rewrite, ex.args[2:end])
     params = filter(a -> a isa Expr && a.head === :parameters, args)
     rest = filter(a -> !(a isa Expr && a.head === :parameters), args)
-    return Expr(:call, :(Potts._rng_call), params..., QuoteNode(name), rest...)
+    return Expr(:call, :(PottsDynamics._rng_call), params..., QuoteNode(name), rest...)
 end
 
 # `div`/`÷` defined in a model body (`div(a, b) = …`, `function ÷(a, b) … end`, `div = f`):
@@ -2396,7 +2396,7 @@ function _relation_call(e)
 end
 
 function _rewrite_gather(fold, gen, params = nothing)
-    P = :(Potts)
+    P = :(PottsDynamics)
     body = gen.args[1]
     kws = params === nothing ? () : (Expr(:parameters, map(rewrite, params.args)...),)
     plain = Expr(

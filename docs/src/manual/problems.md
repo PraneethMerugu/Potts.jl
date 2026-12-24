@@ -38,8 +38,8 @@ Which one to use, and what `skip_interior = true` does exactly, is on [Choosing 
 ## `solve`, `init` and the integrator
 
 ```@example problems
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Simple begin
     @kinds medium cell
@@ -101,7 +101,7 @@ accessor: read them with `sol[:name]` (see [Symbolic indexing](@ref manual-index
 works for every quantity, derived ones included.
 
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
 julia> u = CPMState(Int32[0 1; 1 2], (kind = Int32[1, 2], volume = [2, 1]));
 

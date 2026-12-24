@@ -53,8 +53,8 @@ Without `track` nothing is accumulated and the run costs nothing extra.
 problem passes a new `f` (`CPMFunction(…; track)`).
 
 ```@example drive
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Drives begin
     @kinds medium cell

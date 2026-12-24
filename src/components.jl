@@ -19,7 +19,7 @@ The system is continuous (`D(x) ~ f`, cell or model ODEs) or discrete-time (cloc
 `Shift`: Boolean and discrete networks, ticking after the ODEs of each period of its clock).
 Values are plain numbers: a system with `initialization_eqs`, `discrete_events`,
 `continuous_events`, `jumps`, `brownians`, `tstops` or `assertions` (also in a subsystem),
-or whose quantities Potts reads (unknowns, parameters, discrete nodes, names the model reads
+or whose quantities PottsDynamics reads (unknowns, parameters, discrete nodes, names the model reads
 as `comp.x`) are bound to expressions (`y(t) = 2k`, `k2 = 2k`, `initial_conditions =
 [y => 2k]`, a discrete `X(t) = !Y`), is rejected by name. Bindings of observed variables and
 of parameters nothing reads are ignored, as by MTK; `guesses` are ignored too (MTK
@@ -428,15 +428,15 @@ function _meta_of(x)
     )
 end
 
-# What an MTK System can carry that Potts would otherwise drop silently. MTK
-# `guesses` only seed MTK's initialisation, which Potts does not run (G8): they are ignored.
+# What an MTK System can carry that PottsDynamics would otherwise drop silently. MTK
+# `guesses` only seed MTK's initialisation, which PottsDynamics does not run (G8): they are ignored.
 function _reject_ignored_features(comp)
     sys = comp.system
     what(x) = first(join(string.(x), ", "), 200)
     for (field, items, why) in (
             (
                 "initialization_eqs", ModelingToolkitBase.initialization_equations(sys),
-                "Potts does not run MTK initialization; give the values as variable \
+                "PottsDynamics does not run MTK initialization; give the values as variable \
                     defaults or in the operating point",
             ),
             (
@@ -445,7 +445,7 @@ function _reject_ignored_features(comp)
             ),
             (
                 "continuous_events", ModelingToolkitBase.continuous_events(sys),
-                "Potts does not root-find inside a cell ODE step; write the event as a \
+                "PottsDynamics does not root-find inside a cell ODE step; write the event as a \
                     Potts update (`@after_mcs`)",
             ),
             (
@@ -454,7 +454,7 @@ function _reject_ignored_features(comp)
             ),
             (
                 "brownians", ModelingToolkitBase.brownians(sys),
-                "Potts integrates cell ODEs deterministically; write the noise as a Potts \
+                "PottsDynamics integrates cell ODEs deterministically; write the noise as a Potts \
                     update with `rand()`",
             ),
             (
@@ -463,26 +463,26 @@ function _reject_ignored_features(comp)
             ),
             (
                 "noise equations", _all_noise_eqs(sys),
-                "Potts integrates cell ODEs deterministically; write the noise as a Potts \
+                "PottsDynamics integrates cell ODEs deterministically; write the noise as a Potts \
                     update with `rand()`",
             ),
             (
                 "constraints", ModelingToolkitBase.constraints(sys),
-                "Potts does not solve MTK constraints; write the condition as a Potts \
+                "PottsDynamics does not solve MTK constraints; write the condition as a PottsDynamics \
                     constraint or update",
             ),
             (
                 "costs", _nonzero_costs(sys),
-                "Potts does not optimize MTK costs",
+                "PottsDynamics does not optimize MTK costs",
             ),
             (
                 "tstops", _all_tstops(sys),
-                "Potts advances cell ODEs once per MCS and never stops inside a step; \
+                "PottsDynamics advances cell ODEs once per MCS and never stops inside a step; \
                     write the stop as a Potts update (`@after_mcs`)",
             ),
             (
                 "assertions", collect(keys(ModelingToolkitBase.assertions(sys))),
-                "Potts does not check MTK assertions; write the check as a Potts update \
+                "PottsDynamics does not check MTK assertions; write the check as a Potts update \
                     or a callback",
             ),
         )
@@ -572,12 +572,12 @@ function _reject_coupled_bindings(comp, cs, couplings)
     return nothing
 end
 
-# Any other binding Potts reads (D-133): Potts does not run MTK initialization, so it
+# Any other binding PottsDynamics reads (D-133): PottsDynamics does not run MTK initialization, so it
 # evaluates a value given as an expression of the component's parameters itself (`k2 = 2k`,
 # a computed parameter; `y(t) = 2k` or `initial_conditions = [y => 2k]`, a continuous
 # unknown's default), and rejects any other expression (one that reads an unknown, a
 # discrete `X(t) = !Y`) here, naming the component, instead of failing later as a missing
-# value or an unknown symbol. Only bindings of what Potts reads count: unknowns, parameters,
+# value or an unknown symbol. Only bindings of what PottsDynamics reads count: unknowns, parameters,
 # symbols the equations or observed expressions read, and (discrete) the nodes, which are
 # observed. A binding of a continuous observed variable (its equation gives its value) or of
 # an unused parameter stays ignored, unless the model reads it (`comp.k2`): `unread`
@@ -611,7 +611,7 @@ function _reject_bindings(comp, cs, discrete::Bool, unread = Dict{Symbol, String
             (ModelingToolkitBase.isparameter(u) || !discrete && !(u in observed)) &&
             continue
         msg = "component `$(comp.name)`: `$x` is bound to the expression `$v` (an MTK " *
-            "binding), which reads more than the component's parameters; Potts evaluates " *
+            "binding), which reads more than the component's parameters; PottsDynamics evaluates " *
             "a binding of parameters (`k2 = 2k`, `y(t) = 2k`) when a problem is built: " *
             "give `$x` a value or an expression of parameters, or write the expression \
                 inline in the component's equations"
@@ -624,7 +624,7 @@ function _reject_bindings(comp, cs, discrete::Bool, unread = Dict{Symbol, String
             !(_reads_params_only(w) && !discrete) && reads(x) && throw(
             PottsCompileError(
                 "component `$(comp.name)`: the initial value `$x => $v` is an expression " *
-                    "that reads more than the component's parameters; Potts evaluates an " *
+                    "that reads more than the component's parameters; PottsDynamics evaluates an " *
                     "initial value of parameters (`y => 2k`) when a problem is built (it \
                         does not run MTK initialization)"
             )
@@ -651,7 +651,7 @@ function _fixpoint(f, x; n = 32)
     throw(PottsCompileError("component observed equations are cyclic"))
 end
 
-# Substitute leaves that are MTK variables of components (no Potts metadata) by name.
+# Substitute leaves that are MTK variables of components (no PottsDynamics metadata) by name.
 # `Pre(x)` of such a leaf is substituted whole (`substitute` does not enter operators):
 # `Pre(names[x])`, or, for a discrete slot (`slots`), `names[x]` itself — a slot changes
 # only at its tick, and a tick reads every slot's pre-tick value (Jacobi, D-077), so
@@ -760,8 +760,8 @@ function _compile_discrete(comp)
 end
 
 # ModelingToolkit's compile of a discrete component. Only errors ModelingToolkit raises
-# become `PottsCompileError`s naming the component: an error raised in Potts' own code (a
-# unit-check hook of an extension runs inside MTK's compile) is a Potts bug and propagates
+# become `PottsCompileError`s naming the component: an error raised in PottsDynamics' own code (a
+# unit-check hook of an extension runs inside MTK's compile) is a PottsDynamics bug and propagates
 # unchanged.
 function _mtk_compile_call(compile::F, comp) where {F}
     try
@@ -784,9 +784,9 @@ function _mtk_compile_call(compile::F, comp) where {F}
     end
 end
 
-# Whether the innermost frame of `bt` outside Julia's Base and standard library is Potts
+# Whether the innermost frame of `bt` outside Julia's Base and standard library is PottsDynamics
 # code (its `src/` or `ext/`): where the error was raised, as opposed to inside
-# ModelingToolkit. This is who raised it, not whose bug it is: a Potts misuse that
+# ModelingToolkit. This is who raised it, not whose bug it is: a PottsDynamics misuse that
 # SymbolicUtils or MTK rejects is relabelled. Julia records stdlib frames under the build
 # machine's path.
 function _raised_in_potts(bt)

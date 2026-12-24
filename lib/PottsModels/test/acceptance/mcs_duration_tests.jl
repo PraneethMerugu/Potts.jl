@@ -9,7 +9,7 @@
 # `D(y) ~ -y`, y(0) = 1, 3 MCS:
 #   - NaN or ±Inf: the model builds and `PottsProblem` accepts it; `Adaptive(Rodas5P())`
 #     throws `SciMLBase.NaNTspanError` at the first solve, `ExplicitEuler()` and
-#     `Potts.RK4()` return retcode Success with y = NaN; the auto-substep field step throws
+#     `PottsDynamics.RK4()` return retcode Success with y = NaN; the auto-substep field step throws
 #     `InexactError: Int64(NaN)`; a `Clock(1.0)` component is refused at `PottsProblem` with
 #     a message about the clock period, not about `mcs_duration`.
 #   - 0: every solver returns y = 1.0 (time stands still), Success; `Adaptive` only warns
@@ -43,8 +43,8 @@
 @testsetup module MCSDurationSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, @variables
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, Clock, @variables
 using OrdinaryDiffEqRosenbrock: Rodas5P
 # ---------------------------------------------------------------------------------------
 # Fixtures. One 3×3 cell of kind A on a 12×12 lattice, a cell ODE `D(y) ~ -y` (y(0) = 1);
@@ -77,12 +77,12 @@ end
 # a field `c` with uniform decay: on a uniform field Δc = 0, so c' = -0.05 c (a plain MTK
 # PDESystem, coupled with `@fields`)
 function field_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables c(..)
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables c(..)
     C = c(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(C) ~ 0.1 * L.laplacian(C) - 0.05 * C], [c(0, x, y) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(C) ~ 0.1 * L.laplacian(C) - 0.05 * C], [c(0, x, y) ~ 0.0],
         L.lattice_domain(t, (x, y), (12, 12)), [t, x, y], [C], Any[]; name = :duration_field
     )
 end
@@ -97,7 +97,7 @@ end
 # a discrete per-tick counter `n(k) = n(k − 1) + 1` on a `Clock(1.0)` component
 const SYSTEM = Ref{Any}(nothing)
 function counter(k)
-    t = Potts.t
+    t = PottsDynamics.t
     @variables n(t) = 0.0
     return System([n(k) ~ n(k - 1) + 1.0], t; name = :ctr)
 end
@@ -248,7 +248,7 @@ function unchanged()
                 ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s), kind =>
                     [:endothelial],
             ], (0, 10);
-            field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)
+            field_solver = PottsDynamics.ExplicitEuler(substeps = 2, lower_bound = 0.0)
         ),
         "SingleDivisionFixture" =>
             () -> PottsProblem(
@@ -333,7 +333,7 @@ end
         end
         # the sweep constructor itself (the macro's target)
         for law in (:metropolis, :barker), (l, v) in BAD
-            @test_throws ArgumentError Potts.sweep_spec(
+            @test_throws ArgumentError PottsDynamics.sweep_spec(
                 law; temperature = 1.0,
                 mcs_duration = v
             )
@@ -350,7 +350,7 @@ end
     # B. Valid durations are accepted and behave as before
     @testset "mcs duration: positive finite durations are accepted" begin
         for law in (:metropolis, :barker), (l, v) in GOOD
-            s = Potts.sweep_spec(law; temperature = 1.0, mcs_duration = v)
+            s = PottsDynamics.sweep_spec(law; temperature = 1.0, mcs_duration = v)
             @test isequal(s.mcs_duration, float(v)) && s.mcs_duration isa typeof(float(v))
         end
         for (l, v) in GOOD
@@ -386,7 +386,7 @@ end
         #   ExplicitEuler (one step per MCS): (1 - h)³ = 0.125
         @test duration_y(sys) == 0.125
         #   RK4: (1 - h + h²/2 - h³/6 + h⁴/24)³ = (0.60677083…)³ = 0.22339533…
-        @test duration_y(sys; ode_solver = Potts.RK4()) ≈
+        @test duration_y(sys; ode_solver = PottsDynamics.RK4()) ≈
             (1 - 0.5 + 0.125 - 0.5^3 / 6 + 0.5^4 / 24)^3 rtol = 1.0e-12
         #   Adaptive: e^{-1.5}
         @test duration_y(

@@ -53,7 +53,7 @@
 # `tmax` MCS, runs its own short c calibration instead of the qtier stage (c = 0.1 if no c
 # passes: short runs have no volume window), allows a dirty tree, marks provenance.toml
 # `trial = true` and checks that the record parses.
-using Potts, PottsModels, Test, TOML, Dates, Serialization, SHA
+using PottsDynamics, PottsModels, Test, TOML, Dates, Serialization, SHA
 using CodecZlib: GzipCompressorStream
 using Statistics: mean, std
 # ------------------------------------------------------------------------------------------

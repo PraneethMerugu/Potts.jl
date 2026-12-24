@@ -19,7 +19,7 @@
 # Runs go one per thread, longest first. A trial checks the scripts on short runs (never a
 # record): `--trial --reps 1 --tmax 300 [--sets 1,12]`; c defaults to 0.1 there, and it
 # writes only to <out>/trial/.
-using Potts, PottsModels, TOML, Dates
+using PottsDynamics, PottsModels, TOML, Dates
 using CodecZlib: GzipCompressorStream
 
 const USAGE = "usage: --out <dir> --c <c> [--sets i,j,…] [--trial --reps n --tmax T]"

@@ -142,8 +142,8 @@
 # the whole interior, as reproduction 01's reduced build), for 4 h, so that the page builds
 # quickly. `merks2006_layout` places the cells and the one-site frozen border:
 
-using Potts, PottsModels
-using Potts.Layouts
+using PottsDynamics, PottsModels
+using PottsDynamics.Layouts
 using CairoMakie
 mkpath("merks") #hide
 

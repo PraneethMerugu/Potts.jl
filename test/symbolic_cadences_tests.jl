@@ -112,54 +112,54 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
 
-        V = Potts.B.volume
-        dom = Potts.cells(1)
-        @test Potts.divide(dom; when = V >= 4).every == 1
-        @test Potts.divide(dom, Potts.Every(3); when = V >= 4).every == 3
+        V = PottsDynamics.B.volume
+        dom = PottsDynamics.cells(1)
+        @test PottsDynamics.divide(dom; when = V >= 4).every == 1
+        @test PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4).every == 3
         # keyword form, as @link
-        @test Potts.divide(dom; when = V >= 4, every = 3).every == 3
-        @test Potts.divide(
-            dom, Potts.B.volume => 1.0, Potts.Every(3);
+        @test PottsDynamics.divide(dom; when = V >= 4, every = 3).every == 3
+        @test PottsDynamics.divide(
+            dom, PottsDynamics.B.volume => 1.0, PottsDynamics.Every(3);
             when = V >= 4
         ).every ==
             3   # anywhere
-        @test_throws ArgumentError Potts.divide(
-            dom, Potts.Every(2), Potts.Every(3); when = V >=
+        @test_throws ArgumentError PottsDynamics.divide(
+            dom, PottsDynamics.Every(2), PottsDynamics.Every(3); when = V >=
                 4
         )
-        @test_throws ArgumentError Potts.divide(
-            dom, Potts.Every(2); when = V >= 4,
+        @test_throws ArgumentError PottsDynamics.divide(
+            dom, PottsDynamics.Every(2); when = V >= 4,
             every = 2
         )
-        @test_throws ArgumentError Potts.divide(dom, 3; when = V >= 4)
-        @test_throws ArgumentError Potts.divide(dom; when = V >= 4, every = 0)
-        @test_throws ArgumentError Potts.divide(dom; when = V >= 4, every = 2.0)
-        @test_throws ArgumentError Potts.link_rule(
-            :link, Potts.RelationshipRef(:bond); when = true, every = 2.0
+        @test_throws ArgumentError PottsDynamics.divide(dom, 3; when = V >= 4)
+        @test_throws ArgumentError PottsDynamics.divide(dom; when = V >= 4, every = 0)
+        @test_throws ArgumentError PottsDynamics.divide(dom; when = V >= 4, every = 2.0)
+        @test_throws ArgumentError PottsDynamics.link_rule(
+            :link, PottsDynamics.RelationshipRef(:bond); when = true, every = 2.0
         )
         @test occursin(
             "divide  cells(1) Every(3) when", sprint(
                 show, MIME"text/plain"(),
-                Potts.PottsSystem(;
+                PottsDynamics.PottsSystem(;
                     name = :x, kinds = [:medium, :ka],
-                    lattice = Potts.lattice_spec((8, 8)), sweep = Potts.sweep_spec(
+                    lattice = PottsDynamics.lattice_spec((8, 8)), sweep = PottsDynamics.sweep_spec(
                         :metropolis; temperature = 1.0
                     ),
-                    divisions = [Potts.divide(dom, Potts.Every(3); when = V >= 4)]
+                    divisions = [PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4)]
                 )
             )
         )
         # the macro passes a cadence through to @link as well (it used to be dropped
         # silently)
-        rel = Potts.RelationshipRef(:bond)
-        @test Potts.link_rule(:link, rel, Potts.Every(4); when = true).every == 4
-        @test Potts.link_rule(:link, rel; when = true, every = 4).every == 4
-        @test_throws ArgumentError Potts.link_rule(:link, rel, 3; when = true)
-        @test only(Potts._p(LinkCadence(; name = :l), :link_rules)).every == 7
+        rel = PottsDynamics.RelationshipRef(:bond)
+        @test PottsDynamics.link_rule(:link, rel, PottsDynamics.Every(4); when = true).every == 4
+        @test PottsDynamics.link_rule(:link, rel; when = true, every = 4).every == 4
+        @test_throws ArgumentError PottsDynamics.link_rule(:link, rel, 3; when = true)
+        @test only(PottsDynamics._p(LinkCadence(; name = :l), :link_rules)).every == 7
         # a division's description names a non-default cadence (errors located at the rule)
-        @test Potts._describe(Potts.divide(dom, Potts.Every(3); when = V >= 4)) ==
+        @test PottsDynamics._describe(PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4)) ==
             "@divide cells(1) Every(3) when = volume >= 4"
-        @test Potts._describe(Potts.divide(dom; when = V >= 4)) ==
+        @test PottsDynamics._describe(PottsDynamics.divide(dom; when = V >= 4)) ==
             "@divide cells(1) when = volume >= 4"
     end
 end
@@ -323,16 +323,16 @@ end
             name = :e, case = :new_cadence
         )
         # both rules stay, each with its cadence
-        @test [d.every for d in Potts._p(sys, :divisions)] == [2, 3]
+        @test [d.every for d in PottsDynamics._p(sys, :divisions)] == [2, 3]
         # two separately built models: extend renumbers the draws of `sys` and keeps its
         # cadences
         other = @test_logs (:warn, r"adds to the base's") extend(
             CadenceDivOther(; name = :o), CadenceDivBase(; name = :b)
         )
-        @test [d.every for d in Potts._p(other, :divisions)] == [2, 3]
+        @test [d.every for d in PottsDynamics._p(other, :divisions)] == [2, 3]
         @test !isequal(
-            Potts._p(other, :divisions)[2].when,
-            Potts._p(CadenceDivOther(; name = :o), :divisions)[1].when
+            PottsDynamics._p(other, :divisions)[2].when,
+            PottsDynamics._p(CadenceDivOther(; name = :o), :divisions)[1].when
         )   # renumbered
         # same cadence: silent
         @test_logs CadenceDivExt(; name = :e, case = :same_cadence)
@@ -398,24 +398,24 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
 
-        R(ex, w...) = Potts._reads_own_only(ex, Set{Symbol}(w))
+        R(ex, w...) = PottsDynamics._reads_own_only(ex, Set{Symbol}(w))
         @test R(:(st.cell.g[c] >= 3), :g)
         @test R(:(@inbounds(st.cell.g[c]) >= 3), :g)
-        @test R(:(Potts._cellval(st.cell.g, c) >= 3), :g)
+        @test R(:(PottsDynamics._cellval(st.cell.g, c) >= 3), :g)
         # unwritten values: any
         @test R(
             :(st.cell.volume[d] > 0 && st.ownership[1] == 0 && p.a * st.model.m[1] > 0),
             :g
         )
-        @test R(:(Potts._cellkind(st, c) == 1), :g)
+        @test R(:(PottsDynamics._cellkind(st, c) == 1), :g)
         @test R(:(CorePotts.centroid(st.cell, c)), :g)
         # negative controls: another cell's value, the whole column, cell or state
         @test !R(:(st.cell.g[3 - c] >= 3), :g)
-        @test !R(:(Potts._cellval(st.cell.g, d) >= 3), :g)
+        @test !R(:(PottsDynamics._cellval(st.cell.g, d) >= 3), :g)
         @test !R(:(sum(st.cell.g)), :g)
         @test !R(:(f(st.cell, c)), :g)
         @test !R(:(f(st)), :g)
-        @test !R(:(Potts._cellkind(st, c) == 1), :kind)
+        @test !R(:(PottsDynamics._cellkind(st, c) == 1), :kind)
         @test !R(:(CorePotts.centroid(st.cell, c)), :m1)
         σ = zeros(Int32, 24, 24)
         σ[3:6, 3:6] .= 1

@@ -35,7 +35,7 @@
 
 @testsetup module ExtendBoundOverrideSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 @potts_model OverrideBase begin
     @kinds medium A B
     @parameters begin
@@ -154,12 +154,12 @@ default does not convert)."""
 function override_default(m, k)
     return override_try(
         () -> (
-            d = Potts.info(Potts.lookup(m, k)).default;
+            d = PottsDynamics.info(PottsDynamics.lookup(m, k)).default;
             d isa AbstractArray ? Matrix{Float64}(d) : Float64(d)
         )
     )
 end
-override_count(m, k) = count(p -> Potts.info(p).name === k, Potts.declared_parameters(m))
+override_count(m, k) = count(p -> PottsDynamics.info(p).name === k, PottsDynamics.declared_parameters(m))
 build(F; kws...) = override_try(() -> F(; name = :ext, kws...))
 const OVERRIDE_J0 = [0 2 2; 2 1 4; 2 4 1]
 const OVERRIDE_J1 = [0 3 3; 3 1 5; 3 5 1]
@@ -180,7 +180,7 @@ end
             @test override_default(b, :λ) == 1.0
             @test override_energy(b) == 71.5
             m = build(BoundOnly)
-            @test m isa Potts.PottsSystem
+            @test m isa PottsDynamics.PottsSystem
             @test override_default(m, :λ) == 1.0 && override_default(m, :V₀) == 9.0
             @test override_energy(m) == 71.5
         end
@@ -198,7 +198,7 @@ end
 
         @testset "a bound parameter redeclared (the Accept line)" begin
             m = build(Param)
-            @test m isa Potts.PottsSystem
+            @test m isa PottsDynamics.PottsSystem
             @test override_count(m, :λ) == 1
             @test override_default(m, :λ) == 3.0                      # at build
             @test override_value(m, :λ) == 3.0                        # in PottsProblem
@@ -232,7 +232,7 @@ end
 
         @testset "a bound variable redeclared" begin
             m = build(Var)
-            @test count(v -> Potts.info(v).name === :x, Potts.declared_variables(m)) == 1
+            @test count(v -> PottsDynamics.info(v).name === :x, PottsDynamics.declared_variables(m)) == 1
             @test override_default(m, :x) == 2.0
             @test override_default(m, :λ) == 1.0
             @test override_energy(m) == 103.0                         # 9 + 52 + 42

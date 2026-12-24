@@ -7,13 +7,13 @@
 # field windows per MCS between quarter sweeps (Fig. 3: `repeat(4, sweep(fraction = 1//4),
 # fields)`). The rates are the paper's ratios in lattice units, with O₂'s diffusion scaled
 # so that its shift `h²/(D dt)` on the coarse grid is about 0.022. The cell average of O₂ is
-# read through `integral(o) / volume`. With σ frozen the model equals B (`Potts.fields` →
+# read through `integral(o) / volume`. With σ frozen the model equals B (`PottsDynamics.fields` →
 # `discretize`) bitwise. Before the fix (392dd404): `lattice_level` is not an option of
 # `variable`.
 
 @testsetup module FieldsJiangSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 isdefined(@__MODULE__, :JiangLike) || include(joinpath(@__DIR__, "fields_jiang_model.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
@@ -45,15 +45,15 @@ end
             ) for _ in 1:k
         ]
         @test integ.retcode in
-            (Potts.SciMLBase.ReturnCode.Default, Potts.SciMLBase.ReturnCode.Success)
+            (PottsDynamics.SciMLBase.ReturnCode.Default, PottsDynamics.SciMLBase.ReturnCode.Success)
         @test size(a[1].o) == JG_DIMS .÷ 4
         # B: the same fields at the same window (a quarter MCS), the kind map of the frozen
         # cells
         kmap = Int32[s == 0 ? 0 : findfirst(==(kinds[s]), [:P, :Q, :N]) for s in σ]
-        bp = Potts.LatticePDE.discretize(
-            Potts.fields(JiangLike(; name = :j)),
-            Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(JG_DIMS);
+        bp = PottsDynamics.LatticePDE.discretize(
+            PottsDynamics.fields(JiangLike(; name = :j)),
+            PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(JG_DIMS);
                 T = Float64
             );
             u0 = [n => zeros(JG_DIMS .÷ 4) for n in names], tspan = (0, k), inputs = [
@@ -61,7 +61,7 @@ end
                     kmap,
             ]
         )
-        sb = Potts.LatticePDE.solve(bp, BackwardEuler(); dt = 0.25, saveat = 1.0)
+        sb = PottsDynamics.LatticePDE.solve(bp, BackwardEuler(); dt = 0.25, saveat = 1.0)
         for n in names
             @test [x[n] for x in a] == [sb[n, i] for i in 2:length(sb.t)]
         end
@@ -87,7 +87,7 @@ end
 end
 
 # The coupled model equals its own PDESystem (`JgPDE.jiang`)
-# solved by LatticePDE with `Potts.field_inputs(integ, pdesys)`. The kind bindings (`pq =>
+# solved by LatticePDE with `PottsDynamics.field_inputs(integ, pdesys)`. The kind bindings (`pq =>
 # ismember(kind, (P, Q))`, `kQ => kind == Q`, ...) and the PDESystem's Bool inputs fold by
 # one rule on the Coarse(4) grid, the block mean, so the two agree on the spheroid's rim,
 # where blocks are covered in part. This replaces the F2 guard's digests of this model
@@ -108,16 +108,16 @@ end
         )
         step!(integ)
         pde = JgPDE.jiang(JG_DIMS)
-        fi = Potts.field_inputs(integ, pde)
+        fi = PottsDynamics.field_inputs(integ, pde)
         # (the rim: 4×4×4 blocks the cells cover in part)
         blk = [
             fi[:pq][(4i - 3):(4i), (4j - 3):(4j), (4k - 3):(4k)]
                 for i in 1:8, j in 1:8, k in 1:8
         ]
         @test count(b -> any(b) && !all(b), blk) > 50
-        prob = Potts.LatticePDE.discretize(
-            pde, Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(JG_DIMS);
+        prob = PottsDynamics.LatticePDE.discretize(
+            pde, PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(JG_DIMS);
                 T = Float64
             );
             inputs = collect(fi), u0 = [
@@ -127,7 +127,7 @@ end
             ],
             tspan = (0.0, 1.0)
         )
-        s = Potts.LatticePDE.solve(prob, BackwardEuler(); dt = 0.25)
+        s = PottsDynamics.LatticePDE.solve(prob, BackwardEuler(); dt = 0.25)
         # An oracle independent of the lowering. The inhibitor's
         # rate at u = 0 is its source 3 (Q + 2N), folded over each block's free children
         # (the mask is the medium), so the free volume times the rate, summed over the
@@ -142,9 +142,9 @@ end
             count(!, fi[:med][(4i - 3):(4i), (4j - 3):(4j), (4k - 3):(4k)])
                 for i in 1:8, j in 1:8, k in 1:8
         ]
-        p0 = Potts.LatticePDE.discretize(
-            pde, Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(JG_DIMS);
+        p0 = PottsDynamics.LatticePDE.discretize(
+            pde, PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(JG_DIMS);
                 T = Float64
             );
             inputs = collect(fi), u0 = [n => zeros(JG_DIMS .÷ 4) for n in names], tspan = (
@@ -153,7 +153,7 @@ end
         )
         # (one window: the bound cannot see the `max(· − ·, 0)` switches, so the count is
         # explicit)
-        s0 = Potts.LatticePDE.solve(p0, ExplicitEuler(; substeps = 1); dt = 1.0e-6)
+        s0 = PottsDynamics.LatticePDE.solve(p0, ExplicitEuler(; substeps = 1); dt = 1.0e-6)
         @test sum(nfree .* s0[:inh, length(s0.t)]) / 1.0e-6 ≈ 3 * nq rtol = 1.0e-8
         step!(integ)
         for n in names
@@ -193,10 +193,10 @@ end
         @test m == ""
         kmap = Int32[s == 0 ? 0 : findfirst(==(kinds[s]), [:P, :Q, :N]) for s in σ]
         names = (:o, :g, :l, :gf, :inh)
-        bp = Potts.LatticePDE.discretize(
-            Potts.fields(JiangLike(; name = :j)),
-            Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(JG_DIMS);
+        bp = PottsDynamics.LatticePDE.discretize(
+            PottsDynamics.fields(JiangLike(; name = :j)),
+            PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(JG_DIMS);
                 T = Float64
             );
             u0 = [n => zeros(JG_DIMS .÷ 4) for n in names], tspan = (0, 2), inputs = [
@@ -216,13 +216,13 @@ end
         a = @test_logs min_level = Base.CoreLogging.Warn run(BackwardEuler())
         c = only(a.runtimes).cache
         @test c.newton == 2 && c.exact && !c.cyclic
-        @test Potts.LatticeFields.Problems.field_stats(a).newton_budget == 0
+        @test PottsDynamics.LatticeFields.Problems.field_stats(a).newton_budget == 0
         # the two Newton steps are the accepted BE step: the policy accepts a step within
         # `1e-3 * ||u_k - u^n||∞ + 10 eps(T) ||u_k||∞`, so the tight-inner two-step solve
         # and the 12-step reference agree to that accepted defect (the assertion and its
         # derivation are below; the measured residual is ~1e-15 on 1.12.6, 6.4e-8 under
         # 1.13.3)
-        tight = Potts.LatticePDE.LatticePCG(; reltol = 1.0e-12, maxiters = 64)
+        tight = PottsDynamics.LatticePDE.LatticePCG(; reltol = 1.0e-12, maxiters = 64)
         a2 = @test_logs min_level = Base.CoreLogging.Warn run(
             BackwardEuler(;
                 linsolve = tight
@@ -230,8 +230,8 @@ end
         )
         @test only(a2.runtimes).cache.newton == 2
         # healthy, in progress
-        @test Potts.SciMLBase.check_error(a2) == Potts.SciMLBase.ReturnCode.Success
-        @test Potts.LatticeFields.Problems.field_stats(a2).newton_budget == 0
+        @test PottsDynamics.SciMLBase.check_error(a2) == PottsDynamics.SciMLBase.ReturnCode.Success
+        @test PottsDynamics.LatticeFields.Problems.field_stats(a2).newton_budget == 0
         b = run(BackwardEuler(; nlsolve = LatticeNewton(; max_iter = 12), linsolve = tight))
         # The acceptance is
         # `||δ_k||∞ <= 1e-3 * ||u_k - u^n||∞ + 10 eps(T) ||u_k||∞` (implicit.jl), relative
@@ -269,7 +269,7 @@ end
         )
         step!(integ)
         pde = JgPDE.jiang(JG_DIMS)
-        fi = Potts.field_inputs(integ, pde)
+        fi = PottsDynamics.field_inputs(integ, pde)
         k = 4
         nb = size(fi[:med]) .÷ k
         nt = k^3
@@ -311,11 +311,11 @@ end
             )
                 for n in names
         ]
-        disc = Potts.LatticePDE.LatticeDiscretization(
-            Potts.LatticePDE.Grid(JG_DIMS);
+        disc = PottsDynamics.LatticePDE.LatticeDiscretization(
+            PottsDynamics.LatticePDE.Grid(JG_DIMS);
             T = Float64
         )
-        pnew = Potts.LatticePDE.discretize(
+        pnew = PottsDynamics.LatticePDE.discretize(
             pde, disc; inputs = collect(fi), u0 = u0, tspan = (0.0, 1.0e-6)
         )
         # the majority twin: the same model with the mask at the coarse node (no fine read),
@@ -323,7 +323,7 @@ end
         # than half medium) is held at v. These are the majority-rule semantics, built from
         # the same fine inputs.
         medm = [nm[I] > nt ÷ 2 for I in CartesianIndices(nb)]
-        pmaj = Potts.LatticePDE.discretize(
+        pmaj = PottsDynamics.LatticePDE.discretize(
             JgPDE.jiang(JG_DIMS; coarsemask = true), disc;
             inputs = vcat(
                 [k2 => v2 for (k2, v2) in collect(fi) if k2 != :med], [

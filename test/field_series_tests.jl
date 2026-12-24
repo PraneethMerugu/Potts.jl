@@ -5,7 +5,7 @@
 @testitem "field_series of a coupled run is the stacked snapshots" setup = [
     CoupleSetup,
 ] tags = [:potts, :fields_couple] begin
-    using Potts.LatticeFields.Problems: FieldSeries, field_series
+    using PottsDynamics.LatticeFields.Problems: FieldSeries, field_series
     m = CpFields(; name = :m)
     for T in (Float64, Float32)
         sol = cp_run(m, ExplicitEuler(); T)
@@ -31,8 +31,8 @@ end
 @testitem "site_centers of a coupled run are the field's nodes" setup = [
     CoupleSetup,
 ] tags = [:potts, :fields_couple] begin
-    using Potts.LatticeFields.Problems: site_centers
-    using Potts: LatticePDE
+    using PottsDynamics.LatticeFields.Problems: site_centers
+    using PottsDynamics: LatticePDE
     m = CpFields(; name = :m)
     prob = PottsProblem(m, cp_op(), (0, 3); field_solver = ExplicitEuler(), seed = 3)
     sol = solve(prob, SequentialCPM(); saveat = 3)
@@ -40,9 +40,9 @@ end
     # the same field under LatticePDE's own discretization
     integ = init(prob, SequentialCPM())
     fp = LatticePDE.discretize(
-        Potts.fields(m),
+        PottsDynamics.fields(m),
         LatticePDE.LatticeDiscretization(LatticePDE.Grid((24, 20)); T = Float64);
-        inputs = collect(Potts.field_inputs(integ))
+        inputs = collect(PottsDynamics.field_inputs(integ))
     )
     fsol = LatticePDE.solve(fp, ExplicitEuler(); dt = 1.0)
     @test all(map(≈, site_centers(sol), site_centers(fsol)))

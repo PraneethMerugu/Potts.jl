@@ -3,10 +3,10 @@
 # tables by name are tested in kind_tables_tests.jl.)
 
 @testsetup module RefHelpersSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 # the field models' PDESystems: the CPM terms are bound inputs
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
@@ -376,7 +376,7 @@ function rh_ctx_error(; hex = false, mode = :ctrl_at, clusters = true)
     end
 end
 
-rh_msg(e, s) = e isa Potts.PottsCompileError && occursin(s, sprint(showerror, e))
+rh_msg(e, s) = e isa PottsDynamics.PottsCompileError && occursin(s, sprint(showerror, e))
 
 @potts_model RHDefaultMI begin
     @kinds medium ka
@@ -393,7 +393,7 @@ end
 # 2). The mask `centroid(owner, 1) > 4` clamps c = 7 at cell 1's sites only; `D(c) ~ -c`
 # from c = 0 leaves every other site at 0.
 module RHMaskPDE
-    using Potts.Fields
+    using PottsDynamics.Fields
     @variables c(..) = 0.0 m(..)::Bool [input = true]
     function sys()
         return pdesystem(
@@ -439,7 +439,7 @@ end
         # energies, constraints, on-copy updates and the temperature do not
         for mode in (:energy_c, :con_s, :oncopy_c, :temp_s)
             e = rh_build_error(; hex = false, mode)
-            @test e isa Potts.PottsCompileError
+            @test e isa PottsDynamics.PottsCompileError
             @test occursin(r"centroid|separation", sprint(showerror, e))
         end
         # minimum_image is a pure function: allowed in a drive (control)
@@ -447,7 +447,7 @@ end
         # on a hexagonal lattice minimum_image is refused (D-243 open: use separation),
         # separation is not
         e = rh_build_error(; hex = true, mode = :hex_m)
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test rh_build_error(; hex = true, mode = :hex_s) === nothing
     end
 end
@@ -480,14 +480,14 @@ end
 ] begin
     @testset "minimum_image: the scalar wrap on CPU types" begin
         lat = CorePotts.Lattice((20, 12); boundary = (Periodic(), Closed()))
-        @test Potts._minimum_image_axis(Float32, lat, 13.75f0, 1) === -6.25f0
+        @test PottsDynamics._minimum_image_axis(Float32, lat, 13.75f0, 1) === -6.25f0
         # a tie keeps d
-        @test Potts._minimum_image_axis(Float32, lat, 10.0f0, 1) === 10.0f0
-        @test Potts._minimum_image_axis(Float32, lat, -10.0f0, 1) === -10.0f0
+        @test PottsDynamics._minimum_image_axis(Float32, lat, 10.0f0, 1) === 10.0f0
+        @test PottsDynamics._minimum_image_axis(Float32, lat, -10.0f0, 1) === -10.0f0
         # closed axis
-        @test Potts._minimum_image_axis(Float32, lat, 13.75f0, 2) === 13.75f0
+        @test PottsDynamics._minimum_image_axis(Float32, lat, 13.75f0, 2) === 13.75f0
         # an integer in T
-        @test Potts._minimum_image_axis(Float32, lat, 3, 1) === 3.0f0
+        @test PottsDynamics._minimum_image_axis(Float32, lat, 3, 1) === 3.0f0
     end
 end
 
@@ -625,14 +625,14 @@ end
         cell = (; volume = Int32[2, 0, 1, 3], cluster = Int32[1, 1, 1, 4])
         col = [1.0, 5.0, 2.0, 7.0]
         # alive members 1 and 3; dead 2 left out
-        @test Potts._over_cluster(cell, col, 1) == 3.0
-        @test Potts._over_cluster(cell, col, 3) == 3.0
+        @test PottsDynamics._over_cluster(cell, col, 1) == 3.0
+        @test PottsDynamics._over_cluster(cell, col, 3) == 3.0
         # dead slot: 0, not its cluster's total
-        @test Potts._over_cluster(cell, col, 2) == 0.0
-        @test Potts._over_cluster(cell, col, 0) == 0.0 &&
-            Potts._over_cluster(cell, col, 5) == 0.0
+        @test PottsDynamics._over_cluster(cell, col, 2) == 0.0
+        @test PottsDynamics._over_cluster(cell, col, 0) == 0.0 &&
+            PottsDynamics._over_cluster(cell, col, 5) == 0.0
         # no clusters: the cell's own
-        @test Potts._over_cluster((; volume = Int32[2, 0]), [1.5, 9.0], 1) == 1.5
+        @test PottsDynamics._over_cluster((; volume = Int32[2, 0]), [1.5, 9.0], 1) == 1.5
     end
 end
 

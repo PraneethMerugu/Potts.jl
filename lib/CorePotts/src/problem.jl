@@ -127,7 +127,7 @@ mutable struct PottsProblem{
     const drawn::Drawn
 end
 
-# `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): Potts's
+# `?PottsProblem` lists the methods of a symbolic layer first (#265 F20): PottsDynamics's
 # `PottsProblem(sys, op, tspan; …)`, the one every model is built with, before the
 # low-level method above. The docsystem lists the docstrings of a name by the module that
 # holds them, in load order, so this package's would come first. This dynamic docstring
@@ -395,7 +395,7 @@ end
 Return the model and state of a problem remade with extra `remake` keywords.
 
 It is a hook for the symbolic layer, for its problem-construction keywords (such as the
-solvers of the Potts package). It returns a new `f` built from them, and `prob.u0` laid out
+solvers of the PottsDynamics package). It returns a new `f` built from them, and `prob.u0` laid out
 again for it if its state layout depends on them (values kept); everything else is kept.
 The default throws an `ArgumentError` for every such keyword.
 
@@ -429,7 +429,7 @@ replaces them, but keeps the problem's `initializealg` unless they set one. `ini
 is kept with the problem: a new `u0` is initialized with the given one, or else with the
 problem's. A new `initializealg` needs a new `u0` (nothing else is initialized again);
 without one it is an `ArgumentError`. Other keywords are the symbolic layer's problem
-keywords (Potts: `field_solver`, `solvers`, …).
+keywords (PottsDynamics: `field_solver`, `solvers`, …).
 """
 function SciMLBase.remake(
         prob::PottsProblem; f = prob.f, u0 = prob.u0, tspan = prob.tspan, p = prob.p,
@@ -563,7 +563,7 @@ Base.@kwdef mutable struct PottsStats
     lifecycle::LifecycleStats = LifecycleStats()
     fields::FieldStats = FieldStats()       # the field solvers' counters (status words)
     ode_code::SciMLBase.ReturnCode.T = SciMLBase.ReturnCode.Default
-    # Σ `f.track` over the committed copies (`CPMFunction(…; track)`, Potts `track =
+    # Σ `f.track` over the committed copies (`CPMFunction(…; track)`, PottsDynamics `track =
     # (:energy_change,)`): `nothing` without a track. Exact after every step under
     # `SequentialCPM`; under `CheckerboardCPM` brought up to date at the host read points
     # (D-140)
@@ -1357,7 +1357,7 @@ Return the names of the problem's relations that the copy-step functions of `f` 
 The copy-step functions are `delta_H`, `commit!`, `constraint`, `temperature`, `bias`,
 `track` and the connectivity hooks. The default is `nothing`, for a hand-built
 `CPMFunction`. A symbolic layer that knows the reads of the functions it generated extends
-it (Potts does). It must return `nothing` when `f` carries a function it did not generate
+it (PottsDynamics does). It must return `nothing` when `f` carries a function it did not generate
 (one swapped in by `remake(prob; f = …)`), since that one may read any relation.
 `CheckerboardCPM`'s spacing covers the reach of these relations only.
 
@@ -1972,7 +1972,7 @@ division, removal), and `reinit!` does it for the new state. A `DiscreteCallback
 writes `kind` (or `σ` around frozen cells) directly in `integrator.u` must call it, or
 `derivative_discontinuity!(integrator, true)`. `set_state!` (`setu`) on `kind` calls it.
 
-Only models whose mask follows the state by frozen kinds ([`frozen_kinds`](@ref); Potts:
+Only models whose mask follows the state by frozen kinds ([`frozen_kinds`](@ref); PottsDynamics:
 a `[frozen]` kind) do any work; for a static mask (none, the domain, a user `frozen`) it
 returns at once. The rule runs as one kernel on the integrator's backend; called directly,
 it then reads back its counts (one small transfer).
@@ -1994,7 +1994,7 @@ See also [`frozen_sites`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 refresh_frozen!(integ::PottsIntegrator) = (_refresh_frozen!(integ); integ)
 
@@ -2048,7 +2048,7 @@ mask = frozen_sites(prob, sol[end])
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function frozen_sites(prob::PottsProblem, u)
     kinds = frozen_kinds(prob.f.sys)
@@ -2656,7 +2656,7 @@ julia> st[StateIndex(:cell, :volume)]
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct StateIndex
     scope::Symbol

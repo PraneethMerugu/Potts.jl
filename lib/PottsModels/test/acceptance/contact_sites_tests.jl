@@ -4,7 +4,7 @@
 @testsetup module ContactSitesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Statistics: mean
 # adhesion that depends on a static site field: heterotypic contacts cost extra only where
 # the cue is high, so the two kinds sort in the right half and mix in the left half

@@ -44,7 +44,7 @@
 
 @testsetup module IntegralReadersSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures rejected after the change
 @potts_model DriveBare begin
@@ -246,11 +246,11 @@ end
         ) in REJECTED
         e, msg = readers_error(() -> mtkcompile(M(; name = :m)))
         # DEFECT CHECK (fold: builds today)
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("integral", msg)
         # and so does building the problem, before any step
         e2, msg2 = readers_error(() -> PottsProblem(M(; name = :m), readers_op(), (0, 2)))
-        @test e2 isa Potts.PottsCompileError                                # DEFECT CHECK
+        @test e2 isa PottsDynamics.PottsCompileError                                # DEFECT CHECK
         @test occursin("integral", msg2)
     end
 end
@@ -269,7 +269,7 @@ end
             )
         )
         # DEFECT CHECK (builds today)
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("integral", msg)
     end
 end
@@ -341,7 +341,7 @@ end
 ] begin
     @testset "integral readers: energies still reject integral" begin
         e, msg = readers_error(() -> mtkcompile(Energy(; name = :m)))
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("integral", msg)
     end
 end

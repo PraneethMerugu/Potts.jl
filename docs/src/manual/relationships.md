@@ -55,9 +55,9 @@ whatever relationships the extension adds. Re-declaring it as a link variable of
 relationship is an error: each link variable belongs to one relationship.
 
 ```@example rel
-using Potts
-using Potts.Layouts
-using Potts: CorePotts
+using PottsDynamics
+using PottsDynamics.Layouts
+using PottsDynamics: CorePotts
 
 @potts_model Tethers begin
     @kinds medium leader follower

@@ -3,7 +3,7 @@
 A model holds two kinds of equations:
 
 - **Fields** are reaction–diffusion PDEs on the lattice. Each comes from a ModelingToolkit
-  `PDESystem`, which `@fields` couples into the model (`Potts.couple` outside the macro).
+  `PDESystem`, which `@fields` couples into the model (`PottsDynamics.couple` outside the macro).
 - **Cell and model equations** are ODEs, algebraic equations and couplings in `@equations`,
   in ModelingToolkit syntax. `D` is the time derivative.
 
@@ -26,9 +26,9 @@ does not read the cells. It reads **input fields**, declared `[input = true]`, a
 `@fields` binds each input to an expression of the site:
 
 ```@example equations
-using Potts
-using Potts.Layouts
-using Potts.Fields     # PDESystem, laplacian, lattice_domain, t, x, y, …
+using PottsDynamics
+using PottsDynamics.Layouts
+using PottsDynamics.Fields     # PDESystem, laplacian, lattice_domain, t, x, y, …
 
 Dt = Differential(t)
 @parameters Dc = 0.2 s = 0.5 kd = 0.1 av = 0.01
@@ -78,7 +78,7 @@ maximum(sol[:c][end])
 - **Bindings.** `input => expression` takes any site expression of the model: `kind == A`,
   `volume[owner]`, site variables, `position`, folds over the neighbors and helper
   functions of `site`. A `Bool` input (`endo(..)::Bool`) takes a truth value, and a numeric
-  input takes a number. Potts fills every input at every site once per MCS, before the
+  input takes a number. PottsDynamics fills every input at every site once per MCS, before the
   fields step, and holds it over the substeps.
 - **Unbound inputs.** An input without a binding is filled by its `lattice_input_name`, or
   else by its own name: `kind` (the kind number of the site, 0 for the medium), `owner`,
@@ -91,7 +91,7 @@ the time at the start of the field step plus `j h` at substep `j` (`h` the subst
 length). An input named `mcs` reads the absolute MCS number, held over the substeps: a
 problem whose span starts at MCS 2 reads 2 first. `step_index(t)` is the step index:
 
-- in a coupled `PDESystem` (`@fields`, `Potts.couple`) it is the model's MCS number, the
+- in a coupled `PDESystem` (`@fields`, `PottsDynamics.couple`) it is the model's MCS number, the
   same absolute count as `mcs`;
 - in a standalone or SciML solve (`discretize`, which then needs
   `LatticeDiscretization(…; clock = τ)`) it counts from the start of the problem's
@@ -138,7 +138,7 @@ the field spreads beyond the source sites. With one explicit substep the update 
     (`inner => kind == A`) keeps most kind tests out of the `PDESystem`.
 
 **The operators of a PDESystem.** A field equation takes every operator of LatticePDE
-(`using Potts.Fields` brings `DivKGrad`, `Advect` and `Upwind1`):
+(`using PottsDynamics.Fields` brings `DivKGrad`, `Advect` and `Upwind1`):
 
 - `DivKGrad(:harmonic)(K, c)` and `DivKGrad(:arithmetic)(K, c)`: the conservative diffusion
   `∇⋅(K ∇c)`, with the face mean of `K`;
@@ -167,9 +167,9 @@ a site update `@after_mcs m ~ rhs` on a site variable.
 ## Cell and model ODEs are ModelingToolkit systems
 
 The cell equations of a model are one ModelingToolkit `System`, the template of one cell, and
-its model equations another. Each goes through ModelingToolkit's `mtkcompile`, and Potts
+its model equations another. Each goes through ModelingToolkit's `mtkcompile`, and PottsDynamics
 advances the simplified equations for every cell in one batched kernel.
-`Potts.ode_system(mtkcompile(sys), :cell)` returns the compiled system (`:model` for the model
+`PottsDynamics.ode_system(mtkcompile(sys), :cell)` returns the compiled system (`:model` for the model
 equations, `nothing` for a scope without equations). Quantities MTK cannot express, such as
 `volume`, neighbor gathers, folds over cells and reads of other cells, appear in it as input
 parameters.
@@ -248,7 +248,7 @@ sol[:q][end], sol[:g][end]
 | Keyword | Values | Default |
 |---|---|---|
 | `field_solver` | `ExplicitEuler(; substeps, lower_bound)`: `substeps` explicit steps per MCS, values clipped at `lower_bound`; `BackwardEuler(; substeps, nlsolve, lower_bound, linsolve, solver_type)`: implicit steps, each a linear solve with `linsolve`; `CrankNicolson(…)`, `BDF2(…)`: second-order implicit steps, the same keywords; `QuasiSteady(; nlsolve, linsolve, solver_type)`: the steady state in each MCS; each takes `init = :steady` (a steady start) and `compute_type` (`Float32` or `Float64`: the number type its kernels compute in; default the problem's `T`) | `ExplicitEuler()`: the automatic count, no clip |
-| `ode_solver` | `ExplicitEuler(; substeps)`, `Potts.RK4(; substeps)`, `Adaptive(alg; kwargs...)` | `ExplicitEuler()`, one step per MCS |
+| `ode_solver` | `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; substeps)`, `Adaptive(alg; kwargs...)` | `ExplicitEuler()`, one step per MCS |
 | `solvers` | `[x => solver, …]`, per variable or component | — |
 
 [Solvers](@ref fields-solvers) gives the linear solvers, the implicit steppers, the
@@ -275,7 +275,7 @@ those rules is one MCS times `mcs_duration`. These rules hold only in a Potts mo
   and `solvers = [u => ExplicitEuler(substeps = 4)]` give the same groups. The linear
   solvers (`LatticePCG`, `LatticeMultigrid`, `LatticeGMRES`) are not field solvers:
   `field_solver`, `solvers` and `FieldGroups` refuse them and name the `linsolve` route.
-- A loop of groups past the coupling limit has a Potts route of its own: step the fields
+- A loop of groups past the coupling limit has a PottsDynamics route of its own: step the fields
   more often, with `repeat(n, …)` of the fields or a smaller `mcs_duration`.
 - A field that reads `mcs`, or a diffusion multiplier that reads a bound cell quantity
   (`vol * laplacian(c)` with `vol => volume[owner]`), is a term the stability bound cannot
@@ -297,7 +297,7 @@ those rules is one MCS times `mcs_duration`. These rules hold only in a Potts mo
   `ExplicitEuler(; substeps = 15)`. Time both on your machine before you choose.
 
 ```@example equations
-prob2 = remake(prob; ode_solver = Adaptive(Tsit5(); reltol = 1e-8), solvers = [:g => Potts.RK4(substeps = 4)])
+prob2 = remake(prob; ode_solver = Adaptive(Tsit5(); reltol = 1e-8), solvers = [:g => PottsDynamics.RK4(substeps = 4)])
 solve(prob2, SequentialCPM(); save_everystep = false).retcode
 ```
 
@@ -366,13 +366,13 @@ additions:
 - **A mask moves with the cells.** The condition is evaluated once per MCS, before the
   substeps, so a mask on an input bound to a kind (`wall => kind == border`) moves with
   its cells. A site that a cell has just reached holds `v` when its neighbors read it.
-  `Potts.anneal` does not clamp.
+  `PottsDynamics.anneal` does not clamp.
 - **The conditions are part of the model's identity** (the fingerprint): a checkpoint
   does not cross them.
 
 `laplacian` is a field operator: it appears in `PDESystem` equations, where it reads the faces. In
 a model line (site updates, energies, drives, `@observed`) it is an error.
-`Potts.fields(model)` holds the conditions, so `discretize` runs them as written.
+`PottsDynamics.fields(model)` holds the conditions, so `discretize` runs them as written.
 
 ## Components
 
@@ -393,10 +393,10 @@ per MCS, or every `n` MCS with `ShiftIndex(Clock(n))`; continuous and discrete c
 can be coupled. [Tutorial 5](@ref tutorial-cell-odes) shows both kinds.
 
 ```@example equations
-using Potts.ModelingToolkitBase: System, @variables, @parameters
-@variables drug(Potts.t) = 0.0
+using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
+@variables drug(PottsDynamics.t) = 0.0
 @parameters dose = 0.0 clearance = 0.2
-@named pk = System([Potts.D(drug) ~ dose - clearance * drug], Potts.t)
+@named pk = System([PottsDynamics.D(drug) ~ dose - clearance * drug], PottsDynamics.t)
 
 @potts_model Dosed begin
     @kinds medium cell
@@ -415,14 +415,14 @@ s = solve(PottsProblem(dosed, layout(Tiling((5, 5); region = (11:20, 11:20), kin
 s[:pk₊drug][end]
 ```
 
-`compose(model, Potts.component(:pk, sys, model))` adds the same system outside the
-macro. `Potts.component` gives it the model's kinds and lattice, which a component must have.
+`compose(model, PottsDynamics.component(:pk, sys, model))` adds the same system outside the
+macro. `PottsDynamics.component` gives it the model's kinds and lattice, which a component must have.
 
 ### A `PDESystem` as a namespaced component
 
-`@fields` and `Potts.couple` add a `PDESystem` under its own names. To keep its names apart
+`@fields` and `PottsDynamics.couple` add a `PDESystem` under its own names. To keep its names apart
 from the model's, compose it as a component instead: `compose(model,
-Potts.component(:drug, pdesys, model))`. Each dependent variable `c` becomes the field
+PottsDynamics.component(:drug, pdesys, model))`. Each dependent variable `c` becomes the field
 `drug₊c`, and each parameter `k` the parameter `drug₊k`. The fields run as the others do:
 with the problem's `field_solver`, or by name in `FieldGroups(:drug₊c => BackwardEuler())`.
 
@@ -438,17 +438,17 @@ with the problem's `field_solver`, or by name in `FieldGroups(:drug₊c => Backw
 @variables kin(..)::Int32 [input = true, lattice_input_name = "kind"]
 pde = PDESystem([Dt(C) ~ Dk * laplacian(C) - kk * C + (kin(t, x, y) == 1)], [],
     lattice_domain(t, (x, y), (30, 30)), [t, x, y], [C, kin(t, x, y)], [Dk, kk]; name = :drug)
-withdrug = compose(dosed, Potts.component(:drug, pde, dosed))
+withdrug = compose(dosed, PottsDynamics.component(:drug, pde, dosed))
 s = solve(PottsProblem(withdrug, layout(Tiling((5, 5); region = (11:20, 11:20), kinds = [:cell]), withdrug), (0, 5)),
     SequentialCPM(); save_everystep = false)
 maximum(s[:drug₊c][end])
 ```
 
-## [The SciML path: `Potts.couple` and `Potts.field_inputs`](@id manual-sciml-path)
+## [The SciML path: `PottsDynamics.couple` and `PottsDynamics.field_inputs`](@id manual-sciml-path)
 
-`Potts.couple(model, pdesys; inputs = [...])` is `@fields` as a function. It returns
+`PottsDynamics.couple(model, pdesys; inputs = [...])` is `@fields` as a function. It returns
 `model` with the fields of `pdesys` under their own names. A binding compares a kind by its
-number, which `Potts.lookup(model, :A)` gives:
+number, which `PottsDynamics.lookup(model, :A)` gives:
 
 ```@example equations
 @potts_model Host begin
@@ -461,23 +461,23 @@ end
 @parameters Ds = 0.2 ss = 0.5 ks = 0.1
 source = PDESystem([Dt(C) ~ Ds * laplacian(C) + ss * endo(t, x, y) - ks * C], [c(0, x, y) ~ 0.0],
     lattice_domain(t, (x, y), (24, 20)), [t, x, y], [C, endo(t, x, y)], [Ds, ss, ks]; name = :source)
-coupled = Potts.couple(host, source; inputs = [endo => Potts.kind == Potts.lookup(host, :A)])
+coupled = PottsDynamics.couple(host, source; inputs = [endo => PottsDynamics.kind == PottsDynamics.lookup(host, :A)])
 nothing # hide
 ```
 
-The `PDESystem` stays a plain ModelingToolkit system. `Potts.fields(coupled)` is the
+The `PDESystem` stays a plain ModelingToolkit system. `PottsDynamics.fields(coupled)` is the
 `PDESystem` of the model's fields: the equations of `source`, with each binding written in
 as its CPM input (`endo` becomes `kind == 1`, read from the input `kind`).
-`Potts.field_inputs(integ)` gives the current values of those inputs at the CPM state of an
-integrator, by the names `Potts.fields` gives them (`Potts.field_inputs(prob)` at the
-problem's initial state). `Potts.field_inputs(integ, source)` gives the inputs of `source`
+`PottsDynamics.field_inputs(integ)` gives the current values of those inputs at the CPM state of an
+integrator, by the names `PottsDynamics.fields` gives them (`PottsDynamics.field_inputs(prob)` at the
+problem's initial state). `PottsDynamics.field_inputs(integ, source)` gives the inputs of `source`
 itself instead (`endo`, its binding's truth value at each site), for `discretize(source, …)`.
 With them, LatticePDE's `discretize` builds an `ODEProblem` of the fields, which any SciML
 solver steps. Here Tsit5 steps one MCS from the field at MCS 5 of a
 run, and the owned run steps the same MCS with 400 explicit substeps:
 
 ```@example equations
-using Potts.LatticePDE: discretize, LatticeDiscretization, Grid
+using PottsDynamics.LatticePDE: discretize, LatticeDiscretization, Grid
 σs = zeros(Int32, 24, 20); σs[5:8, 5:8] .= 1; σs[14:17, 10:13] .= 2
 integ = init(PottsProblem(coupled, [ownership => σs, kind => [:A, :A]], (0, 6); seed = 3,
     field_solver = ExplicitEuler(; substeps = 400)), SequentialCPM(); save_everystep = false)
@@ -485,8 +485,8 @@ for _ in 1:5
     step!(integ)
 end
 c5 = copy(Array(integ[:c]))
-fprob = discretize(Potts.fields(coupled), LatticeDiscretization(Grid((24, 20)); T = Float64);
-    inputs = collect(Potts.field_inputs(integ)))
+fprob = discretize(PottsDynamics.fields(coupled), LatticeDiscretization(Grid((24, 20)); T = Float64);
+    inputs = collect(PottsDynamics.field_inputs(integ)))
 fsol = solve(remake(fprob; u0 = vec(c5), tspan = (0.0, 1.0)), Tsit5(); abstol = 1e-11, reltol = 1e-11)
 step!(integ)
 maximum(abs, reshape(fsol.u[end], 24, 20) .- Array(integ[:c]))

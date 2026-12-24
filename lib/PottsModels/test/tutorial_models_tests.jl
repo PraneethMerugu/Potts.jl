@@ -7,7 +7,7 @@
 @testsetup module TutorialModelsSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
 module TutorialModels
-    using Potts
+    using PottsDynamics
     const SRC = joinpath(@__DIR__, "..", "..", "..", "docs", "models", "src")
     for f in ("graner_glazier", "merks", "akeeb", "wortel_act", "openvt")
         include(joinpath(SRC, f * "_model.jl"))

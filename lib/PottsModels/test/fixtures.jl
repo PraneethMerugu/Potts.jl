@@ -1,7 +1,7 @@
 # Test-only models (D-254): not published, so not in PottsModels. A test setup that needs
 # them includes this file (`include(joinpath(@__DIR__, "fixtures.jl"))`, or `"..",
 # "fixtures.jl"` from a subdirectory), and its items use them by their bare names.
-using Potts
+using PottsDynamics
 
 """
     SingleDivisionFixture(; name, lattice = (12, 8), …)

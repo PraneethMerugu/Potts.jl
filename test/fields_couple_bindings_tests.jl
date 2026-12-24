@@ -2,7 +2,7 @@
 # couple_testsetup.jl (CpPDE, CpCases, CpHost, cp_msg, cp_run, cp_same, cp_build_err).
 #
 # A constant binding is refused whether Julia gives it as `false` or as `Num(false)`. In a
-# vector that also holds a symbolic binding, `Potts.kind == :A` (Julia's `false`) is
+# vector that also holds a symbolic binding, `PottsDynamics.kind == :A` (Julia's `false`) is
 # promoted to `Num(false)`; at the base 4ca38af7 the `e isa Bool` guard missed it and the
 # input was false at every site (0 true sites). Negative control at 4ca38af7: the first
 # testset fails, the mixed and the single `Num` bindings build ("built").
@@ -19,26 +19,26 @@
 ] begin
     @testset "a constant symbolic binding is a constant (mixed vectors, one binding)" begin
         host = CpHost(; name = :m)
-        vol = Potts.value_at(Potts.B.volume, Potts.B.owner)
+        vol = PottsDynamics.value_at(PottsDynamics.B.volume, PottsDynamics.B.owner)
         # the mixed vector: Julia promotes the `false` (the real reason of the bug)
-        b = [CpPDE.endo => Potts.kind == :A, CpPDE.vol => vol]
-        @test last(eltype(b).parameters) === Potts.Num
-        e = cp_msg(() -> Potts.couple(host, CpPDE.sys(); inputs = b))
+        b = [CpPDE.endo => PottsDynamics.kind == :A, CpPDE.vol => vol]
+        @test last(eltype(b).parameters) === PottsDynamics.Num
+        e = cp_msg(() -> PottsDynamics.couple(host, CpPDE.sys(); inputs = b))
         @test occursin("the input `endo` is bound to the constant `false`", e) &&
-            occursin("Potts.is_kind(model, :A)", e) || (println(e); false)
+            occursin("PottsDynamics.is_kind(model, :A)", e) || (println(e); false)
         # either order, and a `Bool` and a numeric input mixed with a test
         e = cp_msg(
-            () -> Potts.couple(
+            () -> PottsDynamics.couple(
                 host, CpPDE.sys();
-                inputs = [CpPDE.vol => vol, CpPDE.endo => Potts.kind == :A]
+                inputs = [CpPDE.vol => vol, CpPDE.endo => PottsDynamics.kind == :A]
             )
         )
         @test occursin("bound to the constant `false`", e) || (println(e); false)
         # one constant binding, given symbolic: the same refusal as the plain one
-        for (sym, plain) in ((Potts.Num(false), false), (Potts.Num(true), true))
+        for (sym, plain) in ((PottsDynamics.Num(false), false), (PottsDynamics.Num(true), true))
             es, ep = (
                 cp_msg(
-                    () -> Potts.couple(
+                    () -> PottsDynamics.couple(
                         host, CpCases.first_sys(); inputs = [
                             CpCases.endo =>
                                 v,
@@ -51,25 +51,25 @@
                 (println(es); false)
         end
         # a numeric input bound to a symbolic constant equals the plain constant (bitwise)
-        ms = Potts.couple(
+        ms = PottsDynamics.couple(
             host, CpPDE.sys();
-            inputs = [CpPDE.endo => Potts.kind == 1, CpPDE.vol => Potts.Num(16.0)]
+            inputs = [CpPDE.endo => PottsDynamics.kind == 1, CpPDE.vol => PottsDynamics.Num(16.0)]
         )
-        mp = Potts.couple(
+        mp = PottsDynamics.couple(
             host, CpPDE.sys(); inputs = [
-                CpPDE.endo => Potts.kind == 1, CpPDE.vol => 16.0,
+                CpPDE.endo => PottsDynamics.kind == 1, CpPDE.vol => 16.0,
             ]
         )
         rs, rp = cp_run(ms, ExplicitEuler()), cp_run(mp, ExplicitEuler())
         @test cp_same(rs, rp) && maximum(rs.u[end].site.c) > 0.1
         # the route: a test that is not constant still binds (a mixed vector of symbolic
         # tests)
-        mr = Potts.couple(
+        mr = PottsDynamics.couple(
             host,
             CpPDE.sys();
-            inputs = [CpPDE.endo => Potts.kind == Potts.lookup(host, :A), CpPDE.vol => vol]
+            inputs = [CpPDE.endo => PottsDynamics.kind == PottsDynamics.lookup(host, :A), CpPDE.vol => vol]
         )
-        @test count(==(1), Potts.field_inputs(PottsProblem(mr, cp_op(), (0, 1)))[:kind]) ==
+        @test count(==(1), PottsDynamics.field_inputs(PottsProblem(mr, cp_op(), (0, 1)))[:kind]) ==
             32
     end
 end
@@ -90,7 +90,7 @@ end
         @test cp_same(kn, ref) && maximum(ref.u[end].site.c) > 0.1
         @test count(
             ==(1),
-            Potts.field_inputs(
+            PottsDynamics.field_inputs(
                 PottsProblem(
                     CeKindNamed(; name = :m), ce_op(:endo), (
                         0, 1,

@@ -55,7 +55,7 @@ end
             findfirst("lattice_input_name", e)
         @test i !== nothing && j !== nothing && first(i) < first(j) || (println(e); false)
         @test occursin(
-            "`inputs = [secreting => Potts.is_kind(model, :cell)]` in `Potts.couple`", e
+            "`inputs = [secreting => PottsDynamics.is_kind(model, :cell)]` in `PottsDynamics.couple`", e
         ) ||
             (println(e); false)
     end
@@ -93,13 +93,13 @@ end
                 )
             )
         ) == "built"
-        # `Potts.couple`: `Potts.kind ∈ (1, 2)` is an interval pairing
+        # `PottsDynamics.couple`: `PottsDynamics.kind ∈ (1, 2)` is an interval pairing
         host = InputHost(; name = :m)
         e = cp_msg(
-            () -> Potts.couple(
+            () -> PottsDynamics.couple(
                 host, Input.sec(); inputs = [
                     Input.secreting =>
-                        Potts.kind ∈ (1, 2),
+                        PottsDynamics.kind ∈ (1, 2),
                 ]
             )
         )
@@ -108,11 +108,11 @@ end
                 (a domain), not a membership test",
             e
         ) &&
-            occursin("Potts.is_kind(model, :cell, …)", e) || (println(e); false)
+            occursin("PottsDynamics.is_kind(model, :cell, …)", e) || (println(e); false)
         # the constant `false`: both causes and the route
-        for b in (Potts.kind == :cell, Potts.kind ∈ Set([1, 2]))
+        for b in (PottsDynamics.kind == :cell, PottsDynamics.kind ∈ Set([1, 2]))
             e = cp_msg(
-                () -> Potts.couple(
+                () -> PottsDynamics.couple(
                     host, Input.sec(); inputs = [
                         Input.secreting =>
                             b,
@@ -120,9 +120,9 @@ end
                 )
             )
             @test occursin("bound to the constant `false`", e) &&
-                occursin("`Potts.kind == :cell`", e) &&
-                occursin("`Potts.kind ∈ Set(…)`", e) &&
-                occursin("write `Potts.is_kind(model, :cell)`", e) || (println(e); false)
+                occursin("`PottsDynamics.kind == :cell`", e) &&
+                occursin("`PottsDynamics.kind ∈ Set(…)`", e) &&
+                occursin("write `PottsDynamics.is_kind(model, :cell)`", e) || (println(e); false)
         end
         # m5: the key is a declared input that no equation reads (its `∈ Set(…)` term was
         # deleted)
@@ -136,10 +136,10 @@ end
                 deleted", e) ||
             (println(e); false)
         e = cp_msg(
-            () -> Potts.couple(
+            () -> PottsDynamics.couple(
                 host, Input.inset(); inputs = [
                     Input.kin =>
-                        Potts.kind,
+                        PottsDynamics.kind,
                 ]
             )
         )
@@ -212,7 +212,7 @@ end
     :potts, :fields_couple_inputs,
 ] begin
     @testset "a PDESystem that reads a cell quantity is refused with the input route" begin
-        for (q, n) in ((Potts.kind, "kind"), (Potts.B.volume, "volume"))
+        for (q, n) in ((PottsDynamics.kind, "kind"), (PottsDynamics.B.volume, "volume"))
             e = cp_msg(() -> Input.cellread(q))
             @test occursin(
                 "pdesystem: the equations read `$n`, a quantity of the CPM; a PDESystem \
@@ -230,26 +230,26 @@ end
             e
         ) &&
             occursin("src => kind == cell", e) &&
-            occursin("Potts.is_kind(model, :cell)", e) || (println(e); false)
-        e = cp_msg(() -> Potts.couple(InputHost(; name = :m), Input.kindlong()))
+            occursin("PottsDynamics.is_kind(model, :cell)", e) || (println(e); false)
+        e = cp_msg(() -> PottsDynamics.couple(InputHost(; name = :m), Input.kindlong()))
         @test occursin(
-            "Potts.couple: the PDESystem `sec` reads `kind`, a quantity of the CPM", e
+            "PottsDynamics.couple: the PDESystem `sec` reads `kind`, a quantity of the CPM", e
         ) ||
             (println(e); false)
-        # Potts' `time` and `mcs` (not `Base.time`): the route is the system's own time `t`
+        # PottsDynamics' `time` and `mcs` (not `Base.time`): the route is the system's own time `t`
         for (q, n, route) in (
-                (Potts.B.time, "time", "write its independent variable `t` (`Potts.t`)"),
+                (PottsDynamics.B.time, "time", "write its independent variable `t` (`PottsDynamics.t`)"),
                 (
-                    Potts.B.mcs, "mcs",
+                    PottsDynamics.B.mcs, "mcs",
                     "write `step_index(t)` of its independent variable `t`",
                 ),
             )
-            @test Potts.info(q).role === :builtin
+            @test PottsDynamics.info(q).role === :builtin
             e = cp_msg(() -> Input.clockread(q))
             @test occursin("pdesystem: the equations read `$n`, the model's", e) &&
                 occursin(route, e) &&
                 !occursin("cell quantities", e) || (println(e); false)
-            e = input_new(input_model(:(@fields c = Input.clocklong(Potts.B.$(Symbol(n))))))
+            e = input_new(input_model(:(@fields c = Input.clocklong(PottsDynamics.B.$(Symbol(n))))))
             @test occursin("@fields: the PDESystem `clk` reads `$n`, the model's", e) &&
                 occursin(route, e) &&
                 !occursin("cell quantities", e) || (println(e); false)

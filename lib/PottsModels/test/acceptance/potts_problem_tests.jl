@@ -3,15 +3,15 @@
 # Semantics pinned here:
 #  1. The problem type is `CorePotts.PottsProblem` (renamed from `CPMProblem`), with its
 #     supertype unchanged (`SciMLBase.AbstractSciMLProblem`, not a DE problem). No alias:
-#     `CPMProblem` is not defined in CorePotts or Potts.
-#  2. `Potts.PottsProblem` and `CorePotts.PottsProblem` are one function and one type: a
+#     `CPMProblem` is not defined in CorePotts or PottsDynamics.
+#  2. `PottsDynamics.PottsProblem` and `CorePotts.PottsProblem` are one function and one type: a
 #     symbolic model's problem `isa CorePotts.PottsProblem`.
 #  3. `SciMLBase.isdiscrete(alg)` is `true` for every Potts algorithm.
 #  4. Solving is unchanged: the renamed problem solves under both algorithms.
 
 @testsetup module PottsProblemSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 const problem_SciMLBase = CorePotts.SciMLBase
 @potts_model Model begin
     @kinds medium A
@@ -28,8 +28,8 @@ end
     @testset "potts problem: PottsProblem" begin
         @test isdefined(CorePotts, :PottsProblem)
         @test !isdefined(CorePotts, :CPMProblem)
-        @test !isdefined(Potts, :CPMProblem)
-        @test Potts.PottsProblem === CorePotts.PottsProblem
+        @test !isdefined(PottsDynamics, :CPMProblem)
+        @test PottsDynamics.PottsProblem === CorePotts.PottsProblem
         @test CorePotts.PottsProblem <: problem_SciMLBase.AbstractSciMLProblem
         @test !(CorePotts.PottsProblem <: problem_SciMLBase.AbstractDEProblem)
 

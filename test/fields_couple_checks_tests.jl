@@ -51,12 +51,12 @@
     end
 end
 
-@testitem "Potts.fields and Potts.field_inputs name the same inputs (round trip)" setup = [
+@testitem "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs (round trip)" setup = [
     CoupleChecksSetup,
 ] tags = [
     :potts, :fields_couple_checks,
 ] begin
-    @testset "Potts.fields and Potts.field_inputs name the same inputs (round trip)" begin
+    @testset "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs (round trip)" begin
         @test check_names(CheckFine(; name = :m)) == ["kind", "vol"]
         @test check_names(CheckScaled(; name = :m)) == ["volume[owner]"]
         @test check_names(CheckCoarse(; name = :m)) == ["kind"]
@@ -66,17 +66,17 @@ end
                     (CheckCoarse(; name = :m), :cc),
                 )
                 err, integ = check_round_trip(m, fs, f)
-                @test Set(String.(keys(Potts.field_inputs(integ)))) == Set(check_names(m))
+                @test Set(String.(keys(PottsDynamics.field_inputs(integ)))) == Set(check_names(m))
                 @test err <= check_tol(fs) ||
                     (println("round trip $(nameof(m)) $fs: $err"); false)
                 @test maximum(getproperty(current_state(integ).site, f)) > 0.01
             end
         end
-        fi = Potts.field_inputs(PottsProblem(CheckFine(; name = :m), check_op(), (0, 1)))
+        fi = PottsDynamics.field_inputs(PottsProblem(CheckFine(; name = :m), check_op(), (0, 1)))
         σ = first(check_op()).second
         @test fi[:kind] == Int32.(σ .!= 0) && eltype(fi[:kind]) === Int32
         @test fi[:vol] == [s == 0 ? 0.0 : 16.0 for s in σ]
-        @test Potts.field_inputs(
+        @test PottsDynamics.field_inputs(
             PottsProblem(
                 CheckScaled(; name = :m), check_op(), (
                     0, 1,
@@ -101,8 +101,8 @@ end
                     @fields c = Check.lapin() (Check.sec => kind == A)
                     @sweep Metropolis(; temperature = 1.0)
                 end
-                Potts.mtkcompile(CheckLap(; name = :m))
-            end, Potts.PottsCompileError
+                PottsDynamics.mtkcompile(CheckLap(; name = :m))
+            end, PottsDynamics.PottsCompileError
         )
         @test occursin("applies `laplacian` to `kind == A`, a CPM value", e) &&
             occursin("an input of the PDESystem bound to `kind == A`", e) &&
@@ -189,10 +189,10 @@ end
 ] begin
     @testset "the equation a field refusal names" begin
         m = CheckOde(; name = :m)
-        eq = Potts._field_equation_of(m, nothing)
-        @test eq isa Potts.Symbolics.Equation &&
-            Potts.info(Potts._field_lhs(eq, m)[1]).name === :c
-        @test Potts._field_equation_of(m, "c") === eq
+        eq = PottsDynamics._field_equation_of(m, nothing)
+        @test eq isa PottsDynamics.Symbolics.Equation &&
+            PottsDynamics.info(PottsDynamics._field_lhs(eq, m)[1]).name === :c
+        @test PottsDynamics._field_equation_of(m, "c") === eq
     end
 end
 
@@ -261,7 +261,7 @@ end
                     @fields c = Check.zflux()
                     @sweep Metropolis(; temperature = 1.0)
                 end
-                Potts.mtkcompile(CheckZ(; name = :m))
+                PottsDynamics.mtkcompile(CheckZ(; name = :m))
             end
         )
         @test occursin(
@@ -285,9 +285,9 @@ end
                     @drive copy => -1.0 * (laplacian(c)[target] - laplacian(c)[source])
                     @sweep Metropolis(; temperature = 4.0)
                 end
-                Potts.mtkcompile(CheckDriveLap(; name = :m))
+                PottsDynamics.mtkcompile(CheckDriveLap(; name = :m))
             end,
-            Potts.PottsCompileError
+            PottsDynamics.PottsCompileError
         )
         @test occursin("`laplacian(c)` is a field operator", e) &&
             occursin("aux field `L(t, x, y) ~ laplacian(c(t, x, y))`", e) &&
@@ -314,8 +314,8 @@ end
                         @fields Check.robinu($a)
                         @sweep Metropolis(; temperature = 1.0)
                     end
-                    Potts.mtkcompile(CheckRobin(; name = :m))
-                end, Potts.PottsCompileError
+                    PottsDynamics.mtkcompile(CheckRobin(; name = :m))
+                end, PottsDynamics.PottsCompileError
             )
             @test occursin("Robin coefficient", e) && occursin("the PDESystem `fac`", e) ||
                 (println(e); false)
@@ -338,8 +338,8 @@ end
         @test occursin("`@variables c(..) = 0.5 [bounds = (0, 1)]` in its PDESystem", e) &&
             !occursin("c(field)", e) || (println(e); false)
         e = check_msg(
-            () -> Potts.variable(
-                only(Potts.Symbolics.@variables q), :site; bounds = (
+            () -> PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q), :site; bounds = (
                     0, 1,
                 )
             )
@@ -347,8 +347,8 @@ end
         @test occursin("`@variables c(..) = 0.5 [bounds = (0, 1)]` in a PDESystem", e) &&
             !occursin("q(field)", e) || (println(e); false)
         e = check_msg(
-            () -> Potts.variable(
-                only(Potts.Symbolics.@variables q), :site; lattice_level = Coarse(2)
+            () -> PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q), :site; lattice_level = Coarse(2)
             )
         )
         @test occursin(
@@ -371,18 +371,18 @@ end
             e
         ) &&
             !occursin("`c(field)`", e) || (println(e); false)
-        q = Potts.Symbolics.variable(:q)
-        @test Potts._describe(Potts._BcsLine(q ~ 1.0), [:medium, :A]) ==
+        q = PottsDynamics.Symbolics.variable(:q)
+        @test PottsDynamics._describe(PottsDynamics._BcsLine(q ~ 1.0), [:medium, :A]) ==
             "the condition `q ~ 1.0` of the fields' PDESystem"
     end
 end
 
-@testitem "Potts.field_inputs(integ, pdesys), the user's PDESystem and Potts.fields" setup =
+@testitem "PottsDynamics.field_inputs(integ, pdesys), the user's PDESystem and PottsDynamics.fields" setup =
     [CoupleChecksSetup] tags = [
     :potts, :fields_couple_checks,
 ] begin
-    @testset "Potts.field_inputs(integ, pdesys), the user's PDESystem and \
-        Potts.fields" begin
+    @testset "PottsDynamics.field_inputs(integ, pdesys), the user's PDESystem and \
+        PottsDynamics.fields" begin
         for fs in (ExplicitEuler(), BackwardEuler())
             for (m, pde, f, op) in (
                     (CheckFine(; name = :m), Check.att(), :c, check_op()),
@@ -394,12 +394,12 @@ end
                     (println("user round trip $(nameof(pde)) $fs: $err"); false)
                 @test fi[:sec] == (σ .!= 0) && eltype(fi[:sec]) === Bool
                 @test Set(keys(fi)) == (f === :c ? Set([:sec, :vol]) : Set([:sec]))
-                @test Potts.field_inputs(integ, Potts.fields(m)) ==
-                    Potts.field_inputs(integ)
+                @test PottsDynamics.field_inputs(integ, PottsDynamics.fields(m)) ==
+                    PottsDynamics.field_inputs(integ)
             end
         end
         σ = first(check_op()).second
-        fi = Potts.field_inputs(
+        fi = PottsDynamics.field_inputs(
             PottsProblem(CheckFine(; name = :m), check_op(), (0, 1)),
             Check.att()
         )
@@ -437,7 +437,7 @@ end
             @test isapprox(tot, want; rtol = fs isa ExplicitEuler ? 1.0e-14 : 1.0e-9) ||
                 (println("conservation $fs: $tot vs $want"); false)
         end
-        F = Potts.fields(CheckFine(; name = :m))
+        F = PottsDynamics.fields(CheckFine(; name = :m))
         @test occursin("vol(t, x, y)", string(F.eqs)) &&
             !occursin("field1__in", string(F.eqs)) || (println(F.eqs); false)
         @test check_names(CheckFine(; name = :m)) == ["kind", "vol"]
@@ -448,7 +448,7 @@ end
         rep = sprint(
             field_report, LatticePDE.discretize(
                 F, LatticePDE.LatticeDiscretization(LatticePDE.Grid((24, 20)); T = Float64);
-                inputs = collect(Potts.field_inputs(integ))
+                inputs = collect(PottsDynamics.field_inputs(integ))
             )
         )
         @test occursin(r"inputs: [^\n]*\bvol\b", rep) && !occursin("field1__in", rep) ||
@@ -464,9 +464,9 @@ end
             SequentialCPM()
         )
         step!(integ2)
-        @test Potts.field_inputs(integ2, Check.lapsite())[:v] ==
+        @test PottsDynamics.field_inputs(integ2, Check.lapsite())[:v] ==
             Array(current_state(integ2).site.v)
-        e = check_msg(() -> Potts.field_inputs(integ, Check.scaled()))
+        e = check_msg(() -> PottsDynamics.field_inputs(integ, Check.scaled()))
         @test occursin("the inputs of the PDESystem `scaled` (`w`)", e) &&
             occursin("`att`", e) && occursin("`kind`, `vol`", e) ||
             (println(e); false)
@@ -479,11 +479,11 @@ end
                         )
                     ); T = Float64
                 );
-                inputs = collect(Potts.field_inputs(integ))
+                inputs = collect(PottsDynamics.field_inputs(integ))
             )
         )
         @test occursin("`kind` is not an input field of the problem", e) &&
-            occursin("Potts.field_inputs(integ, pdesys)", e) ||
+            occursin("PottsDynamics.field_inputs(integ, pdesys)", e) ||
             (println(e); false)
     end
 end

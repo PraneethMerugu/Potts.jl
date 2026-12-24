@@ -92,7 +92,7 @@ end
             @test isempty(extra) || (println("not test files: ", extra); false)
         end
     end
-    for pkg in ("Potts", "CorePotts", "LatticePDE", "PottsModels")
+    for pkg in ("PottsDynamics", "CorePotts", "LatticePDE", "PottsModels")
         @test isfile(joinpath(TESTDIRS[pkg], "shard_weights.toml"))
     end
 end
@@ -133,7 +133,7 @@ end
     sel(path) = AFF.affected(root, path)[1]
     every = Set(
         [
-            "Potts", "Multithreaded", "PottsModels", "LatticePDE", "CorePotts",
+            "PottsDynamics", "Multithreaded", "PottsModels", "LatticePDE", "CorePotts",
             "LatticeFields", "Makie",
         ]
     )
@@ -149,13 +149,13 @@ end
     # lib/PottsModels/test/acceptance/transfer_counters_tests.jl reads the audit, and the
     # root tests run that file
     @test sel("docs/design/research/gpu-host-transfer-audit.md") ⊇
-        Set(["PottsModels", "Potts"])
+        Set(["PottsModels", "PottsDynamics"])
     # a test directory's own Markdown is a test file of its package
     @test "PottsModels" in sel("lib/PottsModels/test/reproductions/data/01b/README.md")
     # nested includes: test/lifecycle_clusters_threads_tests.jl includes
     # lib/CorePotts/test/shared/lifecycle_clusters.jl, which includes gg_model.jl
     @test sel("lib/CorePotts/test/shared/gg_model.jl") ⊇
-        Set(["CorePotts", "Potts", "Multithreaded"])
+        Set(["CorePotts", "PottsDynamics", "Multithreaded"])
     tree = mktempdir()
     files = (
         "test/a_tests.jl" => """include(joinpath("lib", "CorePotts", "test", "mid.jl"))""",
@@ -170,8 +170,8 @@ end
         write(joinpath(tree, f), text)
     end
     @test AFF.readers(tree, "lib/CorePotts/test/shared/leaf.jl") ==
-        Set(["CorePotts", "LatticePDE", "Potts", "Multithreaded"])
-    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") == Set(["Potts", "Multithreaded"])
+        Set(["CorePotts", "LatticePDE", "PottsDynamics", "Multithreaded"])
+    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") == Set(["PottsDynamics", "Multithreaded"])
     @test isempty(AFF.readers(tree, "test/a_tests.jl"))
     # with `any` (a push to `main`), one selected job selects every job
     @test every ==
@@ -189,19 +189,19 @@ end
     # sources: the jobs whose test environment loads the package
     @test sel("lib/LatticeFields/src/x.jl") == every
     @test sel("lib/LatticePDE/src/x.jl") ==
-        Set(["LatticePDE", "Makie", "Potts", "PottsModels", "Multithreaded"])
+        Set(["LatticePDE", "Makie", "PottsDynamics", "PottsModels", "Multithreaded"])
     @test sel("lib/CorePotts/ext/x.jl") ==
-        Set(["CorePotts", "Makie", "Potts", "PottsModels", "Multithreaded"])
+        Set(["CorePotts", "Makie", "PottsDynamics", "PottsModels", "Multithreaded"])
     @test sel("src/x.jl") == sel("ext/x.jl") == sel("lib/PottsModels/src/x.jl") ==
-        Set(["Makie", "Potts", "PottsModels", "Multithreaded"])
+        Set(["Makie", "PottsDynamics", "PottsModels", "Multithreaded"])
     # tests: their own package, and the test directories that name the file
     @test sel("lib/CorePotts/test/no_such_file_tests.jl") == Set(["CorePotts"])
-    @test sel("test/no_such_file_tests.jl") == Set(["Potts", "Multithreaded"])
+    @test sel("test/no_such_file_tests.jl") == Set(["PottsDynamics", "Multithreaded"])
     @test sel("test/makie/no_such_file_tests.jl") == Set(["Makie"])
     @test sel("lib/PottsModels/test/acceptance/transfer_counters_tests.jl") ⊇
-        Set(["PottsModels", "Potts", "Multithreaded"])
-    @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "Potts"])
-    @test sel("benchmark/models.jl") == Set(["Potts", "Multithreaded"])
+        Set(["PottsModels", "PottsDynamics", "Multithreaded"])
+    @test sel("lib/CorePotts/test/oracle_core.jl") ⊇ Set(["CorePotts", "PottsDynamics"])
+    @test sel("benchmark/models.jl") == Set(["PottsDynamics", "Multithreaded"])
     # the job table: 21 jobs, unique ids, coverage only with `cov`
     @test length(AFF.JOBS) == 21
     @test allunique(j.id for j in AFF.JOBS)

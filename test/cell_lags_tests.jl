@@ -6,7 +6,7 @@
 # the read: lag_energies_tests.jl reads a value that does change).
 
 @testsetup module CellLagSetup
-using Potts, Test
+using PottsDynamics, Test
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
@@ -425,7 +425,7 @@ end
             (12, "@observed"),
         )
         e = lag_refusal(case)
-        @test e isa Potts.PottsCompileError && occursin(token, sprint(showerror, e))
+        @test e isa PottsDynamics.PottsCompileError && occursin(token, sprint(showerror, e))
     end
     @test lag_refusal(5) isa ArgumentError
     # variables, parameters and constants are fine, and `volume` has a ring (D-399)
@@ -464,10 +464,10 @@ end
 
 @testitem "lag(x, k): the two-argument `Pre(x, k)` is refused with the new name \
     (D-394)" tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     function build_err(upd)
         mod = Module(:LagRename)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model LagRn begin
                 @kinds medium A
@@ -505,7 +505,7 @@ end
     @test occursin("integer", e) && !occursin("MethodError", e) || (println(e); false)
     # `lag` is a DSL name: a variable may not take it
     mod = Module(:LagReserved)
-    Core.eval(mod, :(using Potts))
+    Core.eval(mod, :(using PottsDynamics))
     @test_throws "lag" Core.eval(
         mod, :(
             @potts_model LagVar begin

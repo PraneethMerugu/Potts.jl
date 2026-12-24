@@ -3,7 +3,7 @@
 # role words of messages)
 
 @testsetup module DevexSetup
-using Potts
+using PottsDynamics
 export DxTwo, dx_problem, dx_error, dx_build_error
 
 @potts_model DxTwo begin
@@ -44,14 +44,14 @@ end
 # the error of evaluating `ex` (a model definition, a build) in a scratch module
 function dx_build_error(ex)
     mod = Module(:DevexScratch)
-    Core.eval(mod, :(using Potts))
+    Core.eval(mod, :(using PottsDynamics))
     return dx_error(() -> Core.eval(mod, ex))
 end
 end
 
 @testitem "remake(prob; capacity) says that capacity is set when the problem is built \
     (#265 F6)" setup = [DevexSetup] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     prob = dx_problem(; capacity = 4)
     e = dx_error(() -> remake(prob; capacity = 8))
     @test e isa ArgumentError
@@ -67,16 +67,16 @@ end
 @testitem "?PottsProblem shows the model-level method first (#265 F20)" tags = [
     :potts, :symbolic,
 ] begin
-    using Potts, REPL
-    md = string(Base.Docs.doc(Base.Docs.Binding(Potts, :PottsProblem)))
+    using PottsDynamics, REPL
+    md = string(Base.Docs.doc(Base.Docs.Binding(PottsDynamics, :PottsProblem)))
     i = findfirst("PottsProblem(sys, op, tspan", md)
     j = findfirst("PottsProblem(f::CPMFunction, u0::CPMState", md)
     @test i !== nothing && j !== nothing && first(i) < first(j)
     # a lookup by signature still finds its own docstring only
     md = string(
         Base.Docs.doc(
-            Base.Docs.Binding(Potts, :PottsProblem),
-            Tuple{Potts.PottsSystem, Any, Any}
+            Base.Docs.Binding(PottsDynamics, :PottsProblem),
+            Tuple{PottsDynamics.PottsSystem, Any, Any}
         )
     )
     @test occursin("PottsProblem(sys, op, tspan", md) &&
@@ -86,7 +86,7 @@ end
 @testitem "a misspelled name lists the model's names (#265 F23)" setup = [
     DevexSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     prob = dx_problem()
     sol = solve(prob, SequentialCPM(); save_everystep = false)
     integ = init(prob, SequentialCPM())
@@ -105,7 +105,7 @@ end
     # a parameter by name: `remake(prob; p)`, `setp`
     for f in (
             () -> remake(prob; p = [:Tmp => 5.0]),
-            () -> Potts.SymbolicIndexingInterface.setp(prob, :Tmp)(prob, 5.0),
+            () -> PottsDynamics.SymbolicIndexingInterface.setp(prob, :Tmp)(prob, 5.0),
         )
         msg = sprint(showerror, dx_error(f))
         @test occursin("`Tmp`", msg) && occursin("`T`", msg) && occursin("`λ`", msg) ||
@@ -165,7 +165,7 @@ end
 @testitem "a variable named `a` gives the reason for its name only (#265 F25)" setup = [
     DevexSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     model(decl) = quote
         @potts_model DxA begin
             @kinds medium A
@@ -180,14 +180,14 @@ end
         occursin("`a₀`", msg) && !occursin("pivot", msg) || (println(msg); false)
     # `pivot` is also a built-in, refused as one in `@potts_model`; a model built without
     # the macro meets this message
-    msg = Potts._endpoint_message("variable", :pivot)
+    msg = PottsDynamics._endpoint_message("variable", :pivot)
     @test occursin("`pivot` is reserved", msg) && occursin("angle", msg) &&
         !occursin("`a` and `b`", msg) || (println(msg); false)
 end
 
 @testitem "@divide: an empty plane, `normal = ()` or `along = ()`, is an error at \
     expansion (#265)" setup = [DevexSetup] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     for opt in (:(normal = ()), :(along = ()))
         for ex in (
                 # the last option, and an option before a rule
@@ -216,9 +216,9 @@ end
 end
 
 @testitem "a leftover `Frame` names `Border` (#265)" tags = [:potts] begin
-    using Potts
+    using PottsDynamics
     msg = sprint(showerror, UndefVarError(:Frame, Main))
-    @test occursin("`Border`", msg) && occursin("Potts.Layouts", msg)
+    @test occursin("`Border`", msg) && occursin("PottsDynamics.Layouts", msg)
     # the error a script meets
     e = try
         Core.eval(Module(:DevexFrame), :(Frame(2; width = 1)))
@@ -233,7 +233,7 @@ end
 @testitem "the role of a link variable is `:link` (#265)" setup = [DevexSetup] tags = [
     :potts, :symbolic,
 ] begin
-    using Potts
+    using PottsDynamics
     @potts_model DxLink begin
         @kinds medium A
         @variables rest(link) = 12.0
@@ -244,19 +244,19 @@ end
         @sweep Metropolis(; temperature = 1.0)
     end
     sys = DxLink(; name = :m)
-    @test only(Potts.updates(sys)).scope === :link
-    @test Potts.get_potts_entity(sys.rest).role === :link
-    x = only(Potts.Symbolics.@variables x(Potts.t))
-    @test Potts.info(Potts.variable(x, :link)).role === :link
-    @test :link in Potts.SCOPES && !(:edge in Potts.SCOPES)
+    @test only(PottsDynamics.updates(sys)).scope === :link
+    @test PottsDynamics.get_potts_entity(sys.rest).role === :link
+    x = only(PottsDynamics.Symbolics.@variables x(PottsDynamics.t))
+    @test PottsDynamics.info(PottsDynamics.variable(x, :link)).role === :link
+    @test :link in PottsDynamics.SCOPES && !(:edge in PottsDynamics.SCOPES)
 end
 
 @testitem "messages name a quantity's role with a noun: `x` is a link variable, a field \
     (#265)" setup = [DevexSetup] tags = [:potts, :symbolic] begin
-    using Potts
-    @test Potts._role_noun(:link) == "a link variable"
-    @test Potts._role_noun(:field) == "a field"
-    @test Potts._role_noun(:cell) == "a cell variable"
+    using PottsDynamics
+    @test PottsDynamics._role_noun(:link) == "a link variable"
+    @test PottsDynamics._role_noun(:field) == "a field"
+    @test PottsDynamics._role_noun(:cell) == "a cell variable"
     e = dx_build_error(
         quote
             @potts_model DxRole begin

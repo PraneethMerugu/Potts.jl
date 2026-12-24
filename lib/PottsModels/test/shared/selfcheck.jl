@@ -24,7 +24,7 @@ function selfcheck(prob; n = 200)
                 energy_change(prob, u, prop) -
                     (
                     total_energy(prob, a) - total_energy(prob, u) +
-                        Potts._killing_credit(prob, u, prop, a)
+                        PottsDynamics._killing_credit(prob, u, prop, a)
                 )
             )
         )

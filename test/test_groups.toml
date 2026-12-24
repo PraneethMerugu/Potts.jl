@@ -1,7 +1,7 @@
 # Test groups of the monorepo root (test/runtests.jl). The schema is in test/README.md.
 
 # GROUP=All: these groups, in this order
-all = ["LatticeFields", "LatticePDE", "CorePotts", "Potts", "Makie", "PottsModels"]
+all = ["LatticeFields", "LatticePDE", "CorePotts", "PottsDynamics", "Makie", "PottsModels"]
 # Workers share the 40G memory scope of the run: 4 workers of one thread each; a worker
 # restarts after an item when the scope is above 80 % of its limit; an item that runs longer
 # than 20 min fails.
@@ -10,9 +10,9 @@ worker_threads = 1
 memory_threshold = 0.8
 testitem_timeout = 1200
 # Kaimon (kaimon.toml, generated from this table by test/runner/kaimon_profiles.jl): a run
-# without a profile runs Potts_core; under Kaimon, All and the groups marked
+# without a profile runs PottsDynamics_core; under Kaimon, All and the groups marked
 # `kaimon = "pattern"` run only with an item-name pattern (the whole suite is a lane of Gate)
-kaimon_default = "Potts_core"
+kaimon_default = "PottsDynamics_core"
 kaimon = "pattern"
 
 # Each package's own suite, in its own test environment (lib/<Package>/test)
@@ -29,12 +29,12 @@ package = "CorePotts"
 package = "PottsModels"
 kaimon = "pattern"
 
-# The Potts suite (test/*_tests.jl). The `:makie` items run in the Makie group only.
-[Potts]
+# The PottsDynamics suite (test/*_tests.jl). The `:makie` items run in the Makie group only.
+[PottsDynamics]
 tags = ["potts"]
 exclude_tags = ["makie"]
 
-[Potts_core]
+[PottsDynamics_core]
 tags = ["potts"]
 exclude_tags = [
     "qa", "makie",
@@ -46,7 +46,7 @@ exclude_tags = [
     "mtk_native", "solvers", "sweep_spec", "symbolic", "units", "system_container",
 ]
 
-[Potts_fields]
+[PottsDynamics_fields]
 tags = [
     "field_vocabulary", "fields", "fields_boundary", "fields_coarse", "fields_components",
     "fields_couple", "fields_couple_checks", "fields_couple_bindings", "fields_couple_names", "fields_couple_arrays_faces",
@@ -55,14 +55,14 @@ tags = [
 ]
 exclude_tags = ["qa", "makie"]
 
-[Potts_symbolic]
+[PottsDynamics_symbolic]
 tags = [
     "adaptive", "algebraic", "draws_folds", "edge_updates", "initialization", "kind_classes",
     "mtk_native", "solvers", "sweep_spec", "symbolic", "units", "system_container",
 ]
 exclude_tags = ["qa", "makie"]
 
-[Potts_qa]
+[PottsDynamics_qa]
 tags = ["qa"]
 exclude_tags = ["makie"]
 
@@ -71,8 +71,8 @@ exclude_tags = ["makie"]
 [Makie]
 tags = ["makie"]
 
-# The Potts part of GROUP=GPU: the items that name a device and the device files' items
-[Potts_gpu]
+# The PottsDynamics part of GROUP=GPU: the items that name a device and the device files' items
+[PottsDynamics_gpu]
 tags = ["device", "gpu"]
 exclude_tags = ["qa"]
 device = true
@@ -87,7 +87,7 @@ min_threads = 4
 # The device tests of every package on one device (POTTS_GPU, else the platform's), without
 # the QA items; on ROCm, then the check that every CorePotts kernel was scanned
 [GPU]
-groups = ["LatticeFields_gpu", "LatticePDE_gpu", "CorePotts_gpu", "Potts_gpu"]
+groups = ["LatticeFields_gpu", "LatticePDE_gpu", "CorePotts_gpu", "PottsDynamics_gpu"]
 device = true
 qa = false
 rocm_check = "device_coverage.jl"
@@ -103,7 +103,7 @@ qa = false
 kaimon = "pattern"
 
 [GPU_potts]
-groups = ["Potts_gpu", "LatticeFields_gpu"]
+groups = ["PottsDynamics_gpu", "LatticeFields_gpu"]
 device = true
 qa = false
 kaimon = "pattern"
@@ -129,8 +129,8 @@ group = "GPU_corepde"
 default = false
 
 [[Gate.lanes]]
-name = "Potts"
-group = "Potts"
+name = "PottsDynamics"
+group = "PottsDynamics"
 
 [[Gate.lanes]]
 name = "GPU-Potts"

@@ -19,12 +19,12 @@
 # it only shows that the fixed-point path is the one taken.
 
 @testsetup module CellSumsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts, Test
+using PottsDynamics, Test
 
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 isdefined(@__MODULE__, :JiangLike) || include(joinpath(@__DIR__, "fields_jiang_model.jl"))
 

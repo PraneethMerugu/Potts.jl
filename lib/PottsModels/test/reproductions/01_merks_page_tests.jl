@@ -39,7 +39,7 @@
 #     `job` (a key of `replicates.tsv`), `encoding = "CellIdentityEncoding"`,
 #     `boundaries = false`, a 64-hex `sha256`, `bytes` ≤ 50 MB and
 #     `final_state_matches_record = true`. The page links each as
-#     `https://github.com/PraneethMerugu/Potts.jl/releases/download/<tag>/<file>`, and every
+#     `https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/<tag>/<file>`, and every
 #     `01_merks_full` video URL on the page is one of them.
 #
 # The page (D-185 layout): an intro before `# ## 1.`; §1 the model code, §2 a minimal run,
@@ -134,7 +134,7 @@ const PAGE = joinpath(ROOT, "lib", "PottsModels", "reproductions", "01_merks.jl"
 const RECNAME = "full-2026-10-08"
 const REC = joinpath(ROOT, "lib", "PottsModels", "reproductions", "data", "01", RECNAME)
 const MAKE = joinpath(ROOT, "docs", "make.jl")
-const RELEASES = "https://github.com/PraneethMerugu/Potts.jl/releases/download/"
+const RELEASES = "https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/"
 const BEGIN = "## FULL record: begin"
 const END = "## FULL record: end"
 const VIDEO_EXT = (".mp4", ".webm", ".mov", ".mkv", ".gif")
@@ -172,7 +172,7 @@ end
 # ------------------------------------------------------------------------------------------
 function merks_module()
     m = Module(:MerksReproduction)
-    Core.eval(m, :(using Potts, PottsModels, Test))
+    Core.eval(m, :(using PottsDynamics, PottsModels, Test))
     Base.include(m, joinpath(@__DIR__, "..", "shared", "merks.jl"))
     return m
 end

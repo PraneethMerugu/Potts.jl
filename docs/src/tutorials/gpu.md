@@ -14,7 +14,7 @@ learn:
     add.
 
 GPU runs use any [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
-backend. Potts.jl is tested on Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl).
+backend. PottsDynamics.jl is tested on Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl).
 
 ## The checkerboard algorithm
 
@@ -31,7 +31,7 @@ samples the same model with kinetics close to `SequentialCPM`'s (see
 `CheckerboardCPM` runs on the CPU too:
 
 ```@example gpu
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 CairoMakie.activate!(type = "png") # hide
 
 σ0, kinds0 = graner_glazier_state(2)                  # the paper's aggregate, 2×2 tiles
@@ -64,8 +64,8 @@ Apple GPUs have no double precision at all. Other GPUs are much faster in single
 
 ## Moving to the GPU
 
-1. Load the GPU package. Load it after Potts and PottsModels, as on this page. On AMD
-   GPUs, Potts caches its compiled code for this order, so the first problem compiles less.
+1. Load the GPU package. Load it after PottsDynamics and PottsModels, as on this page. On AMD
+   GPUs, PottsDynamics caches its compiled code for this order, so the first problem compiles less.
 2. Pass its backend to `solve`.
 
 **GPU only** (not run when the documentation is built):
@@ -75,7 +75,7 @@ using Metal
 sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
 ```
 
-Everything else is unchanged. The state lives on the GPU during the run. Potts.jl
+Everything else is unchanged. The state lives on the GPU during the run. PottsDynamics.jl
 transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `pottsplot`
 and the rest work as on the CPU. Ensembles take the backend too:
 
@@ -137,7 +137,7 @@ ens.u
 - **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
   model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
   solver integrates on the host and transfers the state once per MCS.
-- **Random numbers.** Potts.jl draws the random numbers from counter-based streams keyed by
+- **Random numbers.** PottsDynamics.jl draws the random numbers from counter-based streams keyed by
   the seed, so the draws do not depend on thread scheduling. The outcome of a
   `CheckerboardCPM` run still does, because its copies read cell totals as they change.
 

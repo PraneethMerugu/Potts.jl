@@ -5,7 +5,7 @@ enabled: true
     connection: praneethmerugu-github
     filters:
       label: plan:needed
-      repo: PraneethMerugu/Potts.jl
+      repo: PraneethMerugu/PottsDynamics.jl
       from_users:
         - PraneethMerugu
         - 'paseo-potts-bot[bot]'
@@ -76,7 +76,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - PraneethMerugu/Potts.jl
+      - PraneethMerugu/PottsDynamics.jl
     permissions:
       contents: read
       issues: write

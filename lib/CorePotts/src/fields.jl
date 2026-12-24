@@ -77,7 +77,7 @@ number of substeps, one copy brings the scratch buffer back.
   other site keeps its own. A start from a checkpoint skips it.
 - `aux_only::Bool = false`: bind the phase to the group's `aux:` kernels alone (aux fields
   `K ~ rhs`). It takes no substep: one launch evaluates them from the state, which it
-  never writes. Potts runs one at init for a group with state and aux fields.
+  never writes. PottsDynamics runs one at init for a group with state and aux fields.
 - `start::Bool = false`: make the phase the group's steady start (`init = :steady` on its
   algorithm). `alg` is then the `QuasiSteady` of `LatticeFields.Problems.steady_start`,
   bound to the same arrays as the step. It runs once, at init on a fresh state (after the
@@ -89,7 +89,7 @@ See also [`field_clamp`](@ref), `phase_context`, [`table_values`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct FieldPhase{K, G, AL, A, F, PR, SP}
     group::G
@@ -757,7 +757,7 @@ end
 
 Return the at-init phases to run on a state that is not fresh.
 
-A checkpoint restore and the per-MCS refresh of `Potts.anneal` use it. The result keeps
+A checkpoint restore and the per-MCS refresh of `PottsDynamics.anneal` use it. The result keeps
 the derived refreshes and drops the field clamps and the steady starts, which apply only
 to a fresh initial state.
 

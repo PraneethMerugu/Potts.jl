@@ -45,7 +45,7 @@ Rules:
 
 Done means all of the following:
 - the acceptance tests pass;
-- every suite passes: CorePotts, Potts (with `POTTS_GPU=metal` via exclusive.sh),
+- every suite passes: CorePotts, PottsDynamics (with `POTTS_GPU=metal` via exclusive.sh),
   PottsModels, Makie;
 - `tools/exclusive.sh julia --project=benchmark benchmark/gate.jl metal` passes.
 

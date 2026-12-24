@@ -23,7 +23,7 @@
 # Negative control in the same route: two Float64-touching kernels and their Float32 twin
 # are launched first, so they are built while the check is in place; the check must flag
 # exactly the Float64 ones, at build time (with test/device_ir_tests.jl's three hook
-# controls, in the Potts suite, alike).
+# controls, in the PottsDynamics suite, alike).
 #
 # The kernel signatures seen are written to `$POTTS_DEVICE_IR_DIR/<suite>.txt` when that
 # variable is set (the `GROUP=GPU` runner sets it); `test/device_coverage.jl` then checks
@@ -192,7 +192,7 @@ function verdicts()
 end
 
 # the deliberate controls: this file's and the hook-based ones of test/device_ir_tests.jl
-# (Potts)
+# (PottsDynamics)
 function iscontrol(sig)
     return occursin("DeviceIRScan.gpu_scan_", sig) ||
         occursin(r"DeviceIR(?:#\d+\")?\.gpu_devir_", sig)

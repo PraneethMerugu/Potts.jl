@@ -470,7 +470,7 @@ end
         @test all(iszero, us)
         # control: on the full box the same face drives the edge site
         @test fd_oldpath(
-            zeros(9, 9), Potts.CorePotts.Lattice((9, 9); boundary = Closed()), 0.1, 1;
+            zeros(9, 9), PottsDynamics.CorePotts.Lattice((9, 9); boundary = Closed()), 0.1, 1;
             bc = ((0.0, 100.0), (nothing, nothing))
         )[9, 5] ≈ 0.1 * 200.0
     end
@@ -496,7 +496,7 @@ end
                 fd_err(
                     () -> PottsProblem(
                         FdClosed(; name = :f), fd_empty((12, 10)), (0, 1);
-                        field_solver = Potts.RK4()
+                        field_solver = PottsDynamics.RK4()
                     )
                 ), ""
             )
@@ -564,8 +564,8 @@ end
             @test eltype(full.u0.site.c) == T && fd_mcs(full, 3)[end] != u[end]
         end
         let err = try
-                Potts.variable(
-                    only(Potts.Symbolics.@variables q), :site;
+                PottsDynamics.variable(
+                    only(PottsDynamics.Symbolics.@variables q), :site;
                     lattice_storage = Float16
                 )
                 nothing
@@ -607,20 +607,20 @@ end
     end
 end
 
-@testitem "F1 V13: Potts.fields returns the model's PDESystem" setup = [
+@testitem "F1 V13: PottsDynamics.fields returns the model's PDESystem" setup = [
     FieldsSetup,
 ] tags = [
     :potts, :fields,
 ] begin
-    @testset "F1 V13: Potts.fields returns the model's PDESystem" begin
-        # base: `Potts.fields(model) === nothing` on a model with fields
-        @test Potts.fields(FdClosed(; name = :f)) isa Potts.ModelingToolkitBase.PDESystem
-        @test Potts.fields(mtkcompile(FdClosed(; name = :f))) isa
-            Potts.ModelingToolkitBase.PDESystem
+    @testset "F1 V13: PottsDynamics.fields returns the model's PDESystem" begin
+        # base: `PottsDynamics.fields(model) === nothing` on a model with fields
+        @test PottsDynamics.fields(FdClosed(; name = :f)) isa PottsDynamics.ModelingToolkitBase.PDESystem
+        @test PottsDynamics.fields(mtkcompile(FdClosed(; name = :f))) isa
+            PottsDynamics.ModelingToolkitBase.PDESystem
         @test isequal(
-            Potts.ModelingToolkitBase.equations(Potts.fields(FdClosed(; name = :f))),
-            Potts.ModelingToolkitBase.equations(
-                Potts.fields(
+            PottsDynamics.ModelingToolkitBase.equations(PottsDynamics.fields(FdClosed(; name = :f))),
+            PottsDynamics.ModelingToolkitBase.equations(
+                PottsDynamics.fields(
                     mtkcompile(
                         FdClosed(;
                             name = :f
@@ -632,25 +632,25 @@ end
         # … with the model's defaults, so `discretize` takes it as it is (before: the field
         # and the parameters had no value, "no initial condition" / NaN): c(1) = 2 (1 −
         # 0.05)^10
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         for m in (FdDefaults(; name = :f), mtkcompile(FdDefaults(; name = :f)))
             prob = LP.discretize(
-                Potts.fields(m),
+                PottsDynamics.fields(m),
                 LP.LatticeDiscretization(LP.Grid((6, 4)); T = Float64)
             )
             s = LP.solve(prob, LP.ExplicitEuler(; substeps = 1); dt = 0.1)
-            @test s.retcode == Potts.SciMLBase.ReturnCode.Success &&
+            @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.Success &&
                 all(≈(2 * 0.95^10), s[:c, end])
             o = LP.discretize(
-                Potts.fields(m),
+                PottsDynamics.fields(m),
                 LP.LatticeDiscretization(LP.Grid((6, 4)); T = Float64)
             )
-            @test o isa Potts.SciMLBase.ODEProblem && o.p.values == [1.0, 0.5] &&
+            @test o isa PottsDynamics.SciMLBase.ODEProblem && o.p.values == [1.0, 0.5] &&
                 all(==(2.0), o.u0)
         end
         # a computed parameter folds and reads: c(1) = (1 − 0.1)^10
         prob = LP.discretize(
-            Potts.fields(FdComputedRate(; name = :f)), LP.LatticeDiscretization(
+            PottsDynamics.fields(FdComputedRate(; name = :f)), LP.LatticeDiscretization(
                 LP.Grid((6, 4));
                 T = Float64
             )
@@ -671,7 +671,7 @@ end
         # a kind table on the ODE path is the table (the right side read the state for
         # it); c = 1 on medium sites: dc/dt = −δ[medium] = −0.5
         o = LP.discretize(
-            Potts.fields(FdTab(; name = :f)),
+            PottsDynamics.fields(FdTab(; name = :f)),
             LP.LatticeDiscretization(LP.Grid((10, 8)); T = Float64);
             inputs = [:kind => zeros(Int32, 10, 8)]
         )
@@ -681,11 +681,11 @@ end
         # a field named like a generated input is refused in the model's words (before,
         # through the removed field syntax: "the input field `domain__in` has the name
         # `domain`")
-        err = something(fd_err(() -> Potts.fields(FdDomainWord(; name = :f))), "(no error)")
+        err = something(fd_err(() -> PottsDynamics.fields(FdDomainWord(; name = :f))), "(no error)")
         @test occursin("`domain`", err)
         # … and reads back on the owned path ("`:δ` names nothing of this problem")
         po = LP.discretize(
-            Potts.fields(FdTab(; name = :f)),
+            PottsDynamics.fields(FdTab(; name = :f)),
             LP.LatticeDiscretization(LP.Grid((10, 8)); T = Float64);
             inputs = [:kind => zeros(Int32, 10, 8)]
         )
@@ -703,7 +703,7 @@ end
         K = zeros(Int32, 12, 10)
         K[3:5, 4:6] .= 1
         prob = LP.discretize(
-            Potts.fields(FdSource(; name = :f)),
+            PottsDynamics.fields(FdSource(; name = :f)),
             LP.LatticeDiscretization(LP.Grid((12, 10)); T = Float64);
             inputs = [:kind => K]
         )
@@ -712,7 +712,7 @@ end
         # … by the model's word (only the generated key "kind__in"); "kind" too, and the
         # messages print routes that run, never `__in`
         fe(f) = something(fd_err(f), "(no error)")
-        fsrc = Potts.fields(FdSource(; name = :f))
+        fsrc = PottsDynamics.fields(FdSource(; name = :f))
         disc = LP.LatticeDiscretization(LP.Grid((12, 10)); T = Float64)
         @test LP.discretize(fsrc, disc; inputs = ["kind" => K]).p.inputs == prob.p.inputs
         err = fe(() -> LP.solve(LP.discretize(fsrc, disc), LP.ExplicitEuler(); dt = 0.1))
@@ -733,7 +733,7 @@ end
         @test occursin("`kind`", err)
         # (the input of a bound CPM read is named by the PDESystem's input bound to it,
         # `volume`; before, by the expression text "LatticePDE.value_at(volume, owner)")
-        fvol = Potts.fields(FdVolumeRead(; name = :f))
+        fvol = PottsDynamics.fields(FdVolumeRead(; name = :f))
         V = fill(2.0, 6, 4)
         s = LP.solve(
             LP.discretize(
@@ -790,7 +790,7 @@ end
             FdFakeDevice()
         )
         # controls: the host backend, and a Float32 problem (base: no notice anywhere)
-        @test_logs CorePotts._device_float_notice(prob, Potts.KernelAbstractions.CPU()) ==
+        @test_logs CorePotts._device_float_notice(prob, PottsDynamics.KernelAbstractions.CPU()) ==
             false
         p32 = PottsProblem(
             FdClosed(; name = :f), fd_empty((12, 10)), (0, 1);
@@ -800,16 +800,16 @@ end
     end
 end
 
-# `Potts.fields(model)` → `discretize(…; p = [:k => 2.0])` runs with no
+# `PottsDynamics.fields(model)` → `discretize(…; p = [:k => 2.0])` runs with no
 # `remake` (base: a `MethodError`, the keyword did not exist)
-@testitem "Potts.fields then discretize with keywords" setup = [FieldsSetup] tags = [
+@testitem "PottsDynamics.fields then discretize with keywords" setup = [FieldsSetup] tags = [
     :potts, :fields,
 ] begin
-    @testset "Potts.fields then discretize with keywords" begin
-        LP = Potts.LatticePDE
+    @testset "PottsDynamics.fields then discretize with keywords" begin
+        LP = PottsDynamics.LatticePDE
         disc = LP.LatticeDiscretization(LP.Grid((12, 10)); T = Float64)
         prob = LP.discretize(
-            Potts.fields(FdClosed(; name = :f)), disc;
+            PottsDynamics.fields(FdClosed(; name = :f)), disc;
             p = [:k => 0.5], u0 = [:c => 1.0], tspan = (0, 1)
         )
         @test LP.getp(prob, :k)(prob) == 0.5 && all(==(1.0), prob.u0)
@@ -828,10 +828,10 @@ end
     :potts, :fields,
 ] begin
     @testset "computed parameters read-only and derived, in a model and in B" begin
-        LP, SII = Potts.LatticePDE, Potts.SymbolicIndexingInterface
+        LP, SII = PottsDynamics.LatticePDE, PottsDynamics.SymbolicIndexingInterface
         err(f) = something(fd_err(f), "")
         c0 = rand(StableRNG(15), 8, 6)
-        # A computed face value through `Potts.fields`: B's owned run equals A's field (σ
+        # A computed face value through `PottsDynamics.fields`: B's owned run equals A's field (σ
         # frozen, no cell), bitwise, and both follow `g1`
         prob = PottsProblem(
             FdComputedFace(; name = :f), [fd_empty((8, 8)); :c => rand(StableRNG(4), 8, 8)],
@@ -842,12 +842,12 @@ end
         )
         a = solve(prob, SequentialCPM()).u[end].site.c
         bp = LP.discretize(
-            Potts.fields(FdComputedFace(; name = :f)),
+            PottsDynamics.fields(FdComputedFace(; name = :f)),
             LP.LatticeDiscretization(LP.Grid((8, 8)); T = Float64);
             u0 = [:c => prob.u0.site.c], tspan = (0, 2)
         )
         @test LP.solve(bp, LP.ExplicitEuler(; substeps = 2); dt = 1.0)[:c, end] == a
-        a3 = solve(Potts.remake(prob; p = [:g1 => 3.0]), SequentialCPM()).u[end].site.c
+        a3 = solve(PottsDynamics.remake(prob; p = [:g1 => 3.0]), SequentialCPM()).u[end].site.c
         @test LP.solve(
                 LP.remake(bp; p = [:g1 => 3.0]), LP.ExplicitEuler(;
                     substeps = 2
@@ -856,7 +856,7 @@ end
         # one table of writes against the model, B owned and B ODE: equal values, equal
         # refusals
         pa = PottsProblem(FdChainK(; name = :k), [fd_empty((8, 6)); :c => c0], (0, 1))
-        sysb = Potts.fields(FdChainK(; name = :k))
+        sysb = PottsDynamics.fields(FdChainK(; name = :k))
         # (`po` is the owned problem of the one problem `discretize` returns, `pd` that
         # problem)
         disc() = LP.LatticeDiscretization(LP.Grid((8, 6)); T = Float64)
@@ -867,11 +867,11 @@ end
                 ([:α => 0.2], (0.4, 0.45)), ([:α => 0.0], (0.0, 0.05)),
                 ([:Dc => 0.3], (0.2, 0.25)),
             )
-            @test reads(Potts.remake(pa; p = write)) == reads(LP.remake(po; p = write)) ==
+            @test reads(PottsDynamics.remake(pa; p = write)) == reads(LP.remake(po; p = write)) ==
                 reads(LP.remake(pd; p = write)) == want
         end
         for write in ([:β => 1.0], [:γ => 1.0], [:α => 0.2, :γ => 1.0])
-            ea, eo, ed = err(() -> Potts.remake(pa; p = write)),
+            ea, eo, ed = err(() -> PottsDynamics.remake(pa; p = write)),
                 err(() -> LP.remake(po; p = write)), err(() -> LP.remake(pd; p = write))
             n = String(first(last(write)))
             for e in (ea, eo, ed)
@@ -880,7 +880,7 @@ end
         end
         # the derivation is transitive: α → β → γ moves γ, and the run reads it (A equals
         # B's ODE right side at the new values)
-        ia = init(Potts.remake(pa; p = [:α => 0.3]), SequentialCPM())
+        ia = init(PottsDynamics.remake(pa; p = [:α => 0.3]), SequentialCPM())
         @test ia.ps[:γ] == 0.65 && !SII.is_parameter(ia, :γ) && SII.is_observed(ia, :γ)
         ib = LP.init(po, LP.ExplicitEuler(); dt = 1.0)
         ib.ps[:α] = 0.3
@@ -892,7 +892,7 @@ end
         @test occursin("`γ`", err(() -> (ib.ps[:γ] = 1.0))) && ib.ps[:γ] == 0.65
         # SciMLStructures: A's `replace` derives again; B's parameter vector, replaced whole
         # with a stale computed slot, is derived again by `remake`
-        SS = Potts.SciMLStructures
+        SS = PottsDynamics.SciMLStructures
         q = SS.replace(SS.Tunable(), pa.p, [0.3, 0.2])
         @test (q.α, q.β, q.γ) == (0.3, 0.6, 0.65)
         v = copy(po.p)

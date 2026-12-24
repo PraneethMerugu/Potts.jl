@@ -237,7 +237,7 @@ a problem's parameters do.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct CompiledField{N}
     program::Program{N}
@@ -274,7 +274,7 @@ end
 A lowered term's text as the user wrote it: a velocity vector `[ux, uy]` (not its symbolic
 array literal), `Advect(Upwind1())` (not `LatticePDE.Advect{LatticePDE.Upwind1}(…)`) and
 `laplacian(K)` (not `LatticePDE.laplacian(K)`). For a front end that prints lowered terms in
-its messages (Potts); LatticePDE's own messages print through it too.
+its messages (PottsDynamics); LatticePDE's own messages print through it too.
 
 # Arguments
 - `text::AbstractString`: the lowered term's text.
@@ -704,7 +704,7 @@ in `c`; algebraic `K ~ expr` become kernels `aux:K`. Masked conditions declare a
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function symbolic_discretize(
         sys::PDESystem, disc::LatticeDiscretization{N};

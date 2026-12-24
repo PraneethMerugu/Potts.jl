@@ -3,8 +3,8 @@
 # a donor loses volume and keeps its target, and the trackers stay exact
 
 @testsetup module CreateSitesSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # Every model holds its cells still: at this temperature every copy raises the energy, so
 # the lifecycle alone changes the state before the creation. The rows of the lattice are
@@ -204,7 +204,7 @@ end
 @testitem "@create: a ball of the medium and of free cells (square, hex, 3D)" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     hex = CSBall(; name = :cs, geometry = Hexagonal(), center = (18.0, 10.0))
     cube = CSBall(;
         name = :cs, dims = (14, 14, 8), center = (7.0, 7.0, 4.0), axis = (1.0, 0.0, 0.0),
@@ -227,7 +227,7 @@ end
 @testitem "@create: a ball across a periodic edge" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # rows 22:24 and 1:4: the medium border and both cells
     sys = CSBall(; name = :cs, center = (1.0, 12.0))
     @testset "$(nameof(typeof(alg)))" for alg in CS_ALGS
@@ -253,7 +253,7 @@ end
 @testitem "@create: overlapping rules keep order and skip the first cell's sites" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = zeros(Int32, 24, 24)
     σ[2:4, 2:4] .= 1
     sys = CSOverlap(; name = :cso)
@@ -284,7 +284,7 @@ end
 @testitem "@create: the cells in an event keep their sites (D-345)" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # 1 divides, 2 transitions and 3 retires in the MCS of the creation
     @testset "$(nameof(typeof(alg)))" for alg in CS_ALGS
         prob, σ = cs_problem(; dv = [1.0, 0.0, 0.0], tr = [0.0, 1.0, 0.0])
@@ -312,7 +312,7 @@ end
 @testitem "@create: a ball of busy cells is not born; no free slot defers" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     @testset "$(nameof(typeof(alg)))" for alg in CS_ALGS
         # the ball lies in cell 1, which divides (D-066: a cell with no site is not born)
         sys = CSBall(; name = :cs, center = (6.0, 12.0), rad = 2.0)
@@ -336,7 +336,7 @@ end
 @testitem "@create: frozen sites, skipped by default or overwritten" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     @testset "$mode, $(nameof(typeof(alg)))" for mode in (:skip, :overwrite), alg in CS_ALGS
         prob, σ, takes, ball = cf_problem(mode)
         integ, σ2, _ = cs_run(prob, alg)
@@ -354,32 +354,32 @@ end
             (1, mode === :skip ? count(ball .& (σ .== 2)) : 0)
         # the trackers (no moments: the model has no division) against a recount
         w = deepcopy(st)
-        Potts.CorePotts.rebuild_trackers!(w, integ.ctx, integ.backend)
+        PottsDynamics.CorePotts.rebuild_trackers!(w, integ.ctx, integ.backend)
         @test w.cell.volume == st.cell.volume && w.cell.surface == st.cell.surface
     end
-    ball = Potts._create_sphere((4.0, 4.0), 1.0)
-    @test Potts.create(1; when = true, at = ball).frozen === :skip
+    ball = PottsDynamics._create_sphere((4.0, 4.0), 1.0)
+    @test PottsDynamics.create(1; when = true, at = ball).frozen === :skip
 end
 
 @testitem "@create: invalid rules (D-292)" setup = [
     CreateSitesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    ball = Potts._create_sphere((4.0, 4.0), 1.0)
+    using PottsDynamics
+    ball = PottsDynamics._create_sphere((4.0, 4.0), 1.0)
     # the condition, the site set, the medium, a class and a `Halve()`
-    @test_throws ArgumentError Potts.create(1; at = ball)
-    @test_throws "condition `when" Potts.create(1; at = ball)
-    @test_throws ArgumentError Potts.create(1; when = true)
-    @test_throws "site set `at" Potts.create(1; when = true)
-    @test_throws ArgumentError Potts.create(0; when = true, at = ball)
-    @test_throws "is the medium" Potts.create(0; when = true, at = ball)
-    @test_throws ArgumentError Potts.create(1; when = true, at = 3.0)
-    @test_throws "is a ball" Potts.create(1; when = true, at = 3.0)
-    @test_throws ArgumentError Potts._create_sphere(4.0, 1.0)
-    @test_throws "one coordinate" Potts._create_sphere(4.0, 1.0)
+    @test_throws ArgumentError PottsDynamics.create(1; at = ball)
+    @test_throws "condition `when" PottsDynamics.create(1; at = ball)
+    @test_throws ArgumentError PottsDynamics.create(1; when = true)
+    @test_throws "site set `at" PottsDynamics.create(1; when = true)
+    @test_throws ArgumentError PottsDynamics.create(0; when = true, at = ball)
+    @test_throws "is the medium" PottsDynamics.create(0; when = true, at = ball)
+    @test_throws ArgumentError PottsDynamics.create(1; when = true, at = 3.0)
+    @test_throws "is a ball" PottsDynamics.create(1; when = true, at = 3.0)
+    @test_throws ArgumentError PottsDynamics._create_sphere(4.0, 1.0)
+    @test_throws "one coordinate" PottsDynamics._create_sphere(4.0, 1.0)
     for bad in (:keep, true, "skip")
-        @test_throws ArgumentError Potts.create(1; when = true, at = ball, frozen = bad)
-        @test_throws "`frozen` is `:skip`" Potts.create(
+        @test_throws ArgumentError PottsDynamics.create(1; when = true, at = ball, frozen = bad)
+        @test_throws "`frozen` is `:skip`" PottsDynamics.create(
             1; when = true, at = ball, frozen = bad
         )
     end
@@ -412,7 +412,7 @@ end
         @create A when = mcs == 1, at = Sphere((4.0, 4.0, 4.0), 1.0)
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSAxes(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSAxes(; name = :e))
     @test_throws "the lattice has 2 axes" mtkcompile(CSAxes(; name = :e))
     @potts_model CSKind begin
         @kinds medium A
@@ -420,7 +420,7 @@ end
         @create 2 when = mcs == 1, at = Sphere((4.0, 4.0), 1.0)
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSKind(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSKind(; name = :e))
     @test_throws "not a cell kind" mtkcompile(CSKind(; name = :e))
     @potts_model CSKindRule begin
         @kinds medium A B
@@ -428,7 +428,7 @@ end
         @create A when = mcs == 1, at = Sphere((4.0, 4.0), 1.0), kind => B
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSKindRule(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSKindRule(; name = :e))
     @test_throws "the new cell's kind" mtkcompile(CSKindRule(; name = :e))
     @potts_model CSTwice begin
         @kinds medium A
@@ -437,7 +437,7 @@ end
         @create A when = mcs == 1, at = Sphere((4.0, 4.0), 1.0), x => 1.0, x => 2.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSTwice(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSTwice(; name = :e))
     @test_throws "set twice" mtkcompile(CSTwice(; name = :e))
     @potts_model CSPieces begin
         @kinds medium A
@@ -446,7 +446,7 @@ end
         @create A when = mcs == 1, at = Sphere((4.0, 4.0), 1.0)
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSPieces(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSPieces(; name = :e))
     @test_throws "pieces" mtkcompile(CSPieces(; name = :e))
     @potts_model CSClusters begin
         @kinds medium C N
@@ -455,7 +455,7 @@ end
         @create N when = mcs == 1, at = Sphere((4.0, 4.0), 1.0)
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(CSClusters(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(CSClusters(; name = :e))
     @test_throws "compartment clusters" mtkcompile(CSClusters(; name = :e))
 end
 
@@ -463,8 +463,8 @@ end
     CreateSitesSetup,
 ] tags = [:potts, :qa] begin
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-    using Potts, JET
-    using Potts: CorePotts
+    using PottsDynamics, JET
+    using PottsDynamics: CorePotts
     @testset "$(nameof(typeof(alg))) ($T)" for alg in (
                 SequentialCPM(; proposal = Moore(1)),
                 CheckerboardCPM(; proposal = Moore(1)),
@@ -487,7 +487,7 @@ end
         # the MCSs without a creation allocate nothing (its trigger runs in each)
         Base.JLOptions().check_bounds == 1 || @test bytes[[1, 2, 4]] == zeros(Int, 3)
         @info "@create: bytes of the warm MCSs" alg T bytes
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
         # a `[frozen]` kind: the creation skips its sites (`frozen = :skip`)
         prob, _, takes, _ = cf_problem(:skip; T)
         w = init(prob, alg; kw...)
@@ -501,15 +501,15 @@ end
         @test integ.stats.lifecycle.creations == 1
         @test integ.state.cell.volume[3] == count(takes)
         Base.JLOptions().check_bounds == 1 || @test bytes[[1, 2, 4]] == zeros(Int, 3)
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
     end
 end
 
 @testitem "@create on the device (Float32)" setup = [
     GpuSetup, CreateSitesSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     backend = PottsDevices.device_backend()
     prob, σ = cs_problem(; T = Float32)
     sol = solve(prob, CheckerboardCPM(; proposal = Moore(1)); backend, saveat = 1)

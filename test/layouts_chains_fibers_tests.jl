@@ -4,7 +4,7 @@
 @testitem "layouts: bars and round shapes to a density" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     cells_of(σ) = [count(==(c), σ) for c in 1:maximum(σ; init = 0)]
     σ_of(l, x) = _op(layout(l, x), ownership)
     disk = Circle(Point(0.0, 0.0), 2.0)
@@ -45,7 +45,7 @@ end
 @testitem "layouts: InsertUntil shapes over earlier layers" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     hosts = Tiling((4, 4); spacing = 4, kinds = [:host])
     bars(; kw...) = InsertUntil(Bar(6, 1); kinds = [:f], number = 20, seed = 1, kw...)
     function host_sizes(op)
@@ -104,7 +104,7 @@ end
 @testitem "layouts: collective layers and bars on a hexagonal lattice" setup = [
     LayoutsSetup,
 ] tags = [:potts, :layouts] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     # collective with occupied = :all: the shared cell blocks later copies, so no two
     # copies cross and the cell holds every copy's sites
     bars(; kw...) = InsertUntil(
@@ -144,7 +144,7 @@ end
 @testitem "layouts: InsertUntil shapes cross periodic seams" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     l = InsertUntil(Bar(6, 2); kinds = [:cell], number = 8, angles = [0.0, π / 2], seed = 5)
     σ = _op(layout(l, PeriodicLayoutProbe(; name = :p)), ownership)     # 12 × 12, periodic
     # every copy is whole (no edge to clip at), and some copy runs across a seam
@@ -163,7 +163,7 @@ end
 @testitem "layouts: rods are linked chains, head first" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     rod = Rod(4; length = 3, width = 2, link = :chain)
     l = InsertUntil(rod; kinds = [:seg], number = 5, angles = [0.0], seed = 2)
     op, rep = layout(l, (40, 40); report = true)
@@ -190,8 +190,8 @@ end
 @testitem "layouts: rod links reach the problem in order" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
-    using Potts: CorePotts
+    using PottsDynamics.Layouts
+    using PottsDynamics: CorePotts
     @potts_model RodChainProbe begin
         @kinds medium seg
         @relationship chain(cell, cell) ordered = true
@@ -208,7 +208,7 @@ end
 end
 
 @testitem "layouts: Fibers" setup = [LayoutsSetup] tags = [:potts, :layouts] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     angles = deg2rad.([0, 30, -30, 45, -45, 60, -60, 90])
     for ρ in (0.1, 0.4), seed in 1:2
         fib = Fibers(
@@ -236,7 +236,7 @@ end
 @testitem "layouts: Chains along polylines" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     chains(p, x; kw...) = layout(Chains(p; kinds = [:seg], kw...), x; report = true)
     # a straight chain on lattice lines: 12 × 2 sites in 4 equal cells, linked head first
     line = [Point(4.5, 10.5), Point(16.5, 10.5)]
@@ -282,7 +282,7 @@ end
 end
 
 @testitem "layouts: jittered Tiling" setup = [LayoutsSetup] tags = [:potts, :layouts] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     function tiles(; kw...)
         l = Tiling((3, 3); spacing = 4, kinds = [:c], kw...)
         return _op(layout(l, (40, 40)), ownership)
@@ -340,7 +340,7 @@ end
 @testitem "layouts: InsertUntil shape arguments" setup = [LayoutsSetup] tags = [
     :potts, :layouts,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     b = Bar(6, 2)
     ins(shape = b; kw...) = InsertUntil(shape; kinds = [:f], seed = 1, kw...)
     @test_throws ArgumentError Bar(0, 2)

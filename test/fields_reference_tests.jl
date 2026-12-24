@@ -1,11 +1,11 @@
 # R4: naive site-by-site Symbolics.substitute reference evaluator for compiled field
 # programs (PDE steps, BCs, coupled cell-field feedback) on tiny lattices against
-# symbolic math, including negative controls. Self-contained (uses Potts.Symbolics).
+# symbolic math, including negative controls. Self-contained (uses PottsDynamics.Symbolics).
 
 @testsetup module FieldsReferenceSetup
-using Potts, Test
-using Potts: Symbolics
-using Potts.Symbolics: substitute, unwrap, value
+using PottsDynamics, Test
+using PottsDynamics: Symbolics
+using PottsDynamics.Symbolics: substitute, unwrap, value
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
 module RefPDE

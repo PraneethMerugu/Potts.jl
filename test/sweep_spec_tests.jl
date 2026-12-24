@@ -3,20 +3,20 @@
 # not the lowered one (coupled parameters substituted, observed quantities expanded).
 
 @testsetup module SweepSpecSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Test, Potts
+using Test, PottsDynamics
 
-using Potts.ModelingToolkitBase: System, getmetadata, hasmetadata, setmetadata
+using PottsDynamics.ModelingToolkitBase: System, getmetadata, hasmetadata, setmetadata
 
-const _sst = Potts.t
+const _sst = PottsDynamics.t
 
-Potts.ModelingToolkitBase.@variables ss_m(_sst) = 0.0 ss_y(_sst)
+PottsDynamics.ModelingToolkitBase.@variables ss_m(_sst) = 0.0 ss_y(_sst)
 
-Potts.ModelingToolkitBase.@parameters ss_τ = 20.0 ss_r = 1.0
+PottsDynamics.ModelingToolkitBase.@parameters ss_τ = 20.0 ss_r = 1.0
 
-@named ss_clock = System([Potts.D(ss_m) ~ ss_r / ss_τ, ss_y ~ 3ss_m], _sst)
+@named ss_clock = System([PottsDynamics.D(ss_m) ~ ss_r / ss_τ, ss_y ~ 3ss_m], _sst)
 
 struct SsOtherKey end
 
@@ -43,17 +43,17 @@ end
 using PottsModels: OpenVTReferenceMonolayer
 
 function ss_names(e)
-    SU = Potts.SymbolicUtils
+    SU = PottsDynamics.SymbolicUtils
     out = Set{Symbol}()
     function walk(y)
-        y = Potts.Symbolics.unwrap(y)
+        y = PottsDynamics.Symbolics.unwrap(y)
         y isa SU.BasicSymbolic || return
         return if SU.issym(y)
-            push!(out, Potts.SymbolicIndexingInterface.getname(y))
+            push!(out, PottsDynamics.SymbolicIndexingInterface.getname(y))
         elseif SU.iscall(y)
             op = SU.operation(y)
             if op isa SU.BasicSymbolic && SU.issym(op)
-                push!(out, Potts.SymbolicIndexingInterface.getname(op))
+                push!(out, PottsDynamics.SymbolicIndexingInterface.getname(op))
             else
                 foreach(walk, SU.arguments(y))
             end
@@ -75,15 +75,15 @@ end
         written" begin
         sys = SsCoupled(; name = :ss)
         cs = mtkcompile(sys)
-        H, Hc = Potts.hamiltonian(sys), Potts.hamiltonian(cs)
+        H, Hc = PottsDynamics.hamiltonian(sys), PottsDynamics.hamiltonian(cs)
         @test isequal(H, Hc)
         # negative control: `.sys` is the lowered model
-        @test !isequal(Potts.hamiltonian(getfield(cs, :sys)), H)
+        @test !isequal(PottsDynamics.hamiltonian(getfield(cs, :sys)), H)
         @test map(typeof ∘ last, H) == map(typeof ∘ last, Hc)
-        @test isequal(Potts.drives(sys), Potts.drives(cs))
+        @test isequal(PottsDynamics.drives(sys), PottsDynamics.drives(cs))
         # the payload of the compiled system is the authored one's
-        spec, specc = getmetadata(Potts.inner(sys), Potts.PottsSweepSpec, nothing),
-            getmetadata(cs, Potts.PottsSweepSpec, nothing)
+        spec, specc = getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing),
+            getmetadata(cs, PottsDynamics.PottsSweepSpec, nothing)
         @test isequal(spec.hamiltonian, specc.hamiltonian) && isequal(specc.hamiltonian, H)
         @test isequal(spec.drives, specc.drives) &&
             isequal(spec.temperature, specc.temperature)
@@ -91,18 +91,18 @@ end
         # the term reads the component's coupled parameter and observed quantity as written
         names = Set(
             Symbol(v)
-                for v in Potts.Symbolics.get_variables(Potts.Symbolics.unwrap(last(H[1])))
+                for v in PottsDynamics.Symbolics.get_variables(PottsDynamics.Symbolics.unwrap(last(H[1])))
         )
         @test any(n -> occursin("ss_r", string(n)), names) &&
             any(n -> occursin("ss_y", string(n)), names)
         # a compiled system is read-only; it answers the authored inner System's keys
         @test_throws ArgumentError setmetadata(cs, SsOtherKey, 1)
-        @test_throws ArgumentError setmetadata(cs, Potts.PottsSweepSpec, spec)
-        @test !hasmetadata(cs, SsOtherKey) && hasmetadata(cs, Potts.PottsSweepSpec)
+        @test_throws ArgumentError setmetadata(cs, PottsDynamics.PottsSweepSpec, spec)
+        @test !hasmetadata(cs, SsOtherKey) && hasmetadata(cs, PottsDynamics.PottsSweepSpec)
         @test getmetadata(cs, SsOtherKey, :none) === :none
-        # the payload is the inner System's metadata, never Potts' own build record
-        @test hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec)
-        @test !any(kv -> kv[1] === Potts.PottsSweepSpec, Potts._p(sys, :metadata))
+        # the payload is the inner System's metadata, never PottsDynamics' own build record
+        @test hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)
+        @test !any(kv -> kv[1] === PottsDynamics.PottsSweepSpec, PottsDynamics._p(sys, :metadata))
     end
 end
 
@@ -112,15 +112,15 @@ end
     :potts, :sweep_spec,
 ] begin
     @testset "updates: contact folds print as count_contacts, not as tracker names" begin
-        M = Potts.ModelingToolkitBase
+        M = PottsDynamics.ModelingToolkitBase
         sys = OpenVTReferenceMonolayer(; name = :ref, lattice = (24, 24))
-        U = Potts.updates(sys)
+        U = PottsDynamics.updates(sys)
         declared = Set{Symbol}(
-            Potts.SymbolicIndexingInterface.getname(x)
+            PottsDynamics.SymbolicIndexingInterface.getname(x)
                 for x in [M.parameters(sys); M.unknowns(sys)]
         )
         allowed = union(
-            declared, Set(Potts.BUILTIN_NAMES), Set(
+            declared, Set(PottsDynamics.BUILTIN_NAMES), Set(
                 [
                     :neighbor_kind, :contact_partner,
                 ]
@@ -139,13 +139,13 @@ end
             string(f.eq.rhs)
         )
         # isequal-stable across the plain and compiled forms
-        for V in (Potts.updates(mtkcompile(sys)), Potts.updates(sys))
+        for V in (PottsDynamics.updates(mtkcompile(sys)), PottsDynamics.updates(sys))
             @test length(V) == length(U) &&
                 all(i -> isequal(V[i].eq, U[i].eq), eachindex(U, V))
         end
         # negative control: the stored statements still name the trackers, which this check
         # catches
-        raw = [u.eq for u in Potts._p(sys, :updates)]
+        raw = [u.eq for u in PottsDynamics._p(sys, :updates)]
         @test any(eq -> any(n -> startswith(string(n), "contacts_"), ss_eq_names(eq)), raw)
         @test any(eq -> !isempty(setdiff(ss_eq_names(eq), allowed)), raw)
     end

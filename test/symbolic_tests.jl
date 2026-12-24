@@ -48,7 +48,7 @@
                 worst_e,
                 abs(
                     energy_change(sp, u, prop) -
-                        (H1 - H0 + Potts._killing_credit(sp, u, prop, a))
+                        (H1 - H0 + PottsDynamics._killing_credit(sp, u, prop, a))
                 )
             )
         end
@@ -68,7 +68,7 @@ end
     :potts, :symbolic,
 ] begin
     @testset "symbolic surface: generated code" begin
-        ex = Potts.generated_code(SORTING)
+        ex = PottsDynamics.generated_code(SORTING)
         @test_throws ArgumentError PottsProblem(
             SORTING, [ownership => zeros(Int32, 72, 72), kind => Int[]],
             (0, 1); expression = Val(true)
@@ -92,8 +92,8 @@ end
                 ownership => zeros(Int32, 72, 72), kind => Int[],
                 first(
                     filter(
-                        x -> Potts.info(x).name === :J,
-                        Potts.declared_parameters(getfield(SORTING, :sys))
+                        x -> PottsDynamics.info(x).name === :J,
+                        PottsDynamics.declared_parameters(getfield(SORTING, :sys))
                     )
                 ) =>
                     [0 1 1; 2 0 1; 1 1 0],
@@ -201,9 +201,9 @@ end
         reads_volume(x) = x == :(st.cell.volume)
         function is_float_volume_power(x)
             return x isa Expr && x.head === :call &&
-                x.args[1] == :(Potts.LatticeFields.Compile.powi) &&
+                x.args[1] == :(PottsDynamics.LatticeFields.Compile.powi) &&
                 _has_ast(x.args[2], reads_volume) &&
-                _has_ast(x.args[2], y -> y == :(Potts._tofloat))
+                _has_ast(x.args[2], y -> y == :(PottsDynamics._tofloat))
         end
         @test has(code(PowerValues), is_float_volume_power)
         @test has(code(FloatPower), is_pow) && has(code(ParameterPower), is_pow)
@@ -234,8 +234,8 @@ end
         prob = symbolic_graner_problem(; nmcs = 5)
         λ = first(
             filter(
-                x -> Potts.info(x).name === :λ,
-                Potts.declared_parameters(getfield(SORTING, :sys))
+                x -> PottsDynamics.info(x).name === :λ,
+                PottsDynamics.declared_parameters(getfield(SORTING, :sys))
             )
         )
         q = remake(prob; p = [λ => 3.0])
@@ -366,12 +366,12 @@ end
 
         sys = Helpers(; name = :h)
         vals = Dict(
-            Potts.info(p).name => Potts.info(p).default
-                for p in Potts.declared_parameters(sys)
+            PottsDynamics.info(p).name => PottsDynamics.info(p).default
+                for p in PottsDynamics.declared_parameters(sys)
         )
         @test vals[:λ] == 6.0 && vals[:T] == 5.0
         sys2 = Helpers(; name = :h, λ = 2.0)
-        @test Potts.info(first(Potts.declared_parameters(sys2))).default == 2.0
+        @test PottsDynamics.info(first(PottsDynamics.declared_parameters(sys2))).default == 2.0
         # constructing a model twice yields the same generated code (gathers numbered per
         # model)
         σ = zeros(Int32, 8, 8)
@@ -401,11 +401,11 @@ end
         function named(n)
             return only(
                 filter(
-                    x -> Potts.info(x).name === n,
+                    x -> PottsDynamics.info(x).name === n,
                     vcat(
-                        Potts.declared_variables(sys),
-                        [o.lhs for o in Potts._p(sys, :observed)],
-                        Potts.declared_parameters(sys)
+                        PottsDynamics.declared_variables(sys),
+                        [o.lhs for o in PottsDynamics._p(sys, :observed)],
+                        PottsDynamics.declared_parameters(sys)
                     )
                 )
             )
@@ -424,12 +424,12 @@ end
         ]
         @test sol[named(:big)][end] == (sol.u[end].cell.volume .> 25)
         @test sol[named(:excess)] == sol[named(:dark_area)] .- 25 .* sol[named(:ndark)]
-        @test prob.p isa Potts.PottsParameters && isbits(prob.p)
+        @test prob.p isa PottsDynamics.PottsParameters && isbits(prob.p)
         # built-ins observe too
-        @test sol[Potts.kind][1] == kinds
+        @test sol[PottsDynamics.kind][1] == kinds
         @test sol[named(:act)][end] == sol.u[end].site.act
         @test observe(prob, named(:mean_volume)) ≈ 25.0
-        SII = Potts.SymbolicIndexingInterface
+        SII = PottsDynamics.SymbolicIndexingInterface
         @test SII.getp(prob, named(:λ))(prob) == 1.0
         @test SII.getp(sol, named(:T))(sol) == 10.0
     end
@@ -565,7 +565,7 @@ end
         # observed still derived
         @test sol[:x][end][1] ≈ sol.u[end].cell.cx[1]
         @test sol[:px][end] == sol.u[end].cell.px
-        SII = Potts.SymbolicIndexingInterface
+        SII = PottsDynamics.SymbolicIndexingInterface
         @test SII.is_variable(p.f.sys, :px) && !SII.is_variable(p.f.sys, :volume) &&
             SII.is_observed(p.f.sys, :volume)
         @potts_model Counter begin
@@ -645,12 +645,12 @@ end
         for write in (
                 () -> (integ.ps[:p₂] = 9.0), () -> setp(integ, :p₅)(integ, 1.0),
                 () -> setp(integ, [:p₁, :p₄])(integ, [2.0, 0.0]),
-                () -> Potts.SymbolicIndexingInterface.setsym(integ, [:p₁, :p₄])(
+                () -> PottsDynamics.SymbolicIndexingInterface.setsym(integ, [:p₁, :p₄])(
                     integ, [
                         2.0, 0.0,
                     ]
                 ),
-                () -> Potts.SymbolicIndexingInterface.remake_buffer(
+                () -> PottsDynamics.SymbolicIndexingInterface.remake_buffer(
                     prob, prob.p, [:p₅],
                     [1.0]
                 ),
@@ -659,8 +659,8 @@ end
             # nothing set
             @test (integ.ps[:p₁], integ.ps[:p₂], integ.ps[:p₄]) == (1.0, 2.0, 4.0)
         end
-        @test !Potts.SymbolicIndexingInterface.is_parameter(integ, :p₄) &&
-            Potts.SymbolicIndexingInterface.is_observed(integ, :p₄)
+        @test !PottsDynamics.SymbolicIndexingInterface.is_parameter(integ, :p₄) &&
+            PottsDynamics.SymbolicIndexingInterface.is_observed(integ, :p₄)
         # the fixed-value route: a constructor keyword makes `p₄` a base parameter (a new
         # type)
         fixed = PottsProblem(
@@ -671,7 +671,7 @@ end
         @test getp(fixed, :p₄)(fixed) == 9.0 && typeof(fixed.p) !== typeof(prob.p)
         @test getp(remake(fixed; p = [:p₄ => 4.0]), :p₄)(remake(fixed; p = [:p₄ => 4.0])) ==
             4.0
-        @test Potts.SymbolicIndexingInterface.is_parameter(
+        @test PottsDynamics.SymbolicIndexingInterface.is_parameter(
             init(fixed, SequentialCPM()),
             :p₄
         )
@@ -687,7 +687,7 @@ end
         σ = zeros(Int32, 6, 6)
         σ[2:3, 2:3] .= 1
         sys = ParamDiamond(; name = :pd)
-        p₁ = only(x for x in Potts._p(sys, :parameters) if Potts.info(x).name === :p₁)
+        p₁ = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :p₁)
         vals(q) = map(n -> getp(q, n)(q), (p₁ = :p₁, p₃ = :p₃, p₄ = :p₄, p₅ = :p₅))
         op = Any[ownership => σ, kind => [:A]]
         # evaluated once with the other values, then the computed parameters derived
@@ -779,7 +779,7 @@ end
                     energy_change(prob, u, prop) -
                         (
                         total_energy(prob, a) - total_energy(prob, u) +
-                            Potts._killing_credit(prob, u, prop, a)
+                            PottsDynamics._killing_credit(prob, u, prop, a)
                     )
                 )
             )
@@ -788,18 +788,18 @@ end
         sol = solve(prob, SequentialCPM())
         @test total_energy(prob, sol.u[end]) ≈ oracle(sol.u[end].cell.volume[1:2], 7.0)
         # on numbers: Julia's `div` (integers stay integers; floats in their own type)
-        @test Potts._intdiv(7, 2) === 3 && Potts._intdiv(Int32(7), 2) === 3 &&
-            Potts._intdiv(7.0, 2) === 3.0
-        @test Potts._intdiv(7.5f0, 2.0f0) === 3.0f0 && Potts._intdiv(-7.5f0, 2) === -3.0f0
+        @test PottsDynamics._intdiv(7, 2) === 3 && PottsDynamics._intdiv(Int32(7), 2) === 3 &&
+            PottsDynamics._intdiv(7.0, 2) === 3.0
+        @test PottsDynamics._intdiv(7.5f0, 2.0f0) === 3.0f0 && PottsDynamics._intdiv(-7.5f0, 2) === -3.0f0
         # equal to Base where the quotient is exact in Float32 (|a / b| < 2^24)
         xs = Float32[0.3, -7.5, 1.0f5, 12.0, 5.0f-3, 9.0, -9.5]
         @test all(
-            ((a, b),) -> Potts._intdiv(a, b) === div(a, b),
+            ((a, b),) -> PottsDynamics._intdiv(a, b) === div(a, b),
             Iterators.product(xs, Float32[0.1, 2, -3, 1.5])
         )
         # zero derivative (piecewise constant)
-        a, b = Potts.Symbolics.@variables a b
-        @test isequal(Potts.Symbolics.derivative(Potts._intdiv(a, b), a), 0)
+        a, b = PottsDynamics.Symbolics.@variables a b
+        @test isequal(PottsDynamics.Symbolics.derivative(PottsDynamics._intdiv(a, b), a), 0)
     end
 end
 
@@ -830,7 +830,7 @@ end
             @test err isa ArgumentError
         end
         # a field named `div` in a named tuple is not a definition
-        @test Potts._div_definition(:(f(x) = (div = x ÷ 2,))) === nothing
+        @test PottsDynamics._div_definition(:(f(x) = (div = x ÷ 2,))) === nothing
     end
 end
 
@@ -839,15 +839,15 @@ end
     :potts, :symbolic,
 ] begin
     @testset "symbolic-only helpers and PottsCompileError" begin
-        @test_throws ArgumentError Potts.gather(:n, :a, :b, :c)
-        @test_throws ArgumentError Potts.population(:n, :b, :c)
-        @test_throws ArgumentError Potts.cell_centroid(1)
-        @test_throws ArgumentError Potts.copy_displacement(1, 1)
-        @test_throws ArgumentError Potts.random_normal(1)
-        @test_throws ArgumentError Potts.random_normal_above(1, 0.0, 1.0, 0.0)
-        @test_throws ArgumentError Potts.count_contacts(:n, :a, :b)
+        @test_throws ArgumentError PottsDynamics.gather(:n, :a, :b, :c)
+        @test_throws ArgumentError PottsDynamics.population(:n, :b, :c)
+        @test_throws ArgumentError PottsDynamics.cell_centroid(1)
+        @test_throws ArgumentError PottsDynamics.copy_displacement(1, 1)
+        @test_throws ArgumentError PottsDynamics.random_normal(1)
+        @test_throws ArgumentError PottsDynamics.random_normal_above(1, 0.0, 1.0, 0.0)
+        @test_throws ArgumentError PottsDynamics.count_contacts(:n, :a, :b)
 
-        err = Potts.PottsCompileError("cannot lower expression")
+        err = PottsDynamics.PottsCompileError("cannot lower expression")
         @test err isa Exception
         @test occursin("cannot lower expression", sprint(showerror, err))
     end

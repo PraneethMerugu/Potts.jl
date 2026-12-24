@@ -19,9 +19,9 @@
 #    `.github/actions/**` and the CPU workflows: every job.
 # 2. `lib/<P>/src/**`, `lib/<P>/ext/**`: every job whose test environment loads `<P>`,
 #    directly or through the workspace packages (from the `Project.toml` files).
-# 3. `src/**`, `ext/**`: the same for Potts.
+# 3. `src/**`, `ext/**`: the same for PottsDynamics.
 # 4. `lib/<P>/test/**`: the jobs of `<P>`; `test/makie/**`: Makie; the rest of `test/**`:
-#    Potts and Multithreaded.
+#    PottsDynamics and Multithreaded.
 #    A file of a package that the change removes: every job.
 # 5. `benchmark/**`, `docs/design/**`, `docs/agent-memory/**`, `.paseo/**`, and `*.md`
 #    outside `docs/`: only the readers below. (The QA items read `docs/src` and
@@ -44,8 +44,8 @@ job(name, id, pkg, envdir; kw...) = (; name, id, pkg, envdir, kw...)
 const JOBS = [
     [
         job(
-            "Potts $k/5", "potts-$k-of-5", "Potts", "test";
-            group = "Potts", shard = "$k/5", workers = "2", cov = true
+            "PottsDynamics $k/5", "pottsdynamics-$k-of-5", "PottsDynamics", "test";
+            group = "PottsDynamics", shard = "$k/5", workers = "2", cov = true
         ) for k in 1:5
     ]...,
     [
@@ -103,7 +103,7 @@ that holds a file owns it, so `test/makie` is before `test`.
 """
 const TESTDIRS = [
     "test/makie" => ["Makie"],
-    "test" => ["Potts", "Multithreaded"],
+    "test" => ["PottsDynamics", "Multithreaded"],
     "lib/LatticeFields/test" => ["LatticeFields"], "lib/LatticePDE/test" => ["LatticePDE"],
     "lib/CorePotts/test" => ["CorePotts"], "lib/PottsModels/test" => ["PottsModels"],
 ]
@@ -112,7 +112,7 @@ const CPU_WORKFLOWS = (".github/workflows/pr-tests.yml", ".github/workflows/ci-c
 
 """The workspace packages: name => directory, relative to `root`."""
 function packages(root)
-    out = Dict("Potts" => "")
+    out = Dict("PottsDynamics" => "")
     for d in readdir(joinpath(root, "lib"))
         f = joinpath(root, "lib", d, "Project.toml")
         isfile(f) && (out[TOML.parsefile(f)["name"]] = "lib/$d")
@@ -208,12 +208,12 @@ function affected(root, path, files = sources(root))
         p = TOML.parsefile(joinpath(root, "lib", r[1], "Project.toml"))["name"]
         return dependents(root, p), "the source of $p"
     elseif startswith(path, "src/") || startswith(path, "ext/")
-        return dependents(root, "Potts"), "the source of Potts"
+        return dependents(root, "PottsDynamics"), "the source of PottsDynamics"
     elseif (r = m(r"^lib/([^/]+)/test/")) !== nothing
         p = TOML.parsefile(joinpath(root, "lib", r[1], "Project.toml"))["name"]
         return push!(readers(root, path, files), p), "a test file of $p"
     elseif startswith(path, "test/")
-        return union(owners(path), readers(root, path, files)), "a test file of Potts"
+        return union(owners(path), readers(root, path, files)), "a test file of PottsDynamics"
     elseif startswith(path, "benchmark/") || startswith(path, "docs/design/") ||
             startswith(path, "docs/agent-memory/") || startswith(path, ".paseo/") ||
             (endswith(path, ".md") && !startswith(path, "docs/"))

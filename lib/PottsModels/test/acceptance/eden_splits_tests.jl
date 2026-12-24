@@ -6,11 +6,11 @@
 # merge, so fewer cells than requested is the published behaviour). ;
 # decision D-141.
 #
-# Surface fixed by D-141 (Potts, src/layouts.jl):
+# Surface fixed by D-141 (PottsDynamics, src/layouts.jl):
 #
 #   RandomPoints(n; region = <whole lattice>, replace = false, seed)          (amends D-138)
 #       `replace = true`: with the region's in-domain sites in column-major order s₁…sₘ and
-#       `rng = Potts.layer_rng(seed)`, point k is s_{rand(rng, 1:m)}, k = 1…n, one draw
+#       `rng = PottsDynamics.layer_rng(seed)`, point k is s_{rand(rng, 1:m)}, k = 1…n, one draw
 #       each, no redraw: duplicates are allowed and `n > m` is allowed. `n > 0` with `m = 0`
 #       is an `ArgumentError` (nothing to draw from); `n = 0` gives no points. `replace =
 #       false` is D-138's rule unchanged (so the two agree up to the first repeated site).
@@ -34,7 +34,7 @@
 #       a dims tuple). In each round, every site x of `region` ∩ domain, in column-major
 #       order, that is medium at the start of the round and has at least one neighbour
 #       (`CorePotts.shift` through every offset) owned by a cell of G at the start of the
-#       round draws `j = rand(rng, 1:length(offs))` with `rng = Potts.layer_rng(seed,
+#       round draws `j = rand(rng, 1:length(offs))` with `rng = PottsDynamics.layer_rng(seed,
 #       :eden)` (one rng for the whole layer, drawn across rounds); if `shift(x, offs[j])`
 #       is inside and owned by a cell of G at the start of the round, x joins that cell at
 #       the end of the round. Sites with no such neighbour draw nothing. (The law is TST's:
@@ -91,7 +91,7 @@
 #
 # Expected values. Every hand fixture is derived in the comments next to it. Where the
 # result depends on the draws, the independent oracle below replays the D-141 rule on its
-# own lattice arithmetic (only `Potts.layer_rng` and `CorePotts.relation` are shared; both
+# own lattice arithmetic (only `PottsDynamics.layer_rng` and `CorePotts.relation` are shared; both
 # are fixed by D-138 and the CorePotts suite). The 01 §7.6 bands come from the spec's
 # independent Python re-implementation of TST (de novo ≈ 355 cells of ≈ 47 px, ≈ 17 000 px;
 # sprout blob ≈ 1 850– 2 300 px → 128 cells of ≈ 15–18 px); the test author's stub measured,
@@ -100,7 +100,7 @@
 
 @testsetup module EdenSplitsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # ------------------------------------------------------------------------------------------
 # Helpers (independent of the code under test)
@@ -114,7 +114,7 @@ quiet(f) = @test_logs min_level = Base.CoreLogging.Warn f()
 # no warning while painting
 
 # A custom layer painting given site sets, one cell each (the public paint protocol, D-091).
-struct Sites <: Potts.AbstractLayout
+struct Sites <: PottsDynamics.AbstractLayout
     cells::Vector{Vector{Tuple{Vararg{Int}}}}
     kinds::Vector{Any}
 end
@@ -123,11 +123,11 @@ function Sites(cells, kinds = fill(:c, length(cells)))
         [Tuple{Vararg{Int}}[Tuple(x) for x in c] for c in cells], Any[kinds...]
     )
 end
-function Potts.paint!(op::Potts.LayoutState, l::Sites, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Sites, lat)
     for (k, c) in enumerate(l.cells)
-        id = Potts.new_cell!(op, l.kinds[k])
+        id = PottsDynamics.new_cell!(op, l.kinds[k])
         for x in c
-            Potts.assign!(op, x, id)
+            PottsDynamics.assign!(op, x, id)
         end
     end
     return nothing
@@ -180,7 +180,7 @@ function eden_growth(
         push!(nk, kinds[mod1(length(nk) + 1, length(kinds))])
         σ[x...] = base + length(nk)
     end
-    rng = stream === nothing ? Potts.layer_rng(seed) : Potts.layer_rng(seed, stream)
+    rng = stream === nothing ? PottsDynamics.layer_rng(seed) : PottsDynamics.layer_rng(seed, stream)
     grows(y) = y !== nothing && σ[y...] > base
     for _ in 1:rounds
         new = copy(σ)
@@ -227,13 +227,13 @@ end
     # Surface
     # --------------------------------------------------------------------------------------
     @testset "eden splits surface" begin
-        @test Base.isexported(Potts.Layouts, :Eden) &&
-            Base.isexported(Potts.Layouts, :Splits)
-        @test Potts.Eden <: Potts.AbstractLayout && Potts.Splits <: Potts.AbstractLayout
+        @test Base.isexported(PottsDynamics.Layouts, :Eden) &&
+            Base.isexported(PottsDynamics.Layouts, :Splits)
+        @test PottsDynamics.Eden <: PottsDynamics.AbstractLayout && PottsDynamics.Splits <: PottsDynamics.AbstractLayout
         # a host layer, not the lifecycle routine: CorePotts has no such names
         @test !isdefined(CorePotts, :Eden) && !isdefined(CorePotts, :Splits)
-        # name clash control (D-056): not names of Potts' SciML/geometry dependencies
-        @test !isdefined(Potts.SciMLBase, :Eden) && !isdefined(Potts.SciMLBase, :Splits)
+        # name clash control (D-056): not names of PottsDynamics' SciML/geometry dependencies
+        @test !isdefined(PottsDynamics.SciMLBase, :Eden) && !isdefined(PottsDynamics.SciMLBase, :Splits)
         # RandomPoints keeps its D-138 positional surface and gains `replace`
         @test RandomPoints(3; seed = 1, replace = true) isa Any
         @test RandomPoints(3; seed = 1, replace = false) isa Any
@@ -263,15 +263,15 @@ end
             else
                 RandomPoints(n; region, replace = true, seed)
             end
-            got = Potts.points(p, target)
+            got = PottsDynamics.points(p, target)
             @test length(got) == n
             want = eden_rp(sites, n, seed)
             @test got == [Point{length(x), Float64}(Float64.(x)) for x in want]
             # deterministic in the seed
-            @test Potts.points(p, target) == got
+            @test PottsDynamics.points(p, target) == got
         end
         # pigeonhole: 12 points on 9 sites must repeat (hand: 12 > 9)
-        pts = Potts.points(
+        pts = PottsDynamics.points(
             RandomPoints(12; region = (2:4, 3:5), replace = true, seed = 5), (
                 7, 7,
             )
@@ -279,13 +279,13 @@ end
         @test length(unique(pts)) <= 9 && length(pts) == 12
         @test all(p -> 2 <= p[1] <= 4 && 3 <= p[2] <= 5, pts)
         # replace = false still refuses n > m (D-138) and stays distinct
-        @test_throws ArgumentError Potts.points(
+        @test_throws ArgumentError PottsDynamics.points(
             RandomPoints(12; region = (2:4, 3:5), seed = 5), (
                 7, 7,
             )
         )
         @test allunique(
-            Potts.points(
+            PottsDynamics.points(
                 RandomPoints(9; region = (2:4, 3:5), seed = 5), (
                     7, 7,
                 )
@@ -298,12 +298,12 @@ end
             with = eden_rp(sites, 10, seed)
             k = findfirst(i -> with[i] in with[1:(i - 1)], 2:10)
             k === nothing && continue
-            a = Potts.points(
+            a = PottsDynamics.points(
                 RandomPoints(10; region = (1:5, 1:5), replace = true, seed), (
                     5, 5,
                 )
             )
-            b = Potts.points(RandomPoints(10; region = (1:5, 1:5), seed), (5, 5))
+            b = PottsDynamics.points(RandomPoints(10; region = (1:5, 1:5), seed), (5, 5))
             @test a[1:k] == b[1:k]                    # k = (first repeat index) − 1
             # negative control: the redraw rule differs
             @test a != b
@@ -313,7 +313,7 @@ end
         # a shape region wrapping through a periodic edge (D-138): Circle(Point(1, 1), 1) on
         # a periodic 9 × 9 holds (1,1) (2,1) (9,1) (1,2) (1,9); column-major: (1,1) (2,1)
         # (9,1) (1,2) (1,9)
-        pp = Potts.points(
+        pp = PottsDynamics.points(
             RandomPoints(
                 30; region = Circle(Point(1.0, 1.0), 1.0), replace = true,
                 seed = 4
@@ -324,7 +324,7 @@ end
         @test pp == [Point{2, Float64}(Float64.(x)) for x in want]
         # hex: draws are index sites, returned Cartesian (q + r/2, r√3/2)
         hx = Lattice((5, 4); geometry = Hexagonal(), boundary = Closed())
-        hp = Potts.points(RandomPoints(15; replace = true, seed = 9), hx)
+        hp = PottsDynamics.points(RandomPoints(15; replace = true, seed = 9), hx)
         want = eden_rp(box(1:5, 1:4), 15, 9)
         @test all(
             i -> isapprox(
@@ -334,13 +334,13 @@ end
             1:15
         )
         # edge cases
-        @test isempty(Potts.points(RandomPoints(0; replace = true, seed = 1), (3, 3)))
+        @test isempty(PottsDynamics.points(RandomPoints(0; replace = true, seed = 1), (3, 3)))
         nodom = Lattice((6, 6); boundary = Closed(), domain = x -> x[1] <= 3)
-        @test_throws ArgumentError Potts.points(
+        @test_throws ArgumentError PottsDynamics.points(
             RandomPoints(2; region = (5:6, 1:6), replace = true, seed = 1), nodom
         )
         @test isempty(
-            Potts.points(
+            PottsDynamics.points(
                 RandomPoints(0; region = (5:6, 1:6), replace = true, seed = 1),
                 nodom
             )
@@ -356,20 +356,20 @@ end
     @testset "RandomPoints(replace = true): remake" begin
         p = RandomPoints(12; region = (2:4, 3:5), seed = 5)
         q = remake(p; replace = true)
-        @test Potts.points(q, (7, 7)) ==
-            Potts.points(
+        @test PottsDynamics.points(q, (7, 7)) ==
+            PottsDynamics.points(
             RandomPoints(12; region = (2:4, 3:5), replace = true, seed = 5), (
                 7, 7,
             )
         )
-        @test Potts.points(remake(q; seed = 6), (7, 7)) ==
-            Potts.points(
+        @test PottsDynamics.points(remake(q; seed = 6), (7, 7)) ==
+            PottsDynamics.points(
             RandomPoints(12; region = (2:4, 3:5), replace = true, seed = 6), (
                 7, 7,
             )
         )
-        @test Potts.points(remake(remake(q; replace = false); n = 9), (7, 7)) ==
-            Potts.points(RandomPoints(9; region = (2:4, 3:5), seed = 5), (7, 7))
+        @test PottsDynamics.points(remake(remake(q; replace = false); n = 9), (7, 7)) ==
+            PottsDynamics.points(RandomPoints(9; region = (2:4, 3:5), seed = 5), (7, 7))
         @test_throws ArgumentError remake(q; n = -1)
         @test_throws ArgumentError remake(q; seed = -1)
     end
@@ -508,7 +508,7 @@ end
                 )
             )
             σ = eden_σ(op)
-            j = rand(Potts.layer_rng(seed, :eden), 1:8)
+            j = rand(PottsDynamics.layer_rng(seed, :eden), 1:8)
             y = (2 + MOORE2[j][1], 2 + MOORE2[j][2])
             @test count(!=(0), σ) == 9 && maximum(σ) == 8
             @test σ[2, 2] == findfirst(==(y), ring)
@@ -519,7 +519,7 @@ end
         # offs[1], so it is painted iff that round's draw is 1. After R rounds the blob is 1
         # + #{draws == 1}.
         for seed in 1:6, R in (1, 40)
-            rng = Potts.layer_rng(seed, :eden)
+            rng = PottsDynamics.layer_rng(seed, :eden)
             want = 1 + count(==(1), [rand(rng, 1:8) for _ in 1:R])
             σ = eden_σ(
                 layout(
@@ -548,7 +548,7 @@ end
         # = offs[4]]; one draw each.
         per = Lattice((8, 1); boundary = (Periodic(), Closed()))
         for seed in 1:12
-            rng = Potts.layer_rng(seed, :eden)
+            rng = PottsDynamics.layer_rng(seed, :eden)
             j1, j2 = rand(rng, 1:8), rand(rng, 1:8)
             σ = eden_σ(layout(Eden(Point(1.0, 1.0); rounds = 1, kinds = [:a], seed), per))
             @test σ[2, 1] == (j1 == 1 ? 1 : 0) && σ[8, 1] == (j2 == 4 ? 1 : 0) &&
@@ -568,7 +568,7 @@ end
         # the stream is layer_rng(seed, :eden): at least one hole seed differs under
         # layer_rng(seed)
         @test any(1:6) do seed
-            j = rand(Potts.layer_rng(seed), 1:8)
+            j = rand(PottsDynamics.layer_rng(seed), 1:8)
             σ = eden_σ(
                 layout(
                     Eden(
@@ -903,7 +903,7 @@ end
                 )
             )
         end
-        @test remake(e(:error); shortfall = :allow) isa Potts.AbstractLayout
+        @test remake(e(:error); shortfall = :allow) isa PottsDynamics.AbstractLayout
         @test same(layout(remake(e(:error); shortfall = :allow), (6, 6)), a)
     end
 end

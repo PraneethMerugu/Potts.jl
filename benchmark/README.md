@@ -214,7 +214,7 @@ The generated ΔH is one fused contact loop plus the expanded volume delta. The 
 `julia --project=lib/PottsModels/test /tmp/ttfx_models.jl <model>` (build = `PottsProblem`
 from the `@potts_model` constructor, including `mtkcompile` and code generation):
 
-| model | `using Potts, PottsModels` | build | first sequential MCS | first checkerboard MCS |
+| model | `using PottsDynamics, PottsModels` | build | first sequential MCS | first checkerboard MCS |
 |---|---|---|---|---|
 | Graner–Glazier 72² | 4.6 s | 2.9 s | 0.5 s | 0.7 s |
 | Wortel Act 150² | 4.8 s | 3.0 s | 1.0 s | 0.7 s |
@@ -224,7 +224,7 @@ from the `@potts_model` constructor, including `mtkcompile` and code generation)
 
 Re-measured after audit group 1 and CPU `_launch` (same command):
 
-| model | `using Potts, PottsModels` | build | first sequential MCS | first checkerboard MCS |
+| model | `using PottsDynamics, PottsModels` | build | first sequential MCS | first checkerboard MCS |
 |---|---|---|---|---|
 | Graner–Glazier 72² | 4.9–6.5 s | 1.8 s | 0.9 s | 1.0 s |
 | Wortel Act 150² | 5.0 s | 1.6 s | 1.2 s | 1.0 s |
@@ -232,7 +232,7 @@ Re-measured after audit group 1 and CPU `_launch` (same command):
 | OpenVT monolayer | 4.9 s | 1.9 s | 2.8 s | 1.3 s |
 | Akeeb invasion 99×60 | 5.1 s | 2.6 s | 2.9 s | 1.4 s |
 
-Build dropped by 1.1–1.4 s: the Potts precompile workload now covers `generated_code` and
+Build dropped by 1.1–1.4 s: the PottsDynamics precompile workload now covers `generated_code` and
 `PottsProblem`. The first sequential MCS rose by 0.1–0.7 s; the cause is not isolated (Graner, which has
 no phases, rose too, so it is not only group 1's new snapshot phases). Build plus first MCS is equal or lower for
 every model; all are well under the 15 s target. The 6.5 s `using` was the first process

@@ -4,8 +4,8 @@
 # records that as broken and fails loudly (an unexpected pass) once the lowering lands.
 
 @testsetup module SiteCoordinatesSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 @potts_model SiteCoordinate begin
     @kinds medium A
@@ -36,7 +36,7 @@ end
             )
             solve(prob, SequentialCPM(); saveat = 1).u[end].site.h
         catch e
-            e isa Potts.PottsCompileError && occursin("`x`", sprint(showerror, e)) ||
+            e isa PottsDynamics.PottsCompileError && occursin("`x`", sprint(showerror, e)) ||
                 rethrow()
             nothing
         end

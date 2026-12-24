@@ -72,18 +72,18 @@ end
 ] begin
     @testset "rule cadence: Every(n) on a rule needs n ≥ 1; Every(1) is the default \
         cadence" begin
-        @test_throws ArgumentError Potts.Every(0)
+        @test_throws ArgumentError PottsDynamics.Every(0)
         σ, kinds = two_cadences_state()
-        one = Potts.divide(Potts.cells(1), Potts.Every(1); when = Potts.B.volume >= 4)
-        dflt = Potts.divide(Potts.cells(1); when = Potts.B.volume >= 4)
+        one = PottsDynamics.divide(PottsDynamics.cells(1), PottsDynamics.Every(1); when = PottsDynamics.B.volume >= 4)
+        dflt = PottsDynamics.divide(PottsDynamics.cells(1); when = PottsDynamics.B.volume >= 4)
         function sys(r)
-            return Potts.PottsSystem(;
-                name = :x, kinds = [:medium, :ka, :kb], lattice = Potts.lattice_spec(
+            return PottsDynamics.PottsSystem(;
+                name = :x, kinds = [:medium, :ka, :kb], lattice = PottsDynamics.lattice_spec(
                     (
                         60, 40,
                     )
                 ),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 10.0), divisions = [r]
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 10.0), divisions = [r]
             )
         end
         function count1(r)

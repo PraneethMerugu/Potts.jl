@@ -54,7 +54,7 @@ jobs:
       - name: Precompile QA targets (without the GPU packages)
         run: julia --startup-file=no .github/ci/precompile.jl test lib/CorePotts/test
       - name: Test runner checks
-        run: GROUP=Potts POTTS_TEST_NAME="test runner" POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
+        run: GROUP=PottsDynamics POTTS_TEST_NAME="test runner" POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
       - name: CorePotts QA (Aqua, ExplicitImports, JET, AllocCheck)
         run: GROUP=CorePotts_qa POTTS_TEST_WORKERS=0 julia --project=test test/runtests.jl
 

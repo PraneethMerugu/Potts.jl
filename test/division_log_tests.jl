@@ -11,8 +11,8 @@
 # the recipe error, and a log too small for a round loses records and throws.
 
 @testsetup module DivisionLogSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 @potts_model DLMother begin

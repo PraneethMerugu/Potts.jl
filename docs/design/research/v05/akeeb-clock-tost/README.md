@@ -6,7 +6,7 @@ This directory holds the end-to-end check of D-397 (#125). It compares the Akeeb
 
 - The runs are paired by seed `s` at the published point: 500 × 300, J_LF = 2, μ = 24, PP = 0.5, `SequentialCPM(; proposal = VonNeumann(1))`, capacity 4000.
 - Both arms use the layout `akeeb_state(; seed = s)` and the run seed `s`.
-  - **Arm O** gives the old clocks in the operating point, from `Potts.layer_rng(s, :clock)` with the recipe of `akeeb_state` at main `4f70d6b94`.
+  - **Arm O** gives the old clocks in the operating point, from `PottsDynamics.layer_rng(s, :clock)` with the recipe of `akeeb_state` at main `4f70d6b94`.
   - **Arm N** leaves the clocks to the default.
   - **Arm C** (the negative control) is arm N at `pp = 0.45`.
 - The statistics are paired TOSTs on d = N − O, with α = 5e-4 each:

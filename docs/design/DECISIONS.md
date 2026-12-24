@@ -7424,6 +7424,8 @@ Amended (2026-12-10; #236, maintainer ruling of 2026-12-09, refined to the colum
 
 Amended by D-410 (2026-12-24 in PR #352): five packages are registered, not six (no MakiePotts); the plotting redesign is a freeze exception.
 
+Amended by D-411 (2026-12-24 in PR #356): the root package is registered as `PottsDynamics`, not `Potts`.
+
 - **Goal.** Register the six packages in Julia's General registry, tag v0.5.0, and mint a Zenodo DOI. The focus is the most stable API and the best developer experience for modelers: Jiang lab members and new PhD students. Versions follow 0.x semver: a minor release may break, with a changelog. 1.0 is reserved for the reproduction paper.
 - **Freeze.** No new features unless a paper model or a named lab user needs one. The maintainer rules on each exception, and each exception gets one DECISIONS line. Agents do not start or propose other features.
 - **No dates.** Each phase ends on an exit criterion:
@@ -7442,6 +7444,8 @@ Amended by D-410 (2026-12-24 in PR #352): five packages are registered, not six 
 ## D-394 v0.5 Tier 1 renames (N1-N8) and mechanical renames in frozen files (2026-12-11; maintainer rulings on the v0.5 name audit sheet (rows N1-N8; kept outside the repo); code in #258, #259 and #260; amends D-384, D-377, D-355, D-028 (AUTHORING §12 names), D-057, D-062, D-288 (Layouts), D-058, D-127, and the wording of D-344 and D-376)
 
 Amended by D-410 (2026-12-24 in PR #352): the plotting calls of the frozen reproductions 01, 09 and 10, and item (i) of `01_merks_page_tests.jl`, may change beyond a rename, in one separate commit.
+
+Amended by D-411 (2026-12-24 in PR #356): the rename `Potts` to `PottsDynamics` also covers the `.jl` scripts under `lib/PottsModels/reproductions/data/`, in a separate commit.
 
 - **N1.** `@divide … along =` takes named planes only (`minor_axis()`, `major_axis()`, `RandomPlane()`). A vector plane is `normal = v` (`normal = (1.0, 0.0)`, `normal = o`), and the `normal(v)` wrapper goes. Why: a named plane names an axis the plane contains, while a vector was the plane's normal, so one keyword read two ways 90° apart.
 - **N2.** `Pre(x, k)` becomes `lag(x, k)`. One-argument `Pre(x)` stays ModelingToolkit's (the value before the update).
@@ -7805,3 +7809,24 @@ Amended by D-410 (2026-12-24 in PR #352): the experimental MakiePotts render-fra
   2. The id window at 4·10⁹ and the exact inequality of check (c) call `CorePottsMakieExt._cell_color`. Those ids do not fit in the `Int32` of `ownership`, and a pixel has 8 bits per channel. A new check ties the function to the drawn pixels for the other ids.
   3. Check (b) no longer varies the MCS, because a `CPMState` holds none.
 - **Deferred to 0.6.** `potts-inspector` and the extra analysis recipes.
+
+## D-411 The root package is `PottsDynamics` and the repository is `PottsDynamics.jl` (2026-12-24; maintainer rulings of 2026-12-24 on the registered names, refs #256; amends D-394 (frozen files) and the package names of D-393 and #256)
+
+- **Status.** Active (maintainer-approved 2026-12-24 in PR #356).
+- **The root package changes its name from `Potts` to `PottsDynamics`.** The UUID (`e4c62a4c-8889-4cc8-ad3a-75efc86c53b9`) and the version (`0.4.0-DEV`) stay. The extension `PottsAMDGPUExt` becomes `PottsDynamicsAMDGPUExt`. There is no `Potts` alias and no deprecation (D-254).
+  - Why: General's AutoMerge asks for an edit distance of at least 3 from every registered name. `Potts` is at distance 2 from Plots, Porta, Posets, Posits and Roots. `PottsDynamics` is at distance 3 from its nearest names, PowerDynamics and Photodynamics (for Photodynamics the distance is 3 in lowercase and 4 with case; local copy of General of 2026-12-24, 13,134 packages without the `_jll` ones).
+- **The repository changes its name from `Potts.jl` to `PottsDynamics.jl`.** The rename on GitHub happens immediately before the merge of PR #356. The merge deploys the triggers and the PC scripts with the new name (`main-sync.yml`), so that address must exist by then. GitHub redirects the old one.
+- **`LatticePDE` keeps its name**, although it is at distance 1 from LatticeSPDE and 2 from Lattice2D. Its registration needs a manual merge.
+- **Also unchanged.** The packages `CorePotts`, `LatticeFields` and `PottsModels`. The DSL and the types: `@potts_model`, `@potts_system`, `PottsProblem`, `PottsIntegrator`, `PottsSolution`, `PottsFrames`, `PottsState`, `PottsCheckpoint`, `PottsSystem`, `PottsCompileError`, `PottsModelInfo`, `PottsPlot` and `PottsBoundaries`. The `POTTS_*` environment variables, `PottsTestRunner`, `PottsDynamicQuantitiesExt`, and the gate lane `GPU-Potts` with its group `GPU_potts`.
+- **Test groups.** `Potts` and `Potts_core`, `_fields`, `_symbolic`, `_qa` and `_gpu` become `PottsDynamics` and `PottsDynamics_*`, and so do the CI shards and the gate lane `Potts`.
+- **Strings that keep `Potts`, because stored results depend on them.**
+  - The random stream names `Potts.draw.<n>`, `Potts.init.<name>` and `Potts.convert.<name>`. `CorePotts.stream_id` hashes them, so a new prefix would change every trajectory with a random draw.
+  - The format tag `Potts.jl frames 1` of saved frames (D-300).
+  - The file names `Potts.jl_…csv` of `openvt_filename`, the naming scheme of the consortium's data.
+- **Fingerprints change.** The model fingerprint hashes the generated code, which names the package. A checkpoint from before the rename does not load after it.
+- **Locks.** `Pkg.resolve` finds the root package by its UUID and keeps the old name in an existing `Manifest.toml`; `using PottsDynamics` then fails in the test environments. `.github/ci/lock_rename.sh` renames the entry in a lock and changes no version. The workflows run it on each lock that they start from. A local checkout runs it once, then `Pkg.resolve()`. Delete it when every saved lock has the new name.
+- **Frozen files (exception to D-394, for this rename).** The reproduction pages, their tests, the acceptance tests and the lifecycle oracle change `Potts` to `PottsDynamics`, and `Potts.jl` to `PottsDynamics.jl`, in one separate commit.
+- **Scripts of the recorded runs.** A second separate commit changes the `using Potts` lines of the 20 `.jl` scripts under `lib/PottsModels/reproductions/data/` that have one. Tests load two of them (`14/protocol.jl` and `14/polarization_protocol.jl`), and the others are kept runnable. The `.md`, `.toml` and `.tsv` records there do not change.
+  - `09/p6-1g-2026-10-06/provenance.toml` records the SHA-256 of `scripts/replicate.jl` and `scripts/replicate_inclusions.jl`. These are the hashes of the scripts that ran; the files as run are in commit `da9554daa`.
+- Neither commit changes a seed, target, tolerance, parameter, run length or record.
+- **History keeps the old name.** These are not edited: past entries of this file (except the "Amended by" lines), `docs/design/research/`, `docs/design/cutover/`, `AUDIT.md`, `MONOREPO_MIGRATION_PLAN.md`, `ROADMAP.md`, `PROGRESS.md` and `docs/agent-memory/`. The active files of `docs/agent-memory/` follow in #357.

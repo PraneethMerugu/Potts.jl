@@ -2,7 +2,7 @@
 # split by kind pair, and the annealed copy of a state (its copy dynamics at T = 0).
 
 """
-    Potts.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
+    PottsDynamics.boundary_lengths(prob, u = prob.u0; neighborhood = nothing)
 
 Return the boundary length of state `u`, split by kind pair.
 
@@ -38,11 +38,11 @@ hexagonal and 3D lattices are supported.
 # Examples
 ```julia
 prob = PottsProblem(sys, op, (0, 100); seed = 1)
-L = Potts.boundary_lengths(prob)
+L = PottsDynamics.boundary_lengths(prob)
 L[(:dark, :light)]
 ```
 
-See also [`total_energy`](@ref), [`Potts.anneal`](@ref).
+See also [`total_energy`](@ref), [`PottsDynamics.anneal`](@ref).
 """
 function boundary_lengths(prob::CorePotts.PottsProblem, u = prob.u0; neighborhood = nothing)
     info = prob.f.sys
@@ -101,7 +101,7 @@ end
 _same_temperature(t::_ZeroTemperature, g) = t.temperature === g
 
 """
-    Potts.anneal(prob, [u = prob.u0,] mcs; seed = 0, alg = SequentialCPM())
+    PottsDynamics.anneal(prob, [u = prob.u0,] mcs; seed = 0, alg = SequentialCPM())
 
 Return the annealed copy of state `u`: a new state, `u` after `mcs` MCS of `prob`'s copy
 dynamics at copy temperature 0 for every proposal, whatever the model's temperature
@@ -113,7 +113,7 @@ the proposal, the acceptance law and the full ΔH, drives included. The built-in
 with probability ½. A custom law receives temperature 0 and follows its own `accept`. A
 bias term vanishes at T = 0.
 
-Only copy attempts run. Before each MCS, Potts runs the derived refreshes that the energies
+Only copy attempts run. Before each MCS, PottsDynamics runs the derived refreshes that the energies
 read (the model's at-init phase: integrals and population-fold energy snapshots). No other
 MCS phases, rules, updates, lifecycle events, ODE or field steps run, so every other
 variable keeps its value in `u`. An energy that reads a cell variable maintained by an
@@ -138,10 +138,10 @@ update block sees it frozen at its value in `u`.
 
 # Examples
 ```julia
-Potts.boundary_lengths(prob, Potts.anneal(prob, u, 32))
+PottsDynamics.boundary_lengths(prob, PottsDynamics.anneal(prob, u, 32))
 ```
 
-See also [`Potts.boundary_lengths`](@ref), [`total_energy`](@ref).
+See also [`PottsDynamics.boundary_lengths`](@ref), [`total_energy`](@ref).
 """
 function anneal(prob::CorePotts.PottsProblem, mcs::Integer; kwargs...)
     return anneal(prob, prob.u0, mcs; kwargs...)

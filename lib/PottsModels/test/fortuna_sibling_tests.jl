@@ -9,9 +9,9 @@ include(joinpath(@__DIR__, "shared", "common.jl"))
 include(joinpath(@__DIR__, "shared", "selfcheck.jl"))
 using Statistics: mean
 module FrontField
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
         t_nounits as t
-    using Potts.LatticePDE: laplacian, lattice_domain
+    using PottsDynamics.LatticePDE: laplacian, lattice_domain
     const Dt = Differential(t)
     @parameters x y
     @variables F(..) source(..)::Bool [input = true]

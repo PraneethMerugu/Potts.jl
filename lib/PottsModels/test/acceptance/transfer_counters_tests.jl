@@ -45,7 +45,7 @@
 
 @testsetup module TransferCountersSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 const COUNTERS = (:syncs, :transfers, :transfer_bytes)
 transfer_counts(s) = (s.syncs, s.transfers, s.transfer_bytes)
 const ON_DEVICE = PottsDevices.on_device()

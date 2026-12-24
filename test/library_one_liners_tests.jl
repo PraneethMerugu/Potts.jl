@@ -8,8 +8,8 @@
 # the sites of a frozen cell, which never change.
 
 @testsetup module LibrarySetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # the generated code without line numbers
 _strip(x::Expr) = Base.remove_linenums!(deepcopy(x))
@@ -567,7 +567,7 @@ end
 centroid_x(σ, c = 1) = (I = findall(==(c), σ); sum(i[1] for i in I) / length(I))
 
 # a model's declared variables by name
-vars(sys) = Dict(Potts.info(v).name => v for v in Potts.declared_variables(sys))
+vars(sys) = Dict(PottsDynamics.info(v).name => v for v in PottsDynamics.declared_variables(sys))
 
 # the sum of `f(a, b)` over the Moore(1) pairs of sites of different owners `a`, `b` of `σ`,
 # each pair once, on a closed lattice
@@ -640,12 +640,12 @@ end
     # when the model is built)
     @test_throws "ExternalPotential" LibBadLength(; name = :b)
     @test_throws "@lattice" LibEarlyAspherity(; name = :b)
-    @test_throws "nothing" Potts.DSL.Haptotaxis(
+    @test_throws "nothing" PottsDynamics.DSL.Haptotaxis(
         1.0; strength = 1.0, protrusion = false, retraction = false
     )
-    @test_throws "every cell" Potts.DSL.FreezeMotion()
-    @test_throws "c -> volume[c] > 100" Potts.DSL.FreezeMotion(; when = true)
-    @test_throws ":copy" Potts.DSL.DirectedMotion(
+    @test_throws "every cell" PottsDynamics.DSL.FreezeMotion()
+    @test_throws "c -> volume[c] > 100" PottsDynamics.DSL.FreezeMotion(; when = true)
+    @test_throws ":copy" PottsDynamics.DSL.DirectedMotion(
         (1.0, 0.0); strength = 1.0, update_direction = :up
     )
     # a direction that reads `θ[new]`: write `θ`, read at each cell
@@ -663,7 +663,7 @@ end
     σ[3:5, 3:5] .= 1
     σ[6:8, 3:5] .= 2
     sys = LibHomophilicAdhesion(; name = :m)
-    cad = only(filter(v -> Potts.info(v).name === :cad, Potts.declared_variables(sys)))
+    cad = only(filter(v -> PottsDynamics.info(v).name === :cad, PottsDynamics.declared_variables(sys)))
     prob = PottsProblem(
         sys, [ownership => σ, kind => [:A, :A], cad => [1.0, 3.0]], (0, 1)
     )
@@ -801,7 +801,7 @@ end
         v = vars(sys)
         op = [ownership => σ, kind => ks, v[:θ] => θs, v[:r] => rs, v[:s] => ss]
         prob = PottsProblem(sys, op, (0, 1))
-        u, lat, ctx = prob.u0, prob.lattice, Potts._host_ctx(prob)
+        u, lat, ctx = prob.u0, prob.lattice, PottsDynamics._host_ctx(prob)
         checked, crossed, crossed_kind = 0, 0, 0
         other = Dict(m => 0 for m in modes if m !== mode)
         for t in eachindex(σ), s in eachindex(σ)
@@ -846,7 +846,7 @@ end
             v[:dir_2] => [0.0, 0.5],
         ]
         prob = PottsProblem(sys, op, (0, 1))
-        lat, ctx = prob.lattice, Potts._host_ctx(prob)
+        lat, ctx = prob.lattice, PottsDynamics._host_ctx(prob)
         L = LinearIndices(τ)
         function ΔH(src, tgt)
             t, s = L[tgt...], L[src...]
@@ -894,7 +894,7 @@ end
                 for c in (σ[s], σ[t]) if c != 0;
             init = 0.0
         )
-        @test prob.f.delta_H(u, prob.p, prop, Potts._host_ctx(prob)) ≈ cc3d atol = 1.0e-9
+        @test prob.f.delta_H(u, prob.p, prop, PottsDynamics._host_ctx(prob)) ≈ cc3d atol = 1.0e-9
         checked += 1
     end
     @test checked > 20
@@ -999,10 +999,10 @@ end
 
 @testitem "Aspherity: the old name `AspherityConstraint` is refused with the new name \
     (D-394)" tags = [:potts, :library] begin
-    using Potts
+    using PottsDynamics
     function build_err(term)
         mod = Module(:AspherityRename)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model AsRn begin
                 @kinds medium A

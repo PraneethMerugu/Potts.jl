@@ -7,7 +7,7 @@ on:
       - CI (CPU)
       - Docs
       - Determinism Nightly
-      - Check bounds (Potts, weekly)
+      - Check bounds (PottsDynamics, weekly)
     types:
       - completed
 

@@ -39,9 +39,9 @@
         # a cell variable and `volume` (D-399, also in an energy) have a history; @observed
         # has none
         for case in 1:2
-            @test mtkcompile(_BadLag(; name = :b, case)) isa Potts.CompiledPottsSystem
+            @test mtkcompile(_BadLag(; name = :b, case)) isa PottsDynamics.CompiledPottsSystem
         end
-        @test_throws Potts.PottsCompileError mtkcompile(_BadLag(; name = :b, case = 3))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(_BadLag(; name = :b, case = 3))
     end
 end
 
@@ -113,7 +113,7 @@ end
             catch e
                 e
             end
-            @test err isa Potts.PottsCompileError
+            @test err isa PottsDynamics.PottsCompileError
         end
     end
 end
@@ -136,17 +136,17 @@ end
             ]
         end
         names = [
-            Potts._integral_name(x)
-                for x in Potts._integrals(getfield(p.f.sys.csys, :sys))
+            PottsDynamics._integral_name(x)
+                for x in PottsDynamics._integrals(getfield(p.f.sys.csys, :sys))
         ]
         for (t, u) in zip(sol.t, sol.u)
             # observed: the saved state itself
             @test sol[:cmass][t + 1] ≈ brute(u, u.site.w)
             # after division too
             @test sol[:occ][t + 1] == u.cell.volume
-            fresh = Potts._fresh_integrals(
+            fresh = PottsDynamics._fresh_integrals(
                 Float64, u, p.p, p.f.sys.ctx, t,
-                Potts._integral_phases(p.f.sys.csys, Float64), names
+                PottsDynamics._integral_phases(p.f.sys.csys, Float64), names
             )
             # stored = recomputed at the boundary
             @test all(n -> getfield(u.cell, n) ≈ getfield(fresh.cell, n), names)
@@ -233,25 +233,25 @@ end
         # block; u once before `sa` (which also serves the ODE); 2u gated with its reader; w
         # once before `sb`
         c = mtkcompile(FreshIntegrals(; name = :f))
-        ph = Potts._phases(
+        ph = PottsDynamics._phases(
             c, Float64,
             Dict{Any, Any}(
-                Potts._unwrap(x) => Potts.info(x).default
-                    for x in Potts.declared_parameters(getfield(c, :sys))
+                PottsDynamics._unwrap(x) => PottsDynamics.info(x).default
+                    for x in PottsDynamics.declared_parameters(getfield(c, :sys))
             ),
-            Potts._resolve_solvers(c)
+            PottsDynamics._resolve_solvers(c)
         )
         function reduces(t)
             return count(
                 x -> x isa CorePotts.CellReduce ||
-                    (x isa Potts._Gated && x.phase isa CorePotts.CellReduce),
+                    (x isa PottsDynamics._Gated && x.phase isa CorePotts.CellReduce),
                 t
             )
         end
         @test reduces(ph.before_mcs) == 1                  # w written, sb reads it
         @test reduces(ph.after_mcs) == 3
         @test count(
-            x -> x isa Potts._Gated && x.phase isa CorePotts.CellReduce,
+            x -> x isa PottsDynamics._Gated && x.phase isa CorePotts.CellReduce,
             ph.after_mcs
         ) ==
             1
@@ -300,17 +300,17 @@ end
         # is rewritten
         w = only(
             filter(
-                x -> Potts.info(x).name === :w,
-                Potts.declared_variables(getfield(c, :sys))
+                x -> PottsDynamics.info(x).name === :w,
+                PottsDynamics.declared_variables(getfield(c, :sys))
             )
         )
-        snap = Dict{Symbol, Any}(:w => Potts._standin(:site, :w__pre))
-        iw = Potts._unwrap(Potts._integral(Potts.Pre(w)))
+        snap = Dict{Symbol, Any}(:w => PottsDynamics._standin(:site, :w__pre))
+        iw = PottsDynamics._unwrap(PottsDynamics._integral(PottsDynamics.Pre(w)))
         @test isequal(
-            Potts._to_snapshots(Potts._unwrap(Potts.Pre(w) + iw), snap, _ -> false),
-            Potts._unwrap(snap[:w] + iw)
+            PottsDynamics._to_snapshots(PottsDynamics._unwrap(PottsDynamics.Pre(w) + iw), snap, _ -> false),
+            PottsDynamics._unwrap(snap[:w] + iw)
         )
-        ph = Potts._phases(c, Float64, Dict{Any, Any}(), Potts._resolve_solvers(c))
+        ph = PottsDynamics._phases(c, Float64, Dict{Any, Any}(), PottsDynamics._resolve_solvers(c))
         reduces(t) = count(x -> x isa CorePotts.CellReduce, t)
         # the boundary refresh serves `sb`
         @test reduces(ph.before_mcs) == 0
@@ -387,12 +387,12 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
         for case in 1:5
-            @test_throws Potts.PottsCompileError mtkcompile(
+            @test_throws PottsDynamics.PottsCompileError mtkcompile(
                 _BadIntegralPre(; name = :b, case)
             )
         end
         p = PottsProblem(IntegralPre(; name = :ip), [ownership => σ, kind => [:A]], (0, 1))
-        @test_throws ArgumentError p[Potts._integral(Potts.Pre(w))]
+        @test_throws ArgumentError p[PottsDynamics._integral(PottsDynamics.Pre(w))]
     end
 end
 
@@ -454,12 +454,12 @@ end
             s[7:10, 3:6] .= 2
             return PottsProblem(
                 M(; name = :x), [ownership => s, kind => [:A, :A]],
-                (0, 3); seed = 7, ode_solver = Potts.RK4()
+                (0, 3); seed = 7, ode_solver = PottsDynamics.RK4()
             )
         end
 
         for M in (TieModel, TieCell, TieUpd, TieIntegral),
-                solver in (Potts.ExplicitEuler(), Potts.RK4())
+                solver in (PottsDynamics.ExplicitEuler(), PottsDynamics.RK4())
 
             base = tie_code(M, solver)
             @test all(s -> with_hash_salt(() -> tie_code(M, solver), s) == base, 1:4)
@@ -482,16 +482,16 @@ end
         # the two integrals are distinct trackers (each fold, hoisted to its own slot, keeps
         # its bound variable's name in the key): integral(c · Σ volume) = (Σ_cell volume)²,
         # w = 2y
-        xs = Potts._integrals(
+        xs = PottsDynamics._integrals(
             getfield(
-                Potts.ModelingToolkitBase.mtkcompile(
+                PottsDynamics.ModelingToolkitBase.mtkcompile(
                     TieIntegral(;
                         name = :x
                     )
                 ), :sys
             )
         )
-        @test length(xs) == 2 && Potts._integral_name(xs[1]) != Potts._integral_name(xs[2])
+        @test length(xs) == 2 && PottsDynamics._integral_name(xs[1]) != PottsDynamics._integral_name(xs[2])
         s = zeros(Int32, 12, 8)
         s[3:6, 3:6] .= 1
         u = solve(
@@ -562,12 +562,12 @@ end
             alg in (SequentialCPM(), CheckerboardCPM())
 
         c = mtkcompile(HoistedFolds(; name = :x, geom))
-        xs = Potts._integrals(getfield(c, :sys); observed = true)
-        hoisted = [!Potts._has_op(x, Potts.population) for x in xs]
+        xs = PottsDynamics._integrals(getfield(c, :sys); observed = true)
+        hoisted = [!PottsDynamics._has_op(x, PottsDynamics.population) for x in xs]
         @test count(hoisted) == 4                    # s, bo, q and the observed o; not n, r
         @test count(!, hoisted) == 2
         # o is read only by `@observed`: not stored (D-120)
-        @test length(Potts._integrals(getfield(c, :sys))) == 5
+        @test length(PottsDynamics._integrals(getfield(c, :sys))) == 5
         σ0, w0 = hoisted_init(dims)
         prob = PottsProblem(
             HoistedFolds(; name = :x, geom),
@@ -576,7 +576,7 @@ end
         @test count(n -> startswith(String(n), "__ifold_"), propertynames(prob.u0.model)) ==
             4
         # (o has its fold slot, no column)
-        @test !hasproperty(prob.u0.cell, Potts._integral_name(last(xs)))
+        @test !hasproperty(prob.u0.cell, PottsDynamics._integral_name(last(xs)))
         live(u) = findall(>(0), Array(u.cell.volume))
         function per(u, f)
             return [
@@ -592,7 +592,7 @@ end
         end
         @test prob[:o] ≈ obs(prob.u0)                                         # at init
         sol = solve(prob, alg; saveat = 0:4)
-        names = [Potts._integral_name(x) for x in Potts._integrals(getfield(c, :sys))]
+        names = [PottsDynamics._integral_name(x) for x in PottsDynamics._integrals(getfield(c, :sys))]
         divided = false
         for t in 1:4
             u, prev = sol.u[t + 1], sol.u[t]
@@ -601,9 +601,9 @@ end
             @test sol[:o][t + 1] ≈ obs(u)
             # stored = recomputed from the saved state (the MCS boundary refresh, after the
             # lifecycle)
-            fresh = Potts._fresh_integrals(
+            fresh = PottsDynamics._fresh_integrals(
                 Float64, u, sol.prob.p, sol.prob.f.sys.ctx, t,
-                Potts._integral_phases(sol.prob.f.sys.csys, Float64), names
+                PottsDynamics._integral_phases(sol.prob.f.sys.csys, Float64), names
             )
             @test all(n -> getfield(u.cell, n) ≈ getfield(fresh.cell, n), names)
             # a division after the block
@@ -648,8 +648,8 @@ end
         vsum(u) = sum(Array(u.cell.v)[Array(u.cell.volume) .> 0])
         # at init: the stored tracker of the before-MCS operand, and its reader in MCS 1
         names = [
-            Potts._integral_name(x)
-                for x in Potts._integrals(
+            PottsDynamics._integral_name(x)
+                for x in PottsDynamics._integrals(
                     getfield(
                         mtkcompile(
                             HoistedRefresh(;
@@ -807,11 +807,11 @@ end
         end
 
         c = mtkcompile(StoredIntegralOrder(; name = :x))
-        @test [Potts.info(x).name for x in Potts._integrals(getfield(c, :sys))] ==
+        @test [PottsDynamics.info(x).name for x in PottsDynamics._integrals(getfield(c, :sys))] ==
             [:pa, :pb]
         @test isequal(
-            Potts._integrals(getfield(c, :sys); observed = true),
-            Potts._integrals(getfield(c, :sys))
+            PottsDynamics._integrals(getfield(c, :sys); observed = true),
+            PottsDynamics._integrals(getfield(c, :sys))
         )
     end
 end

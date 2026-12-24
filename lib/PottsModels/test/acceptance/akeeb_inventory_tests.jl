@@ -40,7 +40,7 @@
 
 @testsetup module AkeebInventorySetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # D-138: PottsModels no longer depends on StableRNGs
 inventory_get(op, key) = only(last(p) for p in op if isequal(first(p), key))
@@ -52,18 +52,18 @@ function tally(l, lat)
         [(; r.painted, r.misses, r.counted) for r in report if r.type === :InsertUntil]
 end
 # Independent oracle for the follower slab: today's hand loop (ids x-fastest, row by row),
-# written through the public layout extension API `Potts.paint!` (the layout protocol).
-struct Slab <: Potts.AbstractLayout
+# written through the public layout extension API `PottsDynamics.paint!` (the layout protocol).
+struct Slab <: PottsDynamics.AbstractLayout
     X::Int
     slab::Int
 end
-function Potts.paint!(op::Potts.LayoutState, l::Slab, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Slab, lat)
     n = 0
     for y in 1:3:(l.slab), x in 1:3:(l.X)
-        Potts.assign!(op, (x:min(x + 2, l.X), y:(y + 2)), Potts.new_cell!(op, :follower))
+        PottsDynamics.assign!(op, (x:min(x + 2, l.X), y:(y + 2)), PottsDynamics.new_cell!(op, :follower))
         n += 1
     end
-    Potts.record!(op; requested = n, painted = n)
+    PottsDynamics.record!(op; requested = n, painted = n)
     return nothing
 end
 function oracle(X, slab, seed, misses)
@@ -113,7 +113,7 @@ end
         @test isdefined(PottsModels, :akeeb_layout) &&
             Base.ispublic(PottsModels, :akeeb_layout)
         @test PottsModels.akeeb_layout(; lattice = (99, 60), seed = 1) isa
-            Potts.AbstractLayout
+            PottsDynamics.AbstractLayout
         o = akeeb_state(; lattice = (99, 60), seed = 1)
         @test length(o) == 2 && isequal(first(o[1]), ownership) &&
             isequal(first(o[2]), kind)

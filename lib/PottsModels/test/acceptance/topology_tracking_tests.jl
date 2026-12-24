@@ -68,13 +68,13 @@
 #
 # Today this fails with: `MethodError: no method matching ring_arcs(::Array{Int32, 3}, …,
 # ::Proposal{3})` (3D values, rules, E₀ drive, sibling), `MethodError: … PottsProblem(…;
-# track::Tuple{Symbol})` (track), `UndefVarError: Global` / no `:Global` in `Potts.DSL`
+# track::Tuple{Symbol})` (track), `UndefVarError: Global` / no `:Global` in `PottsDynamics.DSL`
 # (placeholder), `FieldError: … CPMFunction has no field track`. The square and hex value
 # and rule tests pass on the base (controls).
 
 @testsetup module TopologyTrackingSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Statistics: mean
 # ---------------------------------------------------------------------------------------
 # Independent oracle for the shell values
@@ -278,7 +278,7 @@ function allows(M, σ, x, y)
     )
     return prob.f.constraint(
         prob.u0, prob.p, topology_prop(prob.lattice, x, y, σ),
-        Potts._host_ctx(prob)
+        PottsDynamics._host_ctx(prob)
     )
 end
 # The soft-connectivity sibling: Merks' E₀ rule (arc-or-pair, soft) on a 3D lattice. Cells
@@ -439,7 +439,7 @@ end
             σ = random_σ(geom === :cubic ? (6, 5, 5) : (9, 8), seed)
             prob = problem(M, σ)
             u = prob.u0
-            ctx = Potts._host_ctx(prob)
+            ctx = PottsDynamics._host_ctx(prob)
             for x in Tuple.(CartesianIndices(σ))
                 σ[x...] == 0 && continue
                 # any neighbour with another owner as the source (the values read only the
@@ -678,7 +678,7 @@ end
             σ = random_σ(geom === :cubic ? (6, 5, 5) : (9, 8), seed)
             prob = problem(M, σ)
             u = prob.u0
-            ctx = Potts._host_ctx(prob)
+            ctx = PottsDynamics._host_ctx(prob)
             kinds = (:A, :B, :A)
             for (x, y) in topology_pairs(σ, geom; periodic)
                 prop = topology_prop(prob.lattice, x, y, σ)
@@ -774,8 +774,8 @@ end
     :pottsmodels, :acceptance,
 ] begin
     @testset "topology tracking: Global() is a DSL name that builds" begin
-        @test :Global in keys(Potts.DSL)
-        G = Potts.DSL.Global
+        @test :Global in keys(PottsDynamics.DSL)
+        G = PottsDynamics.DSL.Global
         @test G().window === nothing
         @test G(; window = 8).window == 8
         @test_throws ArgumentError G(; window = 0)

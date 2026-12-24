@@ -2,12 +2,12 @@
 # delete the 48 generated refusal methods, then print, per published model, the routes that
 # build. Run in its own process (deleting methods invalidates code). Output: `NEGCTL <model>
 # <count> <routes…>`.
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 include(joinpath(@__DIR__, "shared", "refusal_matrix.jl"))
 foreach(Base.delete_method, RefusalMatrix.refusal_methods())
-const MTKB = Potts.ModelingToolkitBase
-MTKB.@variables y(Potts.t) = 1.0
-const decay = MTKB.System([MTKB.D_nounits(y) ~ -y], Potts.t; name = :decay)
+const MTKB = PottsDynamics.ModelingToolkitBase
+MTKB.@variables y(PottsDynamics.t) = 1.0
+const decay = MTKB.System([MTKB.D_nounits(y) ~ -y], PottsDynamics.t; name = :decay)
 for n in (
         :GranerGlazier, :WortelAct, :MerksVasculogenesis,
         :OpenVTGrowingMonolayer, :AkeebInvasion, :OpenVTChain,

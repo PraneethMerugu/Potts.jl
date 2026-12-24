@@ -1,12 +1,12 @@
 # concurrent model builds are deterministic (D-109).
 # A model constructor numbers its bound variables (gather `n_k`, population folds
 # `c_k`/`s_k`) and its draws (`rand()` → `random_uniform(k)`) from one counter. Today that
-# counter is a global `Ref` (`Potts._GATHER_COUNT`), reset by every non-nested build and
+# counter is a global `Ref` (`PottsDynamics._GATHER_COUNT`), reset by every non-nested build and
 # incremented without atomics, so two builds that overlap (on two threads, or two tasks on
 # one thread that yield while building) share and reset each other's numbering: their bound
 # variables get other names than in a serial build, and one model can get the same name
-# twice. The lattice dimension read by `centroid()` (`Potts._DIM`, reset by every build) and
-# the `@extend` nesting depth (`Potts._NESTING`) are global build state of the same kind;
+# twice. The lattice dimension read by `centroid()` (`PottsDynamics._DIM`, reset by every build) and
+# the `@extend` nesting depth (`PottsDynamics._NESTING`) are global build state of the same kind;
 # the accept line ("the same generated code and fingerprints as built serially") covers them
 # too, and `YieldCentroid` exercises `_DIM`.
 #
@@ -20,7 +20,7 @@
 #    With one thread this part builds serially and passes trivially (noted by an @info, not
 #    skipped).
 # Each build's system is then checked in the main task, serially, against a serial build of
-# the same constructor: the text of every `Potts.generated_code` expression (line numbers
+# the same constructor: the text of every `PottsDynamics.generated_code` expression (line numbers
 # stripped), the problem fingerprint, and that no bound-variable name stands for two
 # different folds within the model.
 #
@@ -36,7 +36,7 @@
 #     the fixtures; GranerGlazier and MerksVasculogenesis, which have none, never differ);
 #     names reused within one model occur in every run (e.g. two folds bound by `c_2`), and
 #     `YieldCentroid` builds throw "`centroid()` … need the model's @lattice declared
-#     before them" (another build reset `Potts._DIM` in between) 2 to 5 times per run.
+#     before them" (another build reset `PottsDynamics._DIM` in between) 2 to 5 times per run.
 #
 # Pinned here:
 #  1. Preconditions (negative controls): a serial build of every fixture is reproducible
@@ -54,8 +54,8 @@
 
 @testsetup module ConcurrentBuildsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: Symbolics, SymbolicUtils
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: Symbolics, SymbolicUtils
 # ---------------------------------------------------------------------------------------
 # Fixtures (12×8 lattice, two 4×4 cells)
 @potts_model ConcurrentBase begin
@@ -179,7 +179,7 @@ const CASES = Dict{String, Tuple{Any, Any, NamedTuple}}(
             ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s),
             kind => [:endothelial],
         ],
-        (; field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)),
+        (; field_solver = PottsDynamics.ExplicitEuler(substeps = 2, lower_bound = 0.0)),
     )
 )
 const TASK_LABELS = ("Yield", "YieldCentroid", "ConcurrentBase", "Plain", "WortelAct")
@@ -203,7 +203,7 @@ function strip_lines!(ex)
 end
 # Every expression of `generated_code` as text (phases numbered).
 function concurrent_code(sys, kw)
-    g = Potts.generated_code(
+    g = PottsDynamics.generated_code(
         sys; (
             if haskey(kw, :field_solver)
                 (; field_solver = kw.field_solver)
@@ -237,7 +237,7 @@ function binders(sys)
             return
         if x isa SymbolicUtils.BasicSymbolic
             SymbolicUtils.iscall(x) || return
-            if SymbolicUtils.operation(x) in (Potts.gather, Potts.population)
+            if SymbolicUtils.operation(x) in (PottsDynamics.gather, PottsDynamics.population)
                 n = string(first(SymbolicUtils.arguments(x)))
                 push!(get!(Set{String}, out, n), string(x))
             end
@@ -255,13 +255,13 @@ function binders(sys)
         elseif x isa Pair
             walk(x.first)
             walk(x.second)
-        elseif parentmodule(typeof(x)) in (Potts, Potts.CorePotts)
+        elseif parentmodule(typeof(x)) in (PottsDynamics, PottsDynamics.CorePotts)
             for f in fieldnames(typeof(x))
                 isdefined(x, f) && walk(getfield(x, f))
             end
         end
     end
-    if sys isa Potts.PottsSystem
+    if sys isa PottsDynamics.PottsSystem
         for f in (
                 :energies, :drives, :constraints, :updates, :equations,
                 :divisions, :link_rules, :observed, :variables, :relations,
@@ -383,14 +383,14 @@ end
         Symbolics.@variables c₀ a₀ b₀
         @test concurrent_reused(
             [
-                Potts.population(c₀, a₀, true) +
-                    Potts.population(c₀, b₀, true),
+                PottsDynamics.population(c₀, a₀, true) +
+                    PottsDynamics.population(c₀, b₀, true),
             ]
         ) == ["c₀"]
         @test concurrent_reused(
             [
-                Potts.population(c₀, a₀, true) +
-                    Potts.population(b₀, b₀, true),
+                PottsDynamics.population(c₀, a₀, true) +
+                    PottsDynamics.population(b₀, b₀, true),
             ]
         ) == String[]
     end

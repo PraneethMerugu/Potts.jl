@@ -91,7 +91,7 @@
 
 @testsetup module AkeebSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts, PottsModels, Test
+using PottsDynamics, PottsModels, Test
 using Statistics: mean, std
 const AKEEB_FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true" ||
     get(ENV, "REPRO", "") == "full"

@@ -11,7 +11,7 @@
 # adjacency is 8 (square) and 26 (cubic). Hex has one adjacency: `:full` equals `:face`
 # there.
 #
-# 1. Rule values (`Potts.DSL`): `Local(; gain = true, adjacency = :face)`, `ArcOrPair()`,
+# 1. Rule values (`PottsDynamics.DSL`): `Local(; gain = true, adjacency = :face)`, `ArcOrPair()`,
 #    `Simple(; adjacency = :face)`, `Global(; window = nothing, adjacency = :face)`. A bad
 #    `adjacency` (not `:face`/`:full`) is an `ArgumentError`. Defaults: gain ON (ruling 3),
 #    face (ruling 4).
@@ -59,7 +59,7 @@
 #    c; adjacency)` (for `c = 0` the medium's pieces). `pieces` over a relation other than
 #    `shell` is an `ArgumentError` naming `shell`. `distinct(body for n in rel(site) if
 #    cond)` is the number of distinct values over the in-domain sites (the medium's 0 is a
-#    value). `components` is gone with no alias (ruling 6): not in `Potts.DSL`, and a model
+#    value). `components` is gone with no alias (ruling 6): not in `PottsDynamics.DSL`, and a model
 #    using it does not build.
 # 7. Equivalent spellings, byte-identical generated code and fingerprint: `rule = Local()` ≡
 #    no rule; `ring_cells` ≡ `distinct(owner[n] for n in shell(target) if
@@ -99,7 +99,7 @@
 #
 # On the base (36e4390a) this file fails for these reasons: `MethodError: no method matching
 # connectivity(…; penalty)` and `UndefVarError` for `pieces`, `shell`, `Local`, `ArcOrPair`,
-# `Simple` (every readback and veto model, every build-error control); `Potts.DSL` has no
+# `Simple` (every readback and veto model, every build-error control); `PottsDynamics.DSL` has no
 # `Local`/`ArcOrPair`/`Simple` and `Global` takes no `adjacency`; `:components` is still in
 # the DSL; the full-shell copy under the local rule is accepted and the closed-edge copy
 # under the ring rule is accepted. Passing on the base (controls): the Akeeb check, the
@@ -107,7 +107,7 @@
 
 @testsetup module ConnectivityVocabularySetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Independent oracle
 const HEX = ((1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1, -1))
@@ -476,7 +476,7 @@ function connectivity_enumerate(geom, periodic, x, prefixes)
             for (pre, _) in prefixes
     ]
     us = [deepcopy(p.u0) for p in probs]
-    ctxs = [Potts._host_ctx(p) for p in probs]
+    ctxs = [PottsDynamics._host_ctx(p) for p in probs]
     inpos = findall(!isnothing, shellsites)
     n = 0
     agree = zeros(Int, length(prefixes))
@@ -544,12 +544,12 @@ function allows(M, σ, x, y)
         CorePotts.linear_index(lat, x),
         CorePotts.linear_index(lat, y), x, 1, σ[x...], σ[y...]
     )
-    return prob.f.constraint(prob.u0, prob.p, prop, Potts._host_ctx(prob))
+    return prob.f.constraint(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob))
 end
 function rulesread(geom, periodic, σ, x, y)
     M = connectivity_model("Rules", geom, periodic)
     prob = PottsProblem(M(; name = :v), [ownership => σ, kind => collect(KIND)], (0, 1))
-    b = connectivity_read(prob, prob.u0, Potts._host_ctx(prob), x, y)
+    b = connectivity_read(prob, prob.u0, PottsDynamics._host_ctx(prob), x, y)
     return ntuple(i -> (b >> (i - 1)) & 1 == 0, 7)
 end
 """A 7×7 state with cells 1, 2, 3 present (2 and 3 in the far corner column)."""
@@ -644,7 +644,7 @@ function strip_lines!(ex)
     return ex
 end
 function code(M)
-    g = Potts.generated_code(M(; name = :x))
+    g = PottsDynamics.generated_code(M(; name = :x))
     return [
         string(k) => string(strip_lines!(deepcopy(getproperty(g, k))))
             for k in propertynames(g)
@@ -745,7 +745,7 @@ end
 ] begin
     # --------------------------------------------------------------------------------------
     @testset "connectivity vocabulary: rule values and their options" begin
-        D = Potts.DSL
+        D = PottsDynamics.DSL
         @test all(in(keys(D)), (:Local, :ArcOrPair, :Simple, :Global))
         # ruling 3: gain on by default
         @test D.Local().gain === true
@@ -769,7 +769,7 @@ end
     :pottsmodels, :acceptance,
 ] begin
     @testset "connectivity vocabulary: `components` is gone, with no alias (ruling 6)" begin
-        @test !(:components in keys(Potts.DSL))
+        @test !(:components in keys(PottsDynamics.DSL))
         # a model that uses it does not build; `pieces` does (both in the build-error
         # testset)
     end
@@ -1010,7 +1010,7 @@ end
             [ownership => connectivity_σ(s -> s[1, 1] = 1), kind => collect(KIND)], (0, 1)
         )
         u = deepcopy(prob.u0)
-        ctx = Potts._host_ctx(prob)
+        ctx = PottsDynamics._host_ctx(prob)
         x, y = (4, 4), (6, 4)
         n = 0
         agree = 0
@@ -1146,7 +1146,7 @@ end
                 ownership => σ, kind => collect(KIND),
             ], (0, 1)
         )
-        ctx = Potts._host_ctx(prob)
+        ctx = PottsDynamics._host_ctx(prob)
         # splits the bar: charged E₀
         @test connectivity_read(prob, prob.u0, ctx, (4, 4), (4, 3)) == 50
         # an end of the bar: free
@@ -1198,7 +1198,7 @@ end
             capacity = 1000
         )
         u = solve(prob, SequentialCPM(; proposal = VonNeumann(1))).u[end]
-        ctx = Potts._host_ctx(prob)
+        ctx = PottsDynamics._host_ctx(prob)
         lat = prob.lattice
         per = (true, false)                                  # (Periodic(), Closed())
         n = agree = vacuous = 0

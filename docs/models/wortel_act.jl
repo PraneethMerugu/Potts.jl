@@ -55,8 +55,8 @@
 #
 # The rest of this page builds the model and runs it at a size that takes seconds.
 
-using Potts, PottsModels
-using Potts.Layouts
+using PottsDynamics, PottsModels
+using PottsDynamics.Layouts
 
 # ## Step 1: the lattice
 #

@@ -1,4 +1,4 @@
-name = "Potts"
+name = "PottsDynamics"
 uuid = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
 version = "0.4.0-DEV"
 authors = ["Praneeth Merugu <merugufam@gmail.com>"]
@@ -31,7 +31,7 @@ DynamicQuantities = "06fc5a27-2a28-4c7c-a15d-362465fb6821"
 TermInterface = "8ea1fca8-c5ef-4a55-8b96-4e9afe9c9a3c"
 
 [extensions]
-PottsAMDGPUExt = "AMDGPU"
+PottsDynamicsAMDGPUExt = "AMDGPU"
 PottsDynamicQuantitiesExt = ["DynamicQuantities", "TermInterface"]
 
 [sources]

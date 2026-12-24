@@ -406,7 +406,7 @@ end
                 kinds = [1], seed, lloyd = 0, hex = hx
             )
             σv = layout(l, target)[1].second
-            gens = Potts.points(l.points, target)
+            gens = PottsDynamics.points(l.points, target)
             raw = nearest_labels(σv, gens, pos)
             strays = Set(
                 x for v in values(cell_pieces(raw, steps)) for p in v[2:end]
@@ -455,7 +455,7 @@ end
             function raw(seed)
                 l = mk(seed, 0)
                 σv = layout(l, target)[1].second
-                return nearest_labels(σv, Potts.points(l.points, target), pos)
+                return nearest_labels(σv, PottsDynamics.points(l.points, target), pos)
             end
             @test count(seed -> pieces_split(raw(seed), steps) > 0, 1:60) >= 2
             @test all(

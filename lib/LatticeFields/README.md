@@ -26,6 +26,6 @@ sol = solve(prob, BackwardEuler(; linsolve = LatticePCG()); dt = 0.5)
 ```
 
 Documentation: the "Developer reference" page of the "Fields (LatticePDE)" section of
-the Potts.jl docs, and its "How it works" page for the pipeline.
+the PottsDynamics.jl docs, and its "How it works" page for the pipeline.
 The docs are not hosted yet: build them with `julia --project=docs docs/make.jl` from
 the repository root, then open `docs/build/index.html`.

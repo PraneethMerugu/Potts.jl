@@ -1,8 +1,8 @@
 @testsetup module CoupleChecksSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
-using Potts: LatticePDE
+using PottsDynamics: LatticePDE
 
 function check_msg(f, E::Type{<:Exception} = ArgumentError)
     return try
@@ -15,7 +15,7 @@ end
 
 function check_build_err(ex, E::Type{<:Exception} = ArgumentError)
     mod = Module(:CheckBuildErr)
-    Core.eval(mod, :(using Potts, Potts.Fields))
+    Core.eval(mod, :(using PottsDynamics, PottsDynamics.Fields))
     Core.eval(mod, :(const Check = $Check))
     return try
         Core.eval(mod, ex)
@@ -32,13 +32,13 @@ check_tol(::ExplicitEuler) = 0.0
 check_tol(::BackwardEuler) = 1.0e-9
 
 module Check
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters Dc = 0.2 s = 0.5 kd = 0.1 ra = 1.5 rb = -0.5 g = 0.2
     @variables c(..) = 0.0 L(..) = 0.0 u(..) = 0.0 sec(..)::Bool [input = true] vol(..) [
         input = true,
     ] w(..) [input = true]
-    @variables cc(..) [lattice_level = Potts.LatticePDE.Coarse(2)] v(..) [input = true]
+    @variables cc(..) [lattice_level = PottsDynamics.LatticePDE.Coarse(2)] v(..) [input = true]
     const C, CC = c(t, x, y), cc(t, x, y)
     function att()
         return pdesystem(
@@ -256,10 +256,10 @@ function check_round_trip(m, fs, f)
     for _ in 1:3
         step!(integ)
     end
-    F = Potts.fields(m)
+    F = PottsDynamics.fields(m)
     prob = LatticePDE.discretize(
         F, LatticePDE.LatticeDiscretization(LatticePDE.Grid((24, 20)); T = Float64);
-        inputs = collect(Potts.field_inputs(integ))
+        inputs = collect(PottsDynamics.field_inputs(integ))
     )
     u0 = vec(Array(getproperty(current_state(integ).site, f)))
     o = LatticePDE.solve(
@@ -273,22 +273,22 @@ end
 function check_names(m)
     return sort!(
         [
-            String(Potts.LatticePDE.get_lattice_input_name(Potts.Symbolics.unwrap(d)))
-                for d in Potts.fields(m).dvs
-                if Potts.ModelingToolkitBase.isinput(Potts.Symbolics.unwrap(d))
+            String(PottsDynamics.LatticePDE.get_lattice_input_name(PottsDynamics.Symbolics.unwrap(d)))
+                for d in PottsDynamics.fields(m).dvs
+                if PottsDynamics.ModelingToolkitBase.isinput(PottsDynamics.Symbolics.unwrap(d))
         ]
     )
 end
 
 function check_owned(f)
-    un = Potts.Symbolics.unwrap
+    un = PottsDynamics.Symbolics.unwrap
     ics = [
-        Potts.SymbolicUtils.operation(un(d))(0, Check.x, Check.y) ~ 0.0
-            for d in f.dvs if !Potts.ModelingToolkitBase.isinput(un(d))
+        PottsDynamics.SymbolicUtils.operation(un(d))(0, Check.x, Check.y) ~ 0.0
+            for d in f.dvs if !PottsDynamics.ModelingToolkitBase.isinput(un(d))
     ]
-    return Potts.ModelingToolkitBase.PDESystem(
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
         f.eqs, [f.bcs; ics],
-        LatticePDE.lattice_domain(Potts.t, (Check.x, Check.y), (24, 20)), f.ivs, f.dvs,
+        LatticePDE.lattice_domain(PottsDynamics.t, (Check.x, Check.y), (24, 20)), f.ivs, f.dvs,
         f.ps; name = nameof(f)
     )
 end
@@ -298,7 +298,7 @@ function check_pde_round_trip(m, pde, fs, f; op = check_op())
     for _ in 1:3
         step!(integ)
     end
-    fi = Potts.field_inputs(integ, pde)
+    fi = PottsDynamics.field_inputs(integ, pde)
     prob = LatticePDE.discretize(
         check_owned(pde),
         LatticePDE.LatticeDiscretization(LatticePDE.Grid((24, 20)); T = Float64);

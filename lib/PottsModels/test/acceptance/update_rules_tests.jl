@@ -1,6 +1,6 @@
 # Sources: D-159 as amended by D-162; research/mtk-native-plan.md §5, §6.
 # a model's update rules as an MTK-inspectable object. A public
-# `Potts.updates(sys)` lists every `@before_mcs`, `@after_mcs` and `@on_copy` statement as
+# `PottsDynamics.updates(sys)` lists every `@before_mcs`, `@after_mcs` and `@on_copy` statement as
 # written: its phase, its scope (the declared scope of the variable it writes), its cadence
 # `Every(n)` and its `Equation` in ModelingToolkit's `Pre` form. This is the D-162 sentence
 # "a model's update rules are Symbolics equations in ModelingToolkit's `Pre` form that MTK's
@@ -9,7 +9,7 @@
 #
 # The contract pinned here (public API only; the element type, storage and caching are the
 # implementer's):
-#  A. `Potts.updates` and `Potts.Every` are public names of Potts with docstrings (`Every`
+#  A. `PottsDynamics.updates` and `PottsDynamics.Every` are public names of PottsDynamics with docstrings (`Every`
 #     is the cadence value `updates` returns, so it is public with it).
 #  U. `updates(sys)` is an `AbstractVector`, one element per update statement, in
 #     declaration order across all three phases (not grouped by phase or scope). Each
@@ -17,7 +17,7 @@
 #       - `u.phase`: `:before_mcs`, `:after_mcs` or `:on_copy`;
 #       - `u.scope`: `:cell`, `:site`, `:model` or `:link`, the declared scope of the
 #         variable written (for `@on_copy x[target] ~ …` the scope of `x`);
-#       - `u.every`: the cadence, `Potts.Every(n)` (`Every(1)` when none is written, and
+#       - `u.every`: the cadence, `PottsDynamics.Every(n)` (`Every(1)` when none is written, and
 #         always for `@on_copy`);
 #       - `u.eq`: a Symbolics `Equation`, the statement as written in MTK `Pre` form: the
 #         written variable on the left (at `target`/`new` for `@on_copy`), `Pre(x)` where
@@ -45,7 +45,7 @@
 #     Compiled equals authored on each.
 #  N. Negative controls and regression guards (pass before this item):
 #     - a model without updates returns an empty vector (also compiled);
-#     - MTK's `discrete_events` and `continuous_events` of `Potts.inner(sys)` are empty on
+#     - MTK's `discrete_events` and `continuous_events` of `PottsDynamics.inner(sys)` are empty on
 #       every form of every fixture and published model: UNTIL symbolic events land, which
 #       store `@discrete_events`/ `@terminate` as `SymbolicDiscreteCallback`s (D-162 ruling
 #       2) and amends this check. Per-entity, per-copy and structural rules are never
@@ -70,12 +70,12 @@
 @testsetup module UpdateRulesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
-const UPDATE_M = Potts.ModelingToolkitBase
-const UPDATE_S = Potts.Symbolics
-const UPDATE_SU = Potts.SymbolicUtils
-const SII = Potts.SymbolicIndexingInterface
-update_updates(s) = Potts.updates(s)
+using PottsDynamics: CorePotts
+const UPDATE_M = PottsDynamics.ModelingToolkitBase
+const UPDATE_S = PottsDynamics.Symbolics
+const UPDATE_SU = PottsDynamics.SymbolicUtils
+const SII = PottsDynamics.SymbolicIndexingInterface
+update_updates(s) = PottsDynamics.updates(s)
 update_name(x) = SII.getname(x)
 # the names of the symbols in `e` (`x(t)` is `x`; through `Pre`, indexing and calls)
 function update_names(e)
@@ -152,7 +152,7 @@ function clear(f, words...)
         f()
         false
     catch err
-        err isa Union{ArgumentError, Potts.PottsCompileError} &&
+        err isa Union{ArgumentError, PottsDynamics.PottsCompileError} &&
             (isempty(words) || occursin(first(words), sprint(showerror, err)))
     end
 end
@@ -240,11 +240,11 @@ end
     @sweep Metropolis(; temperature = T)
 end
 # a component whose coupled parameter and observed quantity an update reads
-const clock_time = Potts.t
+const clock_time = PottsDynamics.t
 UPDATE_M.@variables update_cm(clock_time) = 0.0 update_cy(clock_time)
 UPDATE_M.@parameters update_cτ = 20.0 update_cr = 1.0
 @named update_clock = UPDATE_M.System(
-    [Potts.D(update_cm) ~ update_cr / update_cτ, update_cy ~ 3update_cm], clock_time
+    [PottsDynamics.D(update_cm) ~ update_cr / update_cτ, update_cy ~ 3update_cm], clock_time
 )
 @potts_model Comp begin
     @kinds medium A
@@ -344,8 +344,8 @@ end
     # A. Public names
     @testset "update rules A: public names with docstrings" begin
         for n in (:updates, :Every)
-            @test isdefined(Potts, n) && Base.ispublic(Potts, n)
-            @test isdefined(Potts, n) && Base.Docs.hasdoc(Potts, n)
+            @test isdefined(PottsDynamics, n) && Base.ispublic(PottsDynamics, n)
+            @test isdefined(PottsDynamics, n) && Base.Docs.hasdoc(PottsDynamics, n)
         end
     end
 end
@@ -362,8 +362,8 @@ end
         @test U isa AbstractVector && length(U) == length(TABLE)
         @test [u.phase for u in U] == [r[1] for r in TABLE]
         @test [u.scope for u in U] == [r[2] for r in TABLE]
-        @test [u.every for u in U] == [Potts.Every(r[3]) for r in TABLE]
-        @test all(u -> u.every isa Potts.Every, U)
+        @test [u.every for u in U] == [PottsDynamics.Every(r[3]) for r in TABLE]
+        @test all(u -> u.every isa PottsDynamics.Every, U)
         @test all(u -> u.eq isa UPDATE_S.Equation, U)
         # the written variables, in order
         @test [update_target(u) for u in U] == [:m, :w, :g, :s, :s, :w, :k]
@@ -436,7 +436,7 @@ end
         @test sort(map(key, U); by = string) ==
             sort(map(key, [update_updates(base); update_updates(extra)]); by = string)
         h = only(filter(u -> update_target(u) === :h, U))
-        @test h.phase === :after_mcs && h.scope === :cell && h.every == Potts.Every(2)
+        @test h.phase === :after_mcs && h.scope === :cell && h.every == PottsDynamics.Every(2)
         @test pre_args(h.eq.rhs) == Set([:h]) &&
             update_eval(h.eq.rhs, Dict(:Pre_h => 1.0, :ρ => 0.25)) == 1.25
         @test same(update_updates(mtkcompile(ext)), U)
@@ -451,7 +451,7 @@ end
         U = update_updates(sys)
         @test length(U) == 1
         u = only(U)
-        @test u.phase === :after_mcs && u.scope === :link && u.every == Potts.Every(1)
+        @test u.phase === :after_mcs && u.scope === :link && u.every == PottsDynamics.Every(1)
         @test update_target(u) === :rest && pre_args(u.eq.rhs) == Set([:rest])
         @test update_eval(u.eq.rhs, Dict(:Pre_rest => 10.0)) == 9.0
     end
@@ -468,7 +468,7 @@ end
         U, Uc = update_updates(sys), update_updates(cs)
         @test length(U) == 1 && same(U, Uc)
         u = only(U)
-        @test u.phase === :after_mcs && u.scope === :cell && u.every == Potts.Every(1)
+        @test u.phase === :after_mcs && u.scope === :cell && u.every == PottsDynamics.Every(1)
         # it reads the component's coupled parameter and observed quantity as written
         nm = string.(collect(update_names(u.eq.rhs)))
         @test any(n -> occursin("update_cr", n), nm) &&
@@ -492,7 +492,7 @@ end
             U = update_updates(sys)
             @test U isa AbstractVector && length(U) == length(want)
             @test [(u.phase, u.scope, u.every, update_target(u)) for u in U] ==
-                [(w[1], w[2], Potts.Every(w[3]), w[4]) for w in want]
+                [(w[1], w[2], PottsDynamics.Every(w[3]), w[4]) for w in want]
             @test all(u -> u.eq isa UPDATE_S.Equation, U)
             # every symbol is a parameter or unknown of the system (MTK's accessors) or a
             # built-in
@@ -567,7 +567,7 @@ end
     @testset "update rules N: no MTK events until" begin
         # MTK's event accessors read the complete System a `PottsSystem` wraps (D-256), for
         # the authored model and the compiled model's `.sys` (D-137)
-        forms(s) = (Potts.inner(s), Potts.inner(getfield(mtkcompile(s), :sys)))
+        forms(s) = (PottsDynamics.inner(s), PottsDynamics.inner(getfield(mtkcompile(s), :sys)))
         fixtures = [
             All(; name = :pa), None(; name = :none), Comp(; name = :pc),
             Timing(; name = :pt), extend(Extra(; name = :extra), All(; name = :pa)),
@@ -577,8 +577,8 @@ end
             @test isempty(UPDATE_M.continuous_events(s))
         end
         e = Edge(; name = :pe)
-        @test isempty(UPDATE_M.discrete_events(Potts.inner(e))) &&
-            isempty(UPDATE_M.continuous_events(Potts.inner(e)))
+        @test isempty(UPDATE_M.discrete_events(PottsDynamics.inner(e))) &&
+            isempty(UPDATE_M.continuous_events(PottsDynamics.inner(e)))
     end
 end
 
@@ -595,9 +595,9 @@ end
                     )
                 ),
             )
-            @test UPDATE_M.hasmetadata(Potts.inner(sys), Potts.PottsSweepSpec)
-            @test UPDATE_M.getmetadata(mtkcompile(sys), Potts.PottsSweepSpec, nothing) isa
-                Potts.PottsSweepSpec
+            @test UPDATE_M.hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)
+            @test UPDATE_M.getmetadata(mtkcompile(sys), PottsDynamics.PottsSweepSpec, nothing) isa
+                PottsDynamics.PottsSweepSpec
             @test clear(
                 () -> UPDATE_M.ODEProblem(sys, [], (0.0, 1.0)), "ODEProblem",
                 "PottsProblem"
@@ -631,14 +631,14 @@ end
         # negative control: an MTK period of 5 would fire at t = 5, 10
         @test steps(sol[sys.n_after]) != [5, 10]
         # and `updates` reports both cadences as written
-        if isdefined(Potts, :updates)
-            U = Potts.updates(sys)
+        if isdefined(PottsDynamics, :updates)
+            U = PottsDynamics.updates(sys)
             @test [(u.phase, u.scope, u.every) for u in U] ==
                 [
-                (:after_mcs, :model, Potts.Every(5)), (:before_mcs, :model, Potts.Every(5)),
+                (:after_mcs, :model, PottsDynamics.Every(5)), (:before_mcs, :model, PottsDynamics.Every(5)),
             ]
         else
-            @test isdefined(Potts, :updates)
+            @test isdefined(PottsDynamics, :updates)
         end
     end
 end

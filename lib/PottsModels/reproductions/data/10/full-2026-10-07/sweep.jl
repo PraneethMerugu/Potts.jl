@@ -4,7 +4,7 @@
 # capacity as the page's ensembles; seeds 2 000 000 + 100 j + i (j = point, J_LF-major, then
 # λ, then PP; i = replicate), disjoint from the page's.
 # Usage: OUT=<dir> julia --project=docs -t 12 sweep.jl    (resumable: finished PP levels are kept)
-using Potts, PottsModels, Dates, TOML
+using PottsDynamics, PottsModels, Dates, TOML
 const OUT = ENV["OUT"]
 const DATA = joinpath(OUT, "data", "10")
 mkpath(DATA)
