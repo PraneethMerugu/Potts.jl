@@ -19,6 +19,7 @@
         V_max = 20.0
         clock_min = 75.0
         clock_spread = 50.0
+        pp = 0.5
         J[medium, medium] = 0.0
         J[medium, leader] = 2.0
         J[medium, follower] = 10.0
@@ -29,9 +30,9 @@
     #> variables
     @variables begin
         V_target(cell) = 10.0
-        clock(cell) = -1.0
-        rate(cell) = 0.0
-        cue(site) = 0.0
+        clock(cell) = ifelse(kind == follower, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+        rate(cell) = ifelse(kind == follower, 0.015, 0.0)
+        cue(site) = position[2] - 1.0
     end
     #<
     @energy begin

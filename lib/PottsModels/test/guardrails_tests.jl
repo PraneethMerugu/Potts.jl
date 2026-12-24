@@ -96,8 +96,7 @@ end
         # FFTA (a KernelDensity dependency) is loaded (`Analysis.power_spectrum`)
         @test check_all_explicit_imports_are_public(PottsModels; ignore = (:R2HC, :r2r)) ===
             nothing
-        # no exception: `akeeb_state` draws its clocks through the public `Potts.layer_rng`
-        # (D-138)
+        # no exception (the Akeeb clocks are the model's `clock` default since D-397)
         @test check_all_qualified_accesses_are_public(PottsModels) === nothing
         @test check_all_qualified_accesses_via_owners(PottsModels) === nothing
         @test check_no_stale_explicit_imports(PottsModels) === nothing

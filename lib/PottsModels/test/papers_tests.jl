@@ -264,17 +264,17 @@ end
                 μ = 24.0, jlf = 2.0, pp = 0.5, nmcs = 150,
                 seeds = 1:4, W = 99, H = 90, capacity = 1000
             )
-            o0 = akeeb_state(; lattice = (W, H), pp, seed = 1)
+            o0 = akeeb_state(; lattice = (W, H), seed = 1)
             base = PottsProblem(
                 AkeebInvasion(; name = :a, lattice = (W, H)),
-                [o0; :μ => μ; :J => akeeb_contacts(jlf)], (0, nmcs); capacity
+                [o0; :μ => μ; :pp => pp; :J => akeeb_contacts(jlf)], (0, nmcs); capacity
             )
             ens = EnsembleProblem(
                 base;
                 prob_func = (q, ctx) -> begin
                     seed_i = seeds[ctx.sim_id]
                     return remake(
-                        q; u0 = akeeb_state(; lattice = (W, H), pp, seed = seed_i),
+                        q; u0 = akeeb_state(; lattice = (W, H), seed = seed_i),
                         seed = seed_i
                     )
                 end,

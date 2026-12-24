@@ -73,15 +73,21 @@ using Potts.Layouts
 # The leader–follower energy ``J_{LF}`` (here 2) is the paper's main scanned parameter,
 # over ``[-5, 5]``; `akeeb_contacts(J_LF)` builds the table for any value. `μ` is the
 # chemotaxis strength (the paper's ``\lambda``); its default is the paper's reference value
-# 24. `V_max`, `clock_min` and `clock_spread` govern growth and division (Steps 8 and 9).
+# 24. `V_max`, `clock_min` and `clock_spread` govern growth and division (Steps 8 and 9),
+# and `pp` is the paper's proliferation fraction ``PP``.
 #
 # ## Step 4: per-cell and per-site variables
 #
 # <<fragment variables>>
 #
 # Each cell carries its own target volume, a mitotic clock and a growth rate, and each
-# site a value of the cue. The values after `=` are defaults; the starting state overrides
-# them per cell (below). A clock of ``-1`` marks a cell that does not proliferate.
+# site a value of the cue. The values after `=` are defaults, evaluated per cell or per site
+# when the problem is built; the starting state may override them. A clock of ``-1`` marks
+# a cell that does not proliferate. A follower starts a clock with probability `pp`, at a
+# value drawn uniformly from ``0, \dots, 74``: `rand()` in a cell variable's default is
+# drawn once per cell, from the problem's random stream. Followers grow at 0.015 per MCS
+# and leaders not at all (a default that reads `kind`). The cue is ``y - 1``: `position` in
+# a site variable's default is the site's coordinates, which start at 1.
 #
 # ## Step 5: the energy
 #
@@ -175,23 +181,23 @@ count(==(:leader), kinds), count(==(:follower), kinds)
 
 point[1].second == layout(akeeb_layout(), dims)[1].second
 
-# `akeeb_state` paints it and adds the per-cell and per-site values: half of the
-# followers get a running clock, drawn from ``0, \dots, 74`` (the paper's
-# proliferation fraction ``PP``, here 0.5), followers grow at 0.015 per MCS, and the cue
-# is ``y - 1``:
+# `akeeb_state` paints it. The model's defaults add the per-cell and per-site values when
+# the problem is built: half of the followers get a running clock, drawn from
+# ``0, \dots, 74`` (the paper's proliferation fraction ``PP``, the parameter `pp = 0.5`)
+# with the problem's `seed`, followers grow at 0.015 per MCS, and the cue is ``y - 1``.
+# Cells are born during the run, so the problem reserves room for them with `capacity`:
 
 u0 = akeeb_state()
-clocks = u0[3].second           # the pairs are ownership, kind, :clock, :rate, :cue
+prob = PottsProblem(invasion, u0, (0, 701); seed = 1, capacity = 6000)
+clocks = prob.u0.cell.clock[eachindex(u0[2].second)]
 count(>=(0), clocks) / count(==(:follower), u0[2].second)
 
 # ## Solving
 #
 # The paper reports its fronts at "MCS 700". The authors' CompuCell3D runs take 701 steps
 # and count from 0, so their MCS ``t`` is our state after ``t + 1`` MCS: we run 701 MCS and
-# save the start and every 10th of the authors' MCS (our 1, 11, …, 701). Cells are born
-# during the run, so the problem reserves room for them with `capacity`:
+# save the start and every 10th of the authors' MCS (our 1, 11, …, 701):
 
-prob = PottsProblem(invasion, u0, (0, 701); seed = 1, capacity = 6000)
 sol = solve(prob, SequentialCPM(); saveat = [0; 1:10:701])
 sol.stats.lifecycle.divisions
 

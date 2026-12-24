@@ -24,6 +24,15 @@ The offline record required by D-146. Both runs were made on the PC (praneeth-Nu
 
 **Videos** (replicate 1 at P1, P4, P5, P6, every 10 MCS, no outlines) are assets of the pre-release `reproductions-2026-10-07-akeeb`: [`10_akeeb_full-2026-10-07_P1_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4), [`10_akeeb_full-2026-10-07_P4_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4), [`10_akeeb_full-2026-10-07_P5_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4), [`10_akeeb_full-2026-10-07_P6_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4).
 
+## Clocks since D-397
+
+This record was made at `246427f1`, with the clocks drawn on the host by `akeeb_state(; pp, seed)` from `Potts.layer_rng(seed, :clock)`, which is `StableRNG(Potts._substream_seed(seed, :clock))`. Since D-397 (#125), the model's `clock` default draws them from the counter RNG keyed by the run's seed, and `pp` is a model parameter.
+
+- The layouts, the rates and the cue are unchanged, and the clock law is the same. The D-397 evidence is in `docs/design/research/v05/akeeb-clock-tost/` (TODO-TOST).
+- So the record stands for the model's law, but a run at a later commit gives other per-run values.
+- `sweep.jl` and `run_wrapper.jl` are kept as executed. They call `akeeb_state(; pp, seed)`, so they run only at `246427f1`.
+- The page has been edited since (its hash is no longer `db4b7027…`). The page's FULL rows read these TSVs, so the docs show the record's values next to SMOKE values computed with the new clocks.
+
 ## Result
 
 - **Page at FULL:** 114 PASS, 2 FAIL, 3 PARKED, 1 reported. Every V-A3, V-A4 and V-A5 row passes. V-A7 at P9 passes, and so do V-A1, V-A8 (dataset C), V-A11, V-C1 and V-C2.

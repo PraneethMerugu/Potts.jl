@@ -78,10 +78,9 @@ end
                 eachindex(kinds)
             )
             # negative control: the same state with the kinds swapped fails the count
+            # (the clocks, rates and cue follow the swapped kinds by their defaults)
             swapped = [k === :leader ? :follower : :leader for k in kinds]
-            rates = [k === :leader ? 0.0 : 0.015 for k in swapped]
-            clocks = [k === :leader ? -1.0 : c for (k, c) in zip(swapped, op[3].second)]
-            opw = [op[1], kind => swapped, :clock => clocks, :rate => rates, op[5]]
+            opw = [op[1], kind => swapped]
             uw = PottsProblem(sys, opw, (0, 1); capacity = 1000).u0
             @test akeeb_u0_counts(uw) == (; leaders = nf, followers = nl)
             @test akeeb_u0_counts(uw) != (; leaders = nl, followers = nf)

@@ -154,7 +154,8 @@ end
             # no extinction
             @test all(>(0), u.cell.volume[1:n0])
             @test all(c -> u.cell.clock[c] >= 0 || u.cell.clock[c] == -1, 1:n0)
-            p0 = remake(prob; u0 = akeeb_state(; lattice = (99, 60), pp = 0.0))
+            # without clocks (`pp = 0`, the remade problem's parameter): no division
+            p0 = remake(prob; u0 = akeeb_state(; lattice = (99, 60)), p = [:pp => 0.0])
             @test solve(
                 p0,
                 SequentialCPM(; proposal = VonNeumann(1))
