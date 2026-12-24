@@ -1,11 +1,22 @@
-# Documentation build and doctests on the self-hosted runner (H3).
+# Documentation build and doctests on the self-hosted runner (H3), then the deploy to
+# `gh-pages` (#346).
 # Runs in its own workflow and concurrency group (`docs-*`) so a docs failure does not hide a
 # test failure and a docs run never cancels `ci-*`.
+#
+# Two jobs, because of the write token. The `docs` job runs the packages and every example of
+# the pages on a persistent machine, so its token is read-only. It hands the built site over
+# as an artifact. The `deploy` job runs on a fresh GitHub-hosted machine, holds the only
+# `contents: write` token, and runs no code of the packages: only Documenter's `deploydocs`
+# (`docs/make.jl` with POTTS_DOCS_DEPLOY_ONLY).
+#
+# A push to `main` updates `dev/`; a tag `v*` adds its version and moves `stable`. A tag that
+# another workflow pushes with GITHUB_TOKEN starts no run: dispatch this workflow on the tag.
 name: Docs
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
@@ -38,3 +49,47 @@ jobs:
           $PIN julia --project=docs -e 'using Pkg; Pkg.precompile()'
       - name: Build documentation and run doctests
         run: $PIN julia --project=docs docs/make.jl
+      - name: Upload the built site
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: docs/build/
+          include-hidden-files: true # .documenter-siteinfo.json
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy to gh-pages
+    needs: docs
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      # `main` and a tag push to the same branch: one at a time
+      group: docs-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-site
+          path: docs/build
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.13'
+      - name: Install Documenter
+        # without the token: only the next step has it
+        run: |
+          julia --startup-file=no --project="$RUNNER_TEMP/deploy" -e '
+            using Pkg
+            Pkg.add(name = "Documenter", version = "1.20")
+            Pkg.precompile()'
+      - name: Deploy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          POTTS_DOCS_DEPLOY_ONLY: "true"
+        run: julia --startup-file=no --project="$RUNNER_TEMP/deploy" docs/make.jl

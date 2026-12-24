@@ -25,7 +25,10 @@ prob = discretize(stiff, LatticeDiscretization(Grid((64, 64))))
 sol = solve(prob, BackwardEuler(; linsolve = LatticePCG()); dt = 0.5)
 ```
 
-Documentation: the "Developer reference" page of the "Fields (LatticePDE)" section of
-the PottsDynamics.jl docs, and its "How it works" page for the pipeline.
-The docs are not hosted yet: build them with `julia --project=docs docs/make.jl` from
-the repository root, then open `docs/build/index.html`.
+Documentation: the PottsDynamics.jl docs ([stable](https://praneethmerugu.github.io/PottsDynamics.jl/stable/),
+[dev](https://praneethmerugu.github.io/PottsDynamics.jl/dev/)). In the "Fields (LatticePDE)"
+section, see the
+[Developer reference](https://praneethmerugu.github.io/PottsDynamics.jl/dev/fields/developer/)
+page, and
+[How it works](https://praneethmerugu.github.io/PottsDynamics.jl/dev/fields/how_it_works/)
+for the pipeline.

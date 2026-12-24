@@ -13,7 +13,29 @@
 # Either way the heading of each paper's page carries the `@id model-<name>`, so
 # `[…](@ref model-merks)` reaches the paper's page in both builds.
 # `POTTS_FULL_REPRODUCTION=true` makes the reproduction pages run their full-size ensembles.
-using Documenter, Literate, TOML
+#
+# `POTTS_DOCS_DEPLOY_ONLY=true` builds nothing: it pushes an existing `docs/build` to
+# `gh-pages` and exits. It needs only Documenter. The `deploy` job of
+# `.github/workflows/docs.yml` runs it; a normal build never deploys.
+using Documenter
+
+const SITE = "https://praneethmerugu.github.io/PottsDynamics.jl"
+const REPO = "github.com/PraneethMerugu/PottsDynamics.jl.git"
+
+if get(ENV, "POTTS_DOCS_DEPLOY_ONLY", "false") == "true"
+    # `deploydocs` skips a repository that does not match `repo`, and the job stays green
+    let repository = get(ENV, "GITHUB_REPOSITORY", "")
+        occursin(repository, REPO) || error("the docs deploy to $REPO, not to $repository")
+    end
+    # A push to `main` updates `dev/`. A tag `vX.Y.Z` adds `vX.Y.Z/` and moves `stable`.
+    deploydocs(;
+        root = @__DIR__, target = "build", repo = REPO, devbranch = "main",
+        push_preview = false
+    )
+    exit()
+end
+
+using Literate, TOML
 using PottsDynamics, CorePotts, PottsModels, LatticePDE, LatticeFields
 using CairoMakie: CairoMakie   # loads the Makie extensions of CorePotts and LatticeFields
 
@@ -344,6 +366,7 @@ makedocs(;
     remotes = nothing,
     format = Documenter.HTML(;
         prettyurls = true, edit_link = nothing, repolink = nothing,
+        canonical = "$SITE/stable/",
         size_threshold = nothing, size_threshold_warn = nothing
     ),
     checkdocs = :exports,
