@@ -45,6 +45,13 @@ instead, with node `i` centered at `i`.
 Throws an `ArgumentError` when `c` is not a field, when the source has no saves, or when
 `index` is not one of them.
 
+# Makie's own plots
+`heatmap`, `contour`, `contourf` and `surface`, and their forms with `!`, take the same
+`source` and `c`: `contour(source, c; index, slice, kwargs...)`. They need a 2D field on a
+square lattice, or a `slice` of a 3D one. `index` and `slice` are as above, and `kwargs...`
+are the attributes of Makie's plot. Their automatic color range is that of the grid drawn,
+not of the run: set `colorrange` in a video.
+
 # Examples
 ```julia
 using LatticePDE, CairoMakie
@@ -55,6 +62,10 @@ Colorbar(fig[1, 2], plt; label = "c")
 record(fig, "c.mp4", eachindex(sol.t); framerate = 12) do i
     plt.index = i
 end
+
+# contour lines of save 3 over its heatmap
+fig, ax, plt = heatmap(sol, :c; index = 3)
+contour!(ax, sol, :c; index = 3, color = :white)
 ```
 
 See also [`fieldplot!`](@ref).

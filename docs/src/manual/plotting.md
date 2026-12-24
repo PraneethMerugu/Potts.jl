@@ -103,6 +103,20 @@ field that is solved without a Potts model
 The color range covers every saved state of the solution, so two pictures of one run
 compare. Set `colorrange` to choose another range.
 
+Makie's `heatmap`, `contour`, `contourf` and `surface` also take a solution and a field, with
+the same `index` and `slice`. They need a 2D field on a square lattice, or a `slice` of a 3D
+one. This figure has contour lines and cell outlines over a heatmap:
+
+```@example plotting
+fig, ax, plt = heatmap(sol, :c; colormap = :grays, axis = (; aspect = DataAspect()))
+contour!(ax, sol, :c; levels = 5, color = :green)
+pottsboundaries!(ax, sol; color = :orange)
+fig
+```
+
+The automatic color range of these four covers only the grid drawn. For a video, set
+`colorrange`.
+
 A field array such as `sol[:c][end]` is indexed `[x, y]` (`[x, y, z]` in 3D). The first
 index runs along the horizontal axis, so the array needs no transpose in `heatmap`.
 
