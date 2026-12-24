@@ -63,10 +63,10 @@ add its packages: `Pkg.add(["LatticePDE", "ModelingToolkitBase"])`.
 `Pkg.add` compiles the packages before it returns. This takes several minutes, so let it
 finish. In one measurement, this step took about 10 minutes: Julia 1.13.4, a new Julia
 depot, 4 compile tasks, on an AMD Ryzen AI Max+ 395. A slower computer takes longer. It
-happens once, and again after an update of the packages. In the same measurement, loading
-the packages then took about 9 s. Both times date from when plotting was a separate
-package, and have not been measured again. The first problem of a session also compiles its
-model ([Getting started](@ref getting-started) gives a time).
+happens once, and again after an update of the packages. This time dates from when plotting
+was a separate package, and has not been measured again. After the install, loading the
+packages takes about 10 s in each new session (measured on 2026-12-24). The first problem of
+a session also compiles its model ([Getting started](@ref getting-started) gives a time).
 
 PottsDynamics.jl is five packages:
 

@@ -157,13 +157,14 @@ line, `using PottsDynamics.Layouts`. The [layouts tutorial](@ref tutorial-layout
 A `PottsProblem` combines the model, the initial state and the time span (in MCS).
 
 !!! note "Compile time"
-    Building the problem compiles the model, so the first problem of a session is slow. In
-    one measurement, steps 2 to 5 of this page took 45 s in a new session, after 8 s to load
-    the packages. Later problems in a session took 2 to 3 s. So keep one session open while
-    you work.
+    The first model and problem of a session compile code, so they are slow. In a new
+    session, steps 2 to 5 of this page took 48 s, after 10 s to load the packages. Later in
+    the same session, two other models took 1 to 2 s each. A new problem of the same model,
+    a `remake` or a new `solve` took less than 0.3 s. So keep one session open while you
+    work.
 
-    The measurement is of 2026-12-11: Julia 1.13.4 on an AMD Ryzen AI Max+ 395. Later
-    versions compile more during the install, and the time has not been measured again.
+    The measurement is of 2026-12-24: three new sessions of Julia 1.13.4 with one thread, on
+    an AMD Ryzen AI Max+ 395. The three times differ by less than 1 s.
 
 Build the problem:
 

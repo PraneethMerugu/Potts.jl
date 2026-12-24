@@ -96,13 +96,15 @@ end
         () -> bm_problem(; op = [ownership => σ, kind => [:drak, :light]])
     )
     # a contact table without the row and the column of the medium
-    small = bm_parts(; parameters = :(
-        @parameters begin
-            λ = 1.0
-            T = 10.0
-            J[kind, kind] = [2 11; 11 14]
-        end
-    ))
+    small = bm_parts(;
+        parameters = :(
+            @parameters begin
+                λ = 1.0
+                T = 10.0
+                J[kind, kind] = [2 11; 11 14]
+            end
+        )
+    )
     @test bm_says(ArgumentError, "3×3", () -> bm_problem(small))
     # a forgotten medium: the first kind, `dark`, is then the medium
     no_medium = bm_parts(;
