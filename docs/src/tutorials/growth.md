@@ -9,8 +9,8 @@ divide. They shrink because cells die. You will learn:
 - how to make cells die, and how to extend a model with `@extend`.
 
 ```@example growth
-using Potts, PottsModels, CairoMakie
-using Potts.Layouts
+using PottsDynamics, PottsModels, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```

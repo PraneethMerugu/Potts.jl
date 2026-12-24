@@ -9,7 +9,7 @@
 #   msd    mean |x(t + 10 LAG) − x(t)|²
 # Each run is one task, its checkerboard phases inline (CPU): the device kinetics follow the
 # same phase law.
-using Potts, PottsModels, Random, Printf
+using PottsDynamics, PottsModels, Random, Printf
 using Statistics: mean, std, quantile
 const NRUN = parse(Int, ARGS[1])
 const NMCS = parse(Int, get(ARGS, 2, "1500"))

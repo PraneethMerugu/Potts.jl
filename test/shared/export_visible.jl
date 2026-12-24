@@ -1,4 +1,4 @@
-# The last line of every `@testsetup` module of the Potts suite:
+# The last line of every `@testsetup` module of the PottsDynamics suite:
 #
 #     include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 #

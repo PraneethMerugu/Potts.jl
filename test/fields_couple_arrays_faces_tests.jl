@@ -1,4 +1,4 @@
-# Array fields and face conditions of a coupled PDESystem (gaps found when the Potts tests
+# Array fields and face conditions of a coupled PDESystem (gaps found when the PottsDynamics tests
 # moved to `@fields`). Each model here was once checked bitwise against the removed field
 # syntax; now the oracles are an independent spelling (an array field against the same
 # fields as scalars) and LatticePDE's own run of the same PDESystem (σ frozen: no cells).
@@ -21,8 +21,8 @@
         a, b = ce_steps(ArrayConstraintsComponent(; name = :f), op, 3),
             ce_steps(CeFcScal(; name = :f), op, 3)
         @test ce_values(a) == ce_values(b) && maximum(abs, last(a[end][1])) > 0.01
-        # `Potts.couple` too, and `@fields u = …` bound the vector of the components
-        m = Potts.couple(CeHostArr(; name = :h), CeArr.fi())
+        # `PottsDynamics.couple` too, and `@fields u = …` bound the vector of the components
+        m = PottsDynamics.couple(CeHostArr(; name = :h), CeArr.fi())
         @test ce_steps(m, op, 3; field_solver = BackwardEuler()) ==
             ce_steps(
             ArrayFieldsComponent(; name = :f), op, 3;
@@ -37,7 +37,7 @@
             )
         )
         # only vectors: a matrix of fields is refused by its shape
-        e = cp_msg(() -> Potts.couple(CeHostArr(; name = :h), CeArr.mat()))
+        e = cp_msg(() -> PottsDynamics.couple(CeHostArr(; name = :h), CeArr.mat()))
         @test occursin("has the shape (2, 2)", e) && occursin("`q(..)[1:n]`", e) ||
             (println(e); false)
     end
@@ -50,11 +50,11 @@ end
         op = ce_op((12, 10))
         for fs in (ExplicitEuler(), BackwardEuler())
             ra = ce_steps(
-                Potts.couple(CeHostArr(; name = :h), CeArrF.arr()), op, 3;
+                PottsDynamics.couple(CeHostArr(; name = :h), CeArrF.arr()), op, 3;
                 field_solver = fs
             )
             rs = ce_steps(
-                Potts.couple(CeHostArr(; name = :h), CeArrF.sca()), op, 3;
+                PottsDynamics.couple(CeHostArr(; name = :h), CeArrF.sca()), op, 3;
                 field_solver = fs
             )
             @test [last.(r) for r in ra] == [last.(r) for r in rs] &&
@@ -69,7 +69,7 @@ end
     :potts, :fields_couple_arrays_faces,
 ] begin
     @testset "Advect with a velocity vector in a coupled PDESystem" begin
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         e0(dims) = [ownership => zeros(Int32, dims...), kind => Symbol[]]
         function run(M, op, k, fs)
             return solve(
@@ -141,7 +141,7 @@ end
         op = [ownership => zeros(Int32, 8, 6), kind => Symbol[]]
         e = cp_msg(
             () -> PottsProblem(CeFaceB(; name = :f), op, (0, 1)),
-            Potts.PottsCompileError
+            PottsDynamics.PottsCompileError
         )
         @test occursin("the PDESystem `nolap`", e) &&
             occursin("has no `laplacian(c)`", e) && occursin("would do nothing", e) ||
@@ -165,7 +165,7 @@ end
         )
         @test f1 == f2
         # the resolved weights do enter it: another weight gives another fingerprint
-        W3 = Potts.CorePotts.Weighted(Moore(1), o -> 2 / sqrt(sum(abs2, o)))
+        W3 = PottsDynamics.CorePotts.Weighted(Moore(1), o -> 2 / sqrt(sum(abs2, o)))
         @eval @potts_model CeW3 begin
             @kinds medium A
             @lattice Lattice((20, 20); boundary = Periodic(), neighborhood = $W3)
@@ -177,6 +177,6 @@ end
         ) !=
             f1
         # a neighbourhood without a closure keeps its printed form (and so its fingerprint)
-        @test !occursin("resolved(", Potts._fingerprint_seed(CpHost(; name = :m), Float64))
+        @test !occursin("resolved(", PottsDynamics._fingerprint_seed(CpHost(; name = :m), Float64))
     end
 end

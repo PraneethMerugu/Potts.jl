@@ -3,10 +3,10 @@
 
 @testsetup module QaSetup
 include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts.ModelingToolkitBase: ShiftIndex, Clock
+using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock
 using JET, AllocCheck, Aqua
 
 using InteractiveUtils: code_llvm
@@ -25,7 +25,7 @@ using PottsModels: GranerGlazier, WortelAct, MerksVasculogenesis, OpenVTGrowingM
 
 const _QA_MOD = Module(:PottsQA)
 
-Core.eval(_QA_MOD, :(using Potts; using Potts: CorePotts))
+Core.eval(_QA_MOD, :(using PottsDynamics; using PottsDynamics: CorePotts))
 
 _qa_float64_literals(ex) = (n = Ref(0); _qa_walk(x -> x isa Float64 && (n[] += 1), ex); n[])
 
@@ -135,7 +135,7 @@ function _denied(s)
     ]
 end
 
-# ExplicitImports guardrails (CLAUDE.md code rules). Every name Potts uses is
+# ExplicitImports guardrails (CLAUDE.md code rules). Every name PottsDynamics uses is
 # imported explicitly and by its owner. The allowlists name each non-public access the
 # package genuinely needs; add to them only by review, with the reason.
 using ExplicitImports: ExplicitImports, check_no_implicit_imports,
@@ -149,20 +149,20 @@ using ExplicitImports: ExplicitImports, check_no_implicit_imports,
 using DynamicQuantities: DynamicQuantities
 
 const POTTS_NONPUBLIC_QUALIFIED = (
-    # (Potts -> CorePotts: the interface Potts generates code against is public,
+    # (PottsDynamics -> CorePotts: the interface PottsDynamics generates code against is public,
     # `CorePotts.MODEL_COMPILER_INTERFACE`)
-    # --- Potts -> Base: no public equivalent
+    # --- PottsDynamics -> Base: no public equivalent
     Symbol("@__doc__"),   # attaching docstrings to macro-generated components
     :setindex,            # non-mutating tuple `setindex`
     Symbol("@nospecializeinfer"),  # the remake hooks inferred once for every model
     # the hint a leftover v0.5 name (`Frame`) gets in its `UndefVarError` (#265)
     :Experimental, :register_error_hint,
-    # --- Potts -> Symbolics
+    # --- PottsDynamics -> Symbolics
     :rename,              # Symbolics.rename: renames a component system (`k.x` is `k₊x`)
-    # what `Potts.kind ∈ (1, 2)` builds: a binding of it is refused by name
+    # what `PottsDynamics.kind ∈ (1, 2)` builds: a binding of it is refused by name
     :VarDomainPairing,
-    # --- PottsDynamicQuantitiesExt -> Potts: the extension is part of Potts and gives
-    # Potts's own symbolic operators their unit rules, so it reads Potts internals.
+    # --- PottsDynamicQuantitiesExt -> PottsDynamics: the extension is part of PottsDynamics and gives
+    # PottsDynamics's own symbolic operators their unit rules, so it reads PottsDynamics internals.
     :at, :at2, :history_lag, :cell_integral, :Δ, :cell_centroid, :copy_displacement,
     :random_uniform, :gather, :population,   # operators whose `get_unit` rules it defines
     :_check_units,        # the unit-check hook `mtkcompile` calls, defined by the extension
@@ -170,35 +170,35 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     :_p,                  # reads a PottsSystem's payload field (its `part`)
     # --- PottsDynamicQuantitiesExt -> MTK
     :get_unit,            # MTK's unit-inference function the extension extends; not public
-    # --- Potts -> CorePotts: the relation a proposal law draws from, which the problem
+    # --- PottsDynamics -> CorePotts: the relation a proposal law draws from, which the problem
     # fingerprint names (the law is public, its relation accessor is not)
     :_proposal_relation,
-    # --- Potts -> CorePotts: the model's names in CorePotts's error about an unknown name
+    # --- PottsDynamics -> CorePotts: the model's names in CorePotts's error about an unknown name
     # (`sol[:x]`, `setp`; #265 F23), the seam its `NamedTuple` parameter objects use too
     :_names_hint,
-    # --- Potts -> CorePotts: how a Potts phase runs in a batched ensemble
+    # --- PottsDynamics -> CorePotts: how a PottsDynamics phase runs in a batched ensemble
     # (`EnsembleBatched`): an adaptive ODE refuses a batch, a gated phase runs per replica
     :_batch_phase_kind,
-    # --- Potts -> MTKBase: discrete components. The clock of a compiled discrete
+    # --- PottsDynamics -> MTKBase: discrete components. The clock of a compiled discrete
     # system is only available as this variable metadata; no public accessor exists.
     :VariableTimeDomain,  # metadata key holding a discrete variable's clock
     :IntegerSequence,     # the clock of `ShiftIndex(t, 0)` (one tick per step, no period)
-    # --- Potts -> MTKBase: the container around System. MTKBase's
+    # --- PottsDynamics -> MTKBase: the container around System. MTKBase's
     # `is_parameter(::AbstractSystem, ::ParameterIndex)` answers `is_split` of the
     # container, which has no index cache; the owned method forwards it to the inner System
     # instead.
     :ParameterIndex,
-    # --- Potts -> MTKBase: `description(sys)` is MTK's documented accessor of a system's
-    # description (`@description`); MTKBase does not declare it public. Potts forwards it.
+    # --- PottsDynamics -> MTKBase: `description(sys)` is MTK's documented accessor of a system's
+    # description (`@description`); MTKBase does not declare it public. PottsDynamics forwards it.
     :description,
-    # --- Potts -> SciMLBase: the error `CheckInit()` throws, as SciML's own initializations
+    # --- PottsDynamics -> SciMLBase: the error `CheckInit()` throws, as SciML's own initializations
     # do; SciMLBase does not declare it public
     :CheckInitFailureError,
 )
 
 # Names imported with `using M: x` that are not public in `M`.
 const POTTS_NONPUBLIC_EXPLICIT = (
-    :Halve, :info,                # ext -> Potts internals (system splitting, model info)
+    :Halve, :info,                # ext -> PottsDynamics internals (system splitting, model info)
     :get_unit, :ValidationError,  # ext -> MTK's unit-inference API; not declared public
 )
 
@@ -229,7 +229,7 @@ end
                     σ = zeros(Int32, 20, 20); σ[3:7, 3:7] .= 1; σ[12:16, 12:16] .= 2;
                     PottsProblem(
                         component_model(), [ownership => σ, kind => [:A, :B]],
-                        (0, 5); ode_solver = Potts.RK4(substeps = 2)
+                        (0, 5); ode_solver = PottsDynamics.RK4(substeps = 2)
                     )
                 ),
             ),
@@ -266,7 +266,7 @@ end
                     σ = zeros(Int32, 20, 20); σ[2:4, 2:4] .= 1;
                     PottsProblem(
                         Systemic(; name = :s), [ownership => σ, kind => [1]],
-                        (0, 5); ode_solver = Potts.RK4(substeps = 4)
+                        (0, 5); ode_solver = PottsDynamics.RK4(substeps = 4)
                     )
                 ),
             ),
@@ -274,12 +274,12 @@ end
         prob = make()
         integ = init(prob, SequentialCPM(; proposal = Moore(1)); save_start = false)
         step!(integ)
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
         args = (integ.state, integ.kf, integ.p, integ.ctx, integ.law, integ.key, 1)
         @test isempty(check_allocs(CorePotts.sequential_mcs!, typeof.(args)))
         cinteg = init(prob, CheckerboardCPM(; proposal = Moore(1)); save_start = false)
         step!(cinteg)
-        @test_opt target_modules = (CorePotts, Potts) step!(cinteg)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(cinteg)
     end
 end
 
@@ -287,11 +287,11 @@ end
     @testset "QA: Aqua" begin
         # `check_extras = false`: workspace test-only deps live in test/Project.toml, not
         # [extras].
-        qa_aqua(Potts; deps_compat = (; check_extras = false))
+        qa_aqua(PottsDynamics; deps_compat = (; check_extras = false))
         # the piracy check inside each loaded extension (the DynamicQuantities one at least)
         @eval using DynamicQuantities: DynamicQuantities
-        exts = qa_extension_piracies(Potts)
-        @test Base.get_extension(Potts, :PottsDynamicQuantitiesExt) in exts
+        exts = qa_extension_piracies(PottsDynamics)
+        @test Base.get_extension(PottsDynamics, :PottsDynamicQuantitiesExt) in exts
         # CorePotts' DiffEqBase extension: its own test environment does not load DiffEqBase
         @test Base.get_extension(CorePotts, :CorePottsDiffEqBaseExt) in
             qa_extension_piracies(CorePotts)
@@ -389,7 +389,7 @@ end
             @test isempty(
                 JET.get_reports(
                     Base.invokelatest(
-                        JET.report_opt, fn, types; target_modules = (CorePotts, Potts)
+                        JET.report_opt, fn, types; target_modules = (CorePotts, PottsDynamics)
                     )
                 )
             )
@@ -464,15 +464,15 @@ end
                 prob, alg; save_start = false, save_end = false, save_everystep = false
             )
             @test minimum(_qa_warm_allocated(integ) for _ in 1:5) == 0
-            @test_opt target_modules = (CorePotts, Potts) step!(integ)
+            @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
         end
         integ = init(prob, SequentialCPM(; proposal = Moore(1)); save_start = false)
         step!(integ)
         c = mtkcompile(sys)
         for b in getfield(c, :discrete)
-            ex = Potts._tick_expr(
+            ex = PottsDynamics._tick_expr(
                 [b], T, getfield(c, :gather_names),
-                b.scope; scratch = Potts._tick_scratch(c)
+                b.scope; scratch = PottsDynamics._tick_scratch(c)
             )
             @test _qa_closure_heads(ex) == 0
             fn = Core.eval(_QA_MOD, ex)
@@ -485,7 +485,7 @@ end
             @test isempty(
                 JET.get_reports(
                     Base.invokelatest(
-                        JET.report_opt, fn, types; target_modules = (CorePotts, Potts)
+                        JET.report_opt, fn, types; target_modules = (CorePotts, PottsDynamics)
                     )
                 )
             )
@@ -504,16 +504,16 @@ end
 @testitem "QA: no model-named public names" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: no model-named public names" begin
         # none among the names a model or hand-written problem can reach
-        for ns in (names(Potts), names(CorePotts), collect(keys(Potts.DSL)))
+        for ns in (names(PottsDynamics), names(CorePotts), collect(keys(PottsDynamics.DSL)))
             @test all(n -> isempty(_denied(string(n))), ns)
         end
     end
 end
 
-@testitem "QA: ExplicitImports (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: ExplicitImports (Potts)" begin
+@testitem "QA: ExplicitImports (PottsDynamics)" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: ExplicitImports (PottsDynamics)" begin
         qa_explicit_imports(
-            Potts;
+            PottsDynamics;
             nonpublic_explicit = POTTS_NONPUBLIC_EXPLICIT,
             nonpublic_qualified = POTTS_NONPUBLIC_QUALIFIED
         )
@@ -539,7 +539,7 @@ end
     end
     @testset "QA: Symbolics loads before CEnum (D-409, D-138)" begin
         names = (:Symbolics, :CEnum, :ModelingToolkitBase, :GeometryBasics)
-        sym, cenum, mtk, gb = load_positions("using Potts", names)
+        sym, cenum, mtk, gb = load_positions("using PottsDynamics", names)
         @test 0 < sym < cenum
         @test 0 < mtk < gb
         uuid = "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"
@@ -549,16 +549,16 @@ end
     end
 end
 
-@testitem "QA: Docs and extensions (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: Docs and extensions (Potts)" begin
+@testitem "QA: Docs and extensions (PottsDynamics)" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: Docs and extensions (PottsDynamics)" begin
         qa_api_docs(
-            Potts;
-            submodules = (Potts.Fields,),
+            PottsDynamics;
+            submodules = (PottsDynamics.Fields,),
             docs_dir = joinpath(@__DIR__, "..", "docs")
         )
-        @test Base.get_extension(Potts, :PottsDynamicQuantitiesExt) !== nothing
+        @test Base.get_extension(PottsDynamics, :PottsDynamicQuantitiesExt) !== nothing
         if PottsDevices.device_name() == "rocm"
-            @test Base.get_extension(Potts, :PottsAMDGPUExt) !== nothing
+            @test Base.get_extension(PottsDynamics, :PottsDynamicsAMDGPUExt) !== nothing
         end
     end
 end
@@ -569,21 +569,21 @@ end
 @testitem "QA: Voronoi and shape regions are type stable (label)" setup = [QaSetup] tags = [
     :potts, :qa,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "QA: Voronoi and shape regions are type stable ($label)" for (label, L) in (
             ("hex periodic", Lattice((30, 30); geometry = Hexagonal())), (
                 "square closed", Lattice((30, 30); boundary = Closed()),
             ),
             ("3D", Lattice((12, 12, 12); boundary = Closed())),
         )
-        lat = Potts._layout_spec(L)
+        lat = PottsDynamics._layout_spec(L)
         N = length(lat.dims)
         S = HyperSphere{N, Float64}
         @test_opt target_modules = (
-            Potts,
-        ) Potts._region_sites(S(Point(ntuple(_ -> 6.0, N)), 4.0), lat, "")
-        @test_opt target_modules = (Potts,) Potts.paint!(
-            Potts.LayoutState(lat.dims),
+            PottsDynamics,
+        ) PottsDynamics._region_sites(S(Point(ntuple(_ -> 6.0, N)), 4.0), lat, "")
+        @test_opt target_modules = (PottsDynamics,) PottsDynamics.paint!(
+            PottsDynamics.LayoutState(lat.dims),
             Voronoi(
                 RandomPoints(10; region = S(Point(ntuple(_ -> 6.0, N)), 4.0), seed = 1);
                 lloyd = 3, kinds = [:a]
@@ -598,34 +598,34 @@ end
     :potts,
     :qa,
 ] begin
-    using Potts.Layouts
+    using PottsDynamics.Layouts
     @testset "QA: Eden and Splits are type stable ($label)" for (label, L) in (
             ("hex periodic", Lattice((30, 30); geometry = Hexagonal())), (
                 "square closed", Lattice((30, 30); boundary = Closed()),
             ),
             ("3D", Lattice((12, 12, 12); boundary = Closed())),
         )
-        lat = Potts._layout_spec(L)
+        lat = PottsDynamics._layout_spec(L)
         e = Eden(
             RandomPoints(5; replace = true, seed = 1); rounds = 3,
             kinds = [:a], seed = 1, shortfall = :allow
         )
-        @test_opt target_modules = (Potts,) Potts.paint!(
-            Potts.LayoutState(lat.dims), e,
+        @test_opt target_modules = (PottsDynamics,) PottsDynamics.paint!(
+            PottsDynamics.LayoutState(lat.dims), e,
             lat
         )
-        @test_opt target_modules = (Potts,) Potts.paint!(
-            Potts.LayoutState(lat.dims),
+        @test_opt target_modules = (PottsDynamics,) PottsDynamics.paint!(
+            PottsDynamics.LayoutState(lat.dims),
             Splits(e, 2; shortfall = :allow, splits = :allow), lat
         )
     end
 end
 
 # JET's error analysis of the whole package: undefined names and fields (D-298)
-@testitem "QA: JET package analysis (Potts)" setup = [QaSetup] tags = [:potts, :qa] begin
-    @testset "QA: JET package analysis (Potts)" begin
+@testitem "QA: JET package analysis (PottsDynamics)" setup = [QaSetup] tags = [:potts, :qa] begin
+    @testset "QA: JET package analysis (PottsDynamics)" begin
         qa_jet_package(
-            Potts;
+            PottsDynamics;
             locals = [
                 # the build closure assigns `phases` and `lifecycle`, which the enclosing
                 # function assigns again after it: a boxed capture, read after its
@@ -658,7 +658,7 @@ end
     :potts, :qa,
 ] begin
     @testset "QA: test projects bound their external dependencies" begin
-        root = pkgdir(Potts)
+        root = pkgdir(PottsDynamics)
         workspace = Base.parsed_toml(joinpath(root, "Project.toml"))["workspace"][
             "projects",
         ]
@@ -667,7 +667,7 @@ end
                 for p in workspace
                 if !endswith(p, "test") && p != "benchmark" && p != "docs"
         ]
-        push!(own, "Potts")
+        push!(own, "PottsDynamics")
         for p in filter(endswith("test"), workspace)
             @test isempty(qa_missing_compat(joinpath(root, p, "Project.toml"); own))
         end
@@ -678,13 +678,13 @@ end
 # our exported names do not clash with each other or with the upstream packages users load
 # alongside: Makie, Symbolics, ModelingToolkitBase (ModelingToolkit re-exports it), the
 # OrdinaryDiffEq solver libraries with SciMLBase and DiffEqBase, which OrdinaryDiffEq
-# re-exports (D-298), and FillArrays (`Fill`; Layouts' `Fill` is not exported by Potts,
+# re-exports (D-298), and FillArrays (`Fill`; Layouts' `Fill` is not exported by PottsDynamics,
 # D-395 N17)
 @testitem "QA: exported names do not clash" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: exported names do not clash" begin
         pkg(name, uuid) = Base.require(Base.PkgId(Base.UUID(uuid), name))
         ours = (
-            Potts, CorePotts,
+            PottsDynamics, CorePotts,
             pkg("LatticeFields", "27141c10-c94d-4a11-8a68-94c33ddb5bc4"),
             pkg("LatticePDE", "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"),
             pkg("PottsModels", "7ddeed3b-134f-4313-a104-79862f0bd557"),

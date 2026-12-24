@@ -4,8 +4,8 @@
 
 @testsetup module RetireIntoSetup
 include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # Every model holds its cells still: at this temperature every copy raises the energy, so
 # the lifecycle alone changes the state. A destination's target volume `vt` gains the
@@ -225,7 +225,7 @@ end
 @testitem "@remove sites => ref: chains, cycles and ordered updates" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = ri_blocks(9)
     prob = ri_problem(; σ)
     @testset "$(nameof(typeof(alg)))" for alg in (
@@ -238,7 +238,7 @@ end
 @testitem "@remove sites => ref: chains, cycles and ordered updates (hex, 3D)" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     hex = RIInto(; name = :ri, geometry = Hexagonal())
     cubes = RIInto(; name = :ri, dims = (14, 14, 6), jc = 0.5)
     @testset "$lat, $(nameof(typeof(alg)))" for (lat, sys, σ) in (
@@ -253,7 +253,7 @@ end
 @testitem "@remove sites => ref: a chain of 16 links resolves, one of 17 does not" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = ri_chain_blocks()
     # cell `c` retires into `c + 1`; cell 18 (kind B) stays. Cell 2 reaches 18 in 16
     # links, cell 1 in 17.
@@ -281,7 +281,7 @@ end
 @testitem "@remove sites => ref: an empty, own or medium-bound reference" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = ri_blocks(9)
     # 2 names nothing, 3 names 5, which goes to the medium in the same MCS, 4 itself
     prob = ri_problem(; core = [0, 0, 5, 4, 0, 0, 0, 0, 0])
@@ -295,7 +295,7 @@ end
 
 @testitem "@remove sites => ref: a destination that divides or transitions \
     (D-344)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = ri_blocks(5)
     # 2 joins 1, which divides; 4 joins 3, which transitions; 5 names 2 and stays
     prob = PottsProblem(
@@ -334,8 +334,8 @@ end
 @testitem "@remove sites => ref: a destination in a dividing cluster (D-376)" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     σ = ri_cluster_blocks()
     # 3 joins the nucleus 2, a member of the cluster of 1 that divides in the same MCS.
     # Without the join the plane would go through the cluster centroid i = 17 / 3; with
@@ -379,7 +379,7 @@ end
 
 @testitem "@remove sites => ref: a dividing destination takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # 2 joins 1, which divides on the normal centroid() .- c₀: the plane is taken again in
     # the held round, from the joined moments (`_lc_replay_count!`). Cell 1 is i ∈ 2:6,
     # cell 2 i ∈ 8:12 (j ∈ 2:6 both): the centroid is (4, 4) before the join, (7, 4) after
@@ -439,7 +439,7 @@ end
 
 @testitem "@remove sites => ref: a dividing cluster root takes its plane after the join \
     (D-385)" setup = [RetireIntoSetup] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # 3 joins the root 1 of the cluster {1, 2}, which divides on the normal centroid() .- c₀
     # of the cluster: the plane stage evaluates it again in the held round. The cluster
     # centroid is (17/3, 13/3) before the join and (6.5, 5) after it.
@@ -500,9 +500,9 @@ end
 @testitem "@remove sites => ref: invalid rules" setup = [
     RetireIntoSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # updates without a destination
-    @test_throws "sites => ref" Potts.remove(
+    @test_throws "sites => ref" PottsDynamics.remove(
         cells(1); when = true, writes = [1 => 2]
     )
     @potts_model RINotRef begin
@@ -512,7 +512,7 @@ end
         @remove cells(A) when = volume < 2, sites => p
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RINotRef(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RINotRef(; name = :e))
     @test_throws "reference of the" mtkcompile(RINotRef(; name = :e))
     @potts_model RIHop begin
         @kinds medium A
@@ -521,7 +521,7 @@ end
         @remove cells(A) when = volume < 2, sites => c1[c1]
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RIHop(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RIHop(; name = :e))
     @test_throws "reads another cell" mtkcompile(RIHop(; name = :e))
     # a draw in the destination: `_is_ref` accepts an `ifelse` with a reference branch
     @potts_model RIDraw begin
@@ -531,18 +531,18 @@ end
         @remove cells(A) when = volume < 2, sites => ifelse(rand() < 0.5, c1, 0)
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RIDraw(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RIDraw(; name = :e))
     @test_throws "draws a random number" mtkcompile(RIDraw(; name = :e))
     # `sites => …` twice, and a nonzero integer destination
-    (; cells, sites) = Potts.DSL
-    @test_throws ArgumentError Potts.remove(
+    (; cells, sites) = PottsDynamics.DSL
+    @test_throws ArgumentError PottsDynamics.remove(
         cells(1), sites => 0, sites => 0; when = true
     )
-    @test_throws "given twice" Potts.remove(
+    @test_throws "given twice" PottsDynamics.remove(
         cells(1), sites => 0, sites => 0; when = true
     )
-    @test_throws ArgumentError Potts.remove(cells(1), sites => 2; when = true)
-    @test_throws "got `sites => 2`" Potts.remove(cells(1), sites => 2; when = true)
+    @test_throws ArgumentError PottsDynamics.remove(cells(1), sites => 2; when = true)
+    @test_throws "got `sites => 2`" PottsDynamics.remove(cells(1), sites => 2; when = true)
     @potts_model RIOther begin
         @kinds medium A
         @variables begin
@@ -554,7 +554,7 @@ end
         @remove cells(A) when = volume < 2, sites => c1, x[c2] += 1.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RIOther(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RIOther(; name = :e))
     @test_throws "adds to the destination" mtkcompile(RIOther(; name = :e))
     @potts_model RITwice begin
         @kinds medium A
@@ -566,7 +566,7 @@ end
         @remove cells(A) when = volume < 2, sites => c1, x[c1] += 1.0, x[c1] -= 2.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RITwice(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RITwice(; name = :e))
     @test_throws "updated twice" mtkcompile(RITwice(; name = :e))
     @potts_model RIRefTarget begin
         @kinds medium A
@@ -578,7 +578,7 @@ end
         @remove cells(A) when = volume < 2, sites => c1, c2[c1] += 1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RIRefTarget(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RIRefTarget(; name = :e))
     @test_throws "not a reference" mtkcompile(RIRefTarget(; name = :e))
     # a compound write in `@transition`: refused when the macro expands
     err = try
@@ -606,14 +606,14 @@ end
         @remove cells(A) when = volume < 2, sites => c1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(RIPieces(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(RIPieces(; name = :e))
     @test_throws "pieces" mtkcompile(RIPieces(; name = :e))
 end
 
 @testitem "@remove sites => ref: warm MCSs allocate as with the medium; step! is \
     stable" setup = [RetireIntoSetup] tags = [:potts, :qa] begin
-    using Potts, JET
-    using Potts: CorePotts
+    using PottsDynamics, JET
+    using PottsDynamics: CorePotts
     @testset "$(nameof(typeof(alg))) ($T)" for alg in (
                 SequentialCPM(; proposal = Moore(1)),
                 CheckerboardCPM(; proposal = Moore(1)),
@@ -631,14 +631,14 @@ end
         # the other MCSs nothing; under `--check-bounds=yes` the lifecycle check of a
         # retirement to the medium allocates 48 bytes, on `main` too
         Base.JLOptions().check_bounds == 1 || @test bytes[[1, 2, 4]] == zeros(Int, 3)
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
     end
 end
 
 @testitem "@remove sites => ref on the device (Float32)" setup = [
     GpuSetup, RetireIntoSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     σ = ri_blocks(9)
     sol = solve(

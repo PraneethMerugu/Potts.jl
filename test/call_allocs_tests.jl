@@ -8,7 +8,7 @@
 # exactly that, so its minimum over a few calls is that.
 
 @testitem "call_allocated counts what @allocated counts" tags = [:potts, :qa] begin
-    using Potts, Test
+    using PottsDynamics, Test
     include(
         joinpath(@__DIR__, "..", "lib", "PottsModels", "test", "shared", "own_allocs.jl")
     )
@@ -25,8 +25,8 @@
     # in a function, so the integrator and the calls are locals, not globals of the item
     function measure()
         sys = CallAllocs(; name = :ca)
-        op = Potts.layout(
-            Potts.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]), sys
+        op = PottsDynamics.layout(
+            PottsDynamics.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]), sys
         )
         integ = init(
             PottsProblem(sys, op, (0, 1000); seed = 1), CheckerboardCPM();
@@ -74,10 +74,10 @@ end
     Threads.nthreads() >= 2 ||
         error("This testitem requires at least 2 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
-    using Potts, Test
-    using Potts: LatticeFields
+    using PottsDynamics, Test
+    using PottsDynamics: LatticeFields
     include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-    cpu = Potts.CorePotts.KernelAbstractions.CPU()
+    cpu = PottsDynamics.CorePotts.KernelAbstractions.CPU()
     # (a) a threaded host loop whose body allocates: n past the grain, so it runs in
     # chunks on the thread team's workers
     n = 4 * LatticeFields.Exec.HOST_GRAIN

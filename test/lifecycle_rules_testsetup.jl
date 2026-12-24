@@ -1,15 +1,15 @@
 # Models and helpers of test/lifecycle_rules_tests.jl: `@transition` and `@remove`
 
 @testsetup module LifecycleRulesSetup
-using Potts, Test
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System
 
-const _t = Potts.t
-Potts.ModelingToolkitBase.@variables lr_m(_t) = 0.0
-Potts.ModelingToolkitBase.@parameters lr_r = 0.25
+const _t = PottsDynamics.t
+PottsDynamics.ModelingToolkitBase.@variables lr_m(_t) = 0.0
+PottsDynamics.ModelingToolkitBase.@parameters lr_r = 0.25
 # a clock that gains `lr_r` per MCS
-@named lrclock = System([Potts.D(lr_m) ~ lr_r], _t)
+@named lrclock = System([PottsDynamics.D(lr_m) ~ lr_r], _t)
 
 """`n` square cells of 5 × 5 sites on a 24 × 24 lattice, cell `c` numbered `c`."""
 function lr_blocks(n)

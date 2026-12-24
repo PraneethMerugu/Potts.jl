@@ -1,4 +1,4 @@
-# Potts.jl
+# PottsDynamics.jl
 
 > **Development disclosure:** Substantial portions of this codebase, tests, and
 > documentation were developed with generative-AI assistance and remain subject to
@@ -11,7 +11,7 @@ Cellular Potts models written as equations, in the style of ModelingToolkit, and
 SciML-style problems, solvers and solutions, on the CPU or a GPU.
 
 ```julia
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 
 σ0, k0 = graner_glazier_state()                      # a 64-cell aggregate of two kinds
 gg = GranerGlazier(; name = :gg, lattice = size(σ0)) # Graner & Glazier (1992) cell sorting
@@ -27,7 +27,7 @@ This repository holds five Julia packages:
 
 | Package | Path | What it is |
 |---|---|---|
-| **Potts** | `/` | The modeling language: `@potts_model`, `PottsProblem`, layouts, components |
+| **PottsDynamics** | `/` | The modeling language: `@potts_model`, `PottsProblem`, layouts, components |
 | **CorePotts** | `lib/CorePotts` | The numerical layer: lattices, `SequentialCPM` and `CheckerboardCPM`, solutions, ensembles, callbacks, GPU kernels |
 | **PottsModels** | `lib/PottsModels` | Published models as ordinary `@potts_model` constructors, with reproductions |
 | **LatticePDE** | `lib/LatticePDE` | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice |
@@ -46,11 +46,11 @@ julia --project=.   # this folder's project, not the global environment
 
 ```julia
 using Pkg
-Pkg.add(["Potts", "PottsModels", "CairoMakie"])
+Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie"])
 Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on its own
 ```
 
-`Pkg.add` compiles the packages for several minutes before it returns. To work on Potts.jl
+`Pkg.add` compiles the packages for several minutes before it returns. To work on PottsDynamics.jl
 itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and

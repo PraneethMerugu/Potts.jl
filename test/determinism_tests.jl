@@ -4,8 +4,8 @@
 # D5 structural scan for objectid / hex-address / gensym / build-path leaks.
 
 @testsetup module DetSetup
-using Potts, PottsModels, Test
-using Potts: CorePotts
+using PottsDynamics, PottsModels, Test
+using PottsDynamics: CorePotts
 include(joinpath(@__DIR__, "shared", "props.jl"))
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
@@ -86,7 +86,7 @@ end
         # D2: fresh subprocess computes identical fingerprint and CPU run digest
         # runic: off
     d2_code = """
-    using Potts, PottsModels
+    using PottsDynamics, PottsModels
     s = graner_glazier_state()
     p = PottsProblem(GranerGlazier(; name = :gg), [ownership => s[1], kind => s[2]], (0, \
         3); seed = 5)
@@ -154,7 +154,7 @@ end
                 strip(
                     read(
                         `$(Base.julia_cmd()) --startup-file=no --project=$proj -e \
-                            $("using Potts\n" * defs * eval_tail)`,
+                            $("using PottsDynamics\n" * defs * eval_tail)`,
                         String
                     )
                 )
@@ -184,12 +184,12 @@ end
         # Canonical solver strings must be free of session/address/gensym/path leaks
         solvers = (
             ExplicitEuler(substeps = 2, lower_bound = 0.0),
-            Potts.RK4(; substeps = 4),
-            Potts.BackwardEuler(),
-            Potts.CrankNicolson(),
+            PottsDynamics.RK4(; substeps = 4),
+            PottsDynamics.BackwardEuler(),
+            PottsDynamics.CrankNicolson(),
         )
         for s in solvers
-            cs = Potts._canonical(s)
+            cs = PottsDynamics._canonical(s)
             @test !has_leak(cs)
         end
 
@@ -223,18 +223,18 @@ end
     end
 end
 
-# Potts' `__init__` does not draw from the caller's RNG. In a fresh process seeded first,
-# with Potts' own dependencies loaded (some of them spawn tasks at load, which Potts does
+# PottsDynamics' `__init__` does not draw from the caller's RNG. In a fresh process seeded first,
+# with PottsDynamics' own dependencies loaded (some of them spawn tasks at load, which PottsDynamics does
 # not control), the next number of the task's stream and of a task spawned afterwards are
-# the same with and without `using Potts`. Control on the code before this change:
+# the same with and without `using PottsDynamics`. Control on the code before this change:
 # `__init__` drew in a child task, which advanced the task-split state, so the spawned
 # task's number differed.
-@testitem "determinism: loading Potts leaves the seeded RNG streams unchanged" setup = [
+@testitem "determinism: loading PottsDynamics leaves the seeded RNG streams unchanged" setup = [
     DetSetup,
 ] tags = [:potts, :determinism, :subprocess] begin
-    @testset "determinism: loading Potts leaves the seeded RNG streams unchanged" begin
+    @testset "determinism: loading PottsDynamics leaves the seeded RNG streams unchanged" begin
         proj = @__DIR__
-        deps = joinpath(pkgdir(Potts), "Project.toml")
+        deps = joinpath(pkgdir(PottsDynamics), "Project.toml")
         function draws(load)
             script = tempname() * ".jl"
             write(
@@ -259,6 +259,6 @@ end
         end
         without = draws("")
         @test !isempty(without)
-        @test draws("using Potts") == without
+        @test draws("using PottsDynamics") == without
     end
 end

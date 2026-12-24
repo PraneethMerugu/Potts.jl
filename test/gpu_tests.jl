@@ -92,7 +92,7 @@
                     ), CheckerboardCPM(; proposal = Moore(1)); backend
                 )
                 cx = Array(sx.u[end].site.c)
-                @test sx.retcode == Potts.SciMLBase.ReturnCode.Success &&
+                @test sx.retcode == PottsDynamics.SciMLBase.ReturnCode.Success &&
                     all(isfinite, cx) && minimum(cx) >= 0 && maximum(cx) > 0
             end
         end
@@ -109,7 +109,7 @@
             ), CheckerboardCPM(; proposal = Moore(1)); backend
         )
         cq = Array(sq.u[end].site.c)
-        @test sq.retcode == Potts.SciMLBase.ReturnCode.Success && all(isfinite, cq) &&
+        @test sq.retcode == PottsDynamics.SciMLBase.ReturnCode.Success && all(isfinite, cq) &&
             minimum(cq) >= -1.0e-4 * maximum(cq) && maximum(cq) > 0
         σs = zeros(Int32, 60, 30)
         σs[5:10, 12:17] .= 1
@@ -167,7 +167,7 @@
             PottsProblem(
                 component_model(), [ownership => σo, kind => [:A, :B]], (0, 10);
                 T = Float32,
-                ode_solver = Potts.RK4(substeps = 2)
+                ode_solver = PottsDynamics.RK4(substeps = 2)
             );
             p = [:T => 1.0f-9]
         )
@@ -258,12 +258,12 @@
         # the observed-only integral has no column (D-120): computed from the saved state,
         # its hoisted fold included
         xo = last(
-            Potts._integrals(
+            PottsDynamics._integrals(
                 getfield(mtkcompile(HoistedRefresh(; name = :x)), :sys);
                 observed = true
             )
         )
-        @test !hasproperty(uf.cell, Potts._integral_name(xo))
+        @test !hasproperty(uf.cell, PottsDynamics._integral_name(xo))
         # at the MCS boundary
         @test Array(solf[:o][end]) ≈ perf(i -> wf[i] * mvf)
         # model-scope ODEs and a model component (single-item kernel)
@@ -275,7 +275,7 @@
             PottsProblem(
                 Systemic(; name = :s), [ownership => σs2, kind => [1, 1, 1]], (0, 10);
                 T = Float32,
-                ode_solver = Potts.RK4(substeps = 4)
+                ode_solver = PottsDynamics.RK4(substeps = 4)
             ),
             CheckerboardCPM(); backend
         ).u[end]
@@ -699,10 +699,10 @@ end
         sys = SolverTriple(; name = :t)
         v(n) = solver_var(sys, n)
         for kw in (
-                (; solvers = [v(:s) => Potts.RK4(), v(:h) => Potts.RK4()]),
+                (; solvers = [v(:s) => PottsDynamics.RK4(), v(:h) => PottsDynamics.RK4()]),
                 (;
                     solvers = [
-                        v(:s) => Potts.RK4(),
+                        v(:s) => PottsDynamics.RK4(),
                         v(:w) => Adaptive(Tsit5(); reltol = 1.0e-6),
                     ],
                 ),
@@ -766,7 +766,7 @@ end
             return remake(prob; f = g)
         end
         prob = device_problem(M.CELL => M.WALL, M.WALL => M.CELL)
-        @test Potts.CorePotts.frozen_kinds(prob.f.sys) == (M.WALL,)
+        @test PottsDynamics.CorePotts.frozen_kinds(prob.f.sys) == (M.WALL,)
         sol = solve(prob, CheckerboardCPM(); backend, saveat = 1)
         @test Symbol(sol.retcode) === :Success && sol.stats.lifecycle.transitions == 2
         @test sol.stats.refreshes == 1
@@ -975,8 +975,8 @@ end
     @test !weak.pass                      # negative control: a 4× weaker term
 end
 
-# D-409: PottsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so their
-# caches hold the code that `using Potts, PottsModels, AMDGPU` invalidates. With AMDGPU
+# D-409: PottsDynamicsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so their
+# caches hold the code that `using PottsDynamics, PottsModels, AMDGPU` invalidates. With AMDGPU
 # first in the extensions, the first model of such a session recompiled the symbolic
 # pipeline (construct, `mtkcompile`, `PottsProblem`). This item measures it in a fresh
 # process: 10.79 s on `main` `aeda02609`, before this order, and 0.07 s after (PR #334).
@@ -987,7 +987,7 @@ end
         @testset "device: the first model after AMDGPU recompiles little (ROCm, \
             D-409)" begin
             code = """
-            using Potts, PottsModels, AMDGPU
+            using PottsDynamics, PottsModels, AMDGPU
             σ, kinds = graner_glazier_state()
             Base.cumulative_compile_timing(true)
             r0 = last(Base.cumulative_compile_time_ns())

@@ -28,8 +28,8 @@ Boolean `connected(old; rule)` and the shell folds `pieces` and `distinct` are d
 the [Connectivity](@ref manual-connectivity) page, with a mapping from other frameworks.
 
 ```@example constraint
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Fragile begin
     @structural_parameters begin

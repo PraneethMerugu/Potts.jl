@@ -7,7 +7,7 @@
     :potts, :solvers,
 ] begin
     @testset "canonical solver strings: no collisions, no host details" begin
-        canon(x) = Potts._canonical(Adaptive(x))
+        canon(x) = PottsDynamics._canonical(Adaptive(x))
         @test canon(SolverFakeAlg(SolverTrivial, nothing, ())) !=
             canon(SolverFakeAlg(SolverLinear, nothing, ()))       # enums
         @test canon(SolverFakeAlg('a', nothing, ())) !=
@@ -26,9 +26,9 @@
             canon(SolverFakeAlg(nothing, nothing, d2))                   # no hash slots
         @test canon(SolverFakeAlg(nothing, nothing, d1)) !=
             canon(SolverFakeAlg(nothing, nothing, Dict(:a => 1, :b => 2, :c => 4)))
-        @test Potts._canonical(Adaptive(Tsit5(); reltol = 1.0e-6, abstol = 1.0e-8)) ==
+        @test PottsDynamics._canonical(Adaptive(Tsit5(); reltol = 1.0e-6, abstol = 1.0e-8)) ==
             # sorted kwargs
-            Potts._canonical(Adaptive(Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6))
+            PottsDynamics._canonical(Adaptive(Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6))
         # solvers that differ only in a closure's captures never share a phase
         sys = SolverPairYS(; name = :p)
         prob = PottsProblem(
@@ -39,7 +39,7 @@
                     Adaptive(Tsit5(step_limiter! = solver_limiter(5.0))),
             ]
         )
-        @test count(ph -> ph isa Potts._AdaptiveODE, prob.f.phases.after_mcs) == 2
+        @test count(ph -> ph isa PottsDynamics._AdaptiveODE, prob.f.phases.after_mcs) == 2
         # its own limiter
         @test solve(prob, SequentialCPM()).u[end].cell.s[1] == 5.0
     end
@@ -78,20 +78,20 @@ end
         end
         # the case the hash must ignore
         @test any(hasmacroline, exprs)
-        @test Potts._code_hash(exprs) == Potts._code_hash(map(moved, exprs))
-        @test Potts._code_hash(exprs) != Potts._code_hash(exprs[2:end])  # negative control
+        @test PottsDynamics._code_hash(exprs) == PottsDynamics._code_hash(map(moved, exprs))
+        @test PottsDynamics._code_hash(exprs) != PottsDynamics._code_hash(exprs[2:end])  # negative control
         # Symbolics' term order is build dependent: sums and products hash in a canonical
         # order
-        @test Potts._code_hash([:(f(x) = (+)(a, (*)(-1, b), c))]) ==
-            Potts._code_hash([:(f(x) = (+)(c, a, (*)(b, -1)))])
-        @test Potts._code_hash([:(f(x) = (-)(a, b))]) !=
-            Potts._code_hash([:(f(x) = (-)(b, a))])
+        @test PottsDynamics._code_hash([:(f(x) = (+)(a, (*)(-1, b), c))]) ==
+            PottsDynamics._code_hash([:(f(x) = (+)(c, a, (*)(b, -1)))])
+        @test PottsDynamics._code_hash([:(f(x) = (-)(a, b))]) !=
+            PottsDynamics._code_hash([:(f(x) = (-)(b, a))])
         # regrouping of nested sums/products is read flattened (Symbolics' grouping is
         # build-dependent)
-        @test Potts._code_hash(Any[:(x + (y + z))]) == Potts._code_hash(Any[:(y + (z + x))])
-        @test Potts._code_hash(Any[:(a * (b * c))]) == Potts._code_hash(Any[:((c * a) * b)])
+        @test PottsDynamics._code_hash(Any[:(x + (y + z))]) == PottsDynamics._code_hash(Any[:(y + (z + x))])
+        @test PottsDynamics._code_hash(Any[:(a * (b * c))]) == PottsDynamics._code_hash(Any[:((c * a) * b)])
         # nesting across operators kept
-        @test Potts._code_hash(Any[:(a * (b + c))]) != Potts._code_hash(Any[:(a * b + c)])
+        @test PottsDynamics._code_hash(Any[:(a * (b + c))]) != PottsDynamics._code_hash(Any[:(a * b + c)])
     end
 end
 
@@ -107,7 +107,7 @@ end
         whole = PottsProblem(sys, solver_op(), (0, 2); ode_solver = A())
         split = PottsProblem(sys, solver_op(), (0, 2); solvers = [:y => A(), :s => A()])
         @test split.f.fingerprint == whole.f.fingerprint
-        @test count(ph -> ph isa Potts._AdaptiveODE, split.f.phases.after_mcs) == 1
+        @test count(ph -> ph isa PottsDynamics._AdaptiveODE, split.f.phases.after_mcs) == 1
         @test keys(split.u0.cell) == keys(whole.u0.cell)
         @test solve(split, SequentialCPM()).u[end].cell.s ==
             solve(whole, SequentialCPM()).u[end].cell.s
@@ -123,25 +123,25 @@ end
     @testset "the structural seed is a canonical string" begin
         gg = graner_state()
         sys = mtkcompile(GranerGlazier(; name = :gg))
-        seed = Potts._fingerprint_seed(getfield(sys, :sys), Float64)
+        seed = PottsDynamics._fingerprint_seed(getfield(sys, :sys), Float64)
         @test seed isa String && occursin("T=Float64", seed) && occursin("Moore", seed)
         @test !occursin("0x", seed)                                       # no addresses
         p64 = PottsProblem(sys, [ownership => gg[1], kind => gg[2]], (0, 1))
         p32 = PottsProblem(sys, [ownership => gg[1], kind => gg[2]], (0, 1); T = Float32)
         @test p64.f.fingerprint != p32.f.fingerprint
-        @test Potts._fingerprint_seed(
+        @test PottsDynamics._fingerprint_seed(
             getfield(mtkcompile(SolverPairYS(; name = :p)), :sys),
             Float64
         ) !=
             seed
-        @test Potts._fingerprint_seed(
+        @test PottsDynamics._fingerprint_seed(
             getfield(
                 mtkcompile(OpenVTGrowingMonolayer(; name = :o, lattice = (24, 24))),
                 :sys
             ),
             Float64
         ) !=
-            Potts._fingerprint_seed(
+            PottsDynamics._fingerprint_seed(
             getfield(
                 mtkcompile(OpenVTGrowingMonolayer(; name = :o, lattice = (30, 30))),
                 :sys
@@ -240,7 +240,7 @@ end
                         "alias on lattice"
                     end,
                 ],
-                () -> Potts.CorePotts.relation(VonNeumann(1), Potts.CorePotts.Lattice(dims))
+                () -> PottsDynamics.CorePotts.relation(VonNeumann(1), PottsDynamics.CorePotts.Lattice(dims))
             )
             p = PottsProblem(thin_model(dims, line, nbhd), op, (0, 3); seed = 1)
             @test Symbol(solve(p, SequentialCPM()).retcode) === :Success
@@ -264,9 +264,9 @@ end
     :potts, :solvers,
 ] begin
     @testset "canonical solver-spec properties and repr round-trips" begin
-        LFP = Potts.LatticeFields.Problems
-        LFS = Potts.LatticeFields.Solvers
-        LP = Potts.LatticePDE
+        LFP = PottsDynamics.LatticeFields.Problems
+        LFS = PottsDynamics.LatticeFields.Solvers
+        LP = PottsDynamics.LatticePDE
 
         # Canonical solver-spec generator: omitted defaults == explicit defaults, keyword
         # order invariance and sensitivity to every semantic knob.
@@ -324,21 +324,21 @@ end
                     Adaptive(Tsit5(); reltol = 1.0e-5, abstol = 1.0e-8),
                 ),
             )
-            @test Potts._canonical(a) == Potts._canonical(b)
-            @test Potts._canonical(a) != Potts._canonical(diff)
+            @test PottsDynamics._canonical(a) == PottsDynamics._canonical(b)
+            @test PottsDynamics._canonical(a) != PottsDynamics._canonical(diff)
         end
 
         # `repr` round-trip: `eval(Meta.parse(repr(x))) == x`
         rt_mod = Module(:ReprRoundTrip)
         Core.eval(
             rt_mod, quote
-                using Potts
-                const CorePotts = Potts.CorePotts
-                const LatticeFields = Potts.LatticeFields
-                using Potts.LatticeFields.Problems: ExplicitEuler, ExplicitMap,
+                using PottsDynamics
+                const CorePotts = PottsDynamics.CorePotts
+                const LatticeFields = PottsDynamics.LatticeFields
+                using PottsDynamics.LatticeFields.Problems: ExplicitEuler, ExplicitMap,
                     LatticeNewton, BackwardEuler,
                     CrankNicolson, BDF2, QuasiSteady
-                using Potts.LatticeFields.Solvers: LatticePCG, LatticeMultigrid, VCycle
+                using PottsDynamics.LatticeFields.Solvers: LatticePCG, LatticeMultigrid, VCycle
             end
         )
         roundtrip(x) = Core.eval(rt_mod, Meta.parse(repr(x)))
@@ -359,8 +359,8 @@ end
                 CrankNicolson(; substeps = 2),
                 BDF2(),
                 QuasiSteady(; init = :steady),
-                Potts.RK4(),
-                Potts.RK4(; substeps = 3),
+                PottsDynamics.RK4(),
+                PottsDynamics.RK4(; substeps = 3),
                 LFS.VCycle(2, 2),
                 SequentialCPM(),
                 CheckerboardCPM(; parts = 2),

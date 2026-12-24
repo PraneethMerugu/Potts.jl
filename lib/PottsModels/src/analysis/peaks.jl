@@ -475,7 +475,7 @@ See also [`find_peaks`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function merge_peaks(peaks, gap)
     out = Int[]

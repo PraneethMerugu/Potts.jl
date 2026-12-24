@@ -689,7 +689,7 @@ end
     end
 end
 
-# The one operator allowlist (`lowers_call`, which Potts `@equations`
+# The one operator allowlist (`lowers_call`, which PottsDynamics `@equations`
 # asks too), and `Advect` with a velocity written as a vector of terms (`[ux, 0.0]`), equal
 # to the same velocity given as an array input. Base (c2583722): no `lowers_call`; the
 # vector velocity refused ("`Advect` takes the velocity array field").

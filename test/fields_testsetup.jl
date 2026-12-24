@@ -2,14 +2,14 @@
 # helpers/FdPDE.
 
 @testsetup module FieldsSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 using PottsModels: MerksVasculogenesis, Merks2006, Merks2008
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 using StableRNGs: StableRNG
 using ForwardDiff: ForwardDiff
-using Potts.LatticePDE: DivKGrad
+using PottsDynamics.LatticePDE: DivKGrad
 
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
@@ -204,7 +204,7 @@ function fdvar(
         sys,
         n
     )
-    return only(filter(x -> string(x) in (n, n * "(t)"), Potts.declared_variables(sys)))
+    return only(filter(x -> string(x) in (n, n * "(t)"), PottsDynamics.declared_variables(sys)))
 end
 function fdargerr(f)
     return try
@@ -259,7 +259,7 @@ function fd_oldpath(c0, lat, D, n; h = 1.0, bc = nothing, lower = nothing)
 end
 
 struct FdNotANumber <: Real end
-struct FdFakeDevice <: Potts.KernelAbstractions.Backend end
+struct FdFakeDevice <: PottsDynamics.KernelAbstractions.Backend end
 
 @potts_model FdPeriodic begin
     @kinds medium A

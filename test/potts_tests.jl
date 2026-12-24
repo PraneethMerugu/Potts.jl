@@ -1,14 +1,14 @@
-@testitem "Potts re-exports CorePotts" tags = [:potts] begin
-    using Potts
-    @testset "Potts re-exports CorePotts" begin
-        @test isdefined(Potts, :PottsProblem)
-        @test Potts.PottsProblem === Potts.CorePotts.PottsProblem
+@testitem "PottsDynamics re-exports CorePotts" tags = [:potts] begin
+    using PottsDynamics
+    @testset "PottsDynamics re-exports CorePotts" begin
+        @test isdefined(PottsDynamics, :PottsProblem)
+        @test PottsDynamics.PottsProblem === PottsDynamics.CorePotts.PottsProblem
     end
 end
 
 @testsetup module PottsInterfaceSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 @potts_model ScimlConforming begin
     @kinds medium A
@@ -40,8 +40,8 @@ end
 @testitem "PottsProblem SciML interface conformance" setup = [PottsInterfaceSetup] tags = [
     :potts,
 ] begin
-    SS = Potts.SciMLStructures
-    SII = Potts.SymbolicIndexingInterface
+    SS = PottsDynamics.SciMLStructures
+    SII = PottsDynamics.SymbolicIndexingInterface
     @testset "PottsProblem SciML interface conformance" begin
         prob = PottsProblem(ScimlConforming(; name = :sc), sciml_op(), (0, 6); seed = 11)
         for alg in (SequentialCPM(), CheckerboardCPM())
@@ -93,18 +93,18 @@ end
 
         cb_term = DiscreteCallback((u, t, integ) -> t == 3, terminate!)
         sol_term = solve(prob, SequentialCPM(); callback = cb_term)
-        @test sol_term.retcode == Potts.SciMLBase.ReturnCode.Terminated &&
+        @test sol_term.retcode == PottsDynamics.SciMLBase.ReturnCode.Terminated &&
             sol_term.t[end] == 3
 
         cb_never = DiscreteCallback((u, t, integ) -> false, integ -> error("must not fire"))
         @test solve(prob, SequentialCPM(); callback = cb_never).retcode ==
-            Potts.SciMLBase.ReturnCode.Success
+            PottsDynamics.SciMLBase.ReturnCode.Success
     end
 end
 
 @testsetup module BoundaryRefusalSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 @potts_model VecParamModel begin
     @kinds medium A
@@ -176,7 +176,7 @@ end
             [ownership => σ, kind => [:A], :d => [1.0, 2.0, 3.0]], (0, 1)
         )
 
-        @test_throws ArgumentError Potts.lattice_spec(
+        @test_throws ArgumentError PottsDynamics.lattice_spec(
             (8, 8); geometry = Hexagonal(), spacing = (
                 1.0, 2.0,
             )
@@ -187,20 +187,20 @@ end
                 ownership => σ, kind => [:A],
             ], (0, 1)
         )
-        @test_throws ArgumentError Potts.observe(cyc_prob, :oa)
+        @test_throws ArgumentError PottsDynamics.observe(cyc_prob, :oa)
 
         @test_throws ArgumentError NoLatModel(; name = :nl)
         @test_throws ArgumentError NoSweepModel(; name = :ns)
 
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             BadEnergyCase(;
                 name = :bc, kind_case = :cluster_gather
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             BadEnergyCase(; name = :bs, kind_case = :site_gather)
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             BadEnergyCase(; name = :bm, kind_case = :cell_medium)
         )
     end

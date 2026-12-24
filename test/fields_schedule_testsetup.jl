@@ -1,8 +1,8 @@
 @testsetup module FieldsScheduleSetup
-using Potts, Test
+using PottsDynamics, Test
 
 module FsSchedPDE
-    using Potts
+    using PottsDynamics
     include(joinpath(@__DIR__, "shared", "field_pde.jl"))
     using .FieldPDE
     @variables c(..) kA(..)::Bool [input = true]
@@ -32,13 +32,13 @@ module FsSchedPDE
 end
 
 const FD_THREADS_RUN = raw"""
-using Potts
-using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-using Potts.LatticePDE: laplacian, lattice_domain
+using PottsDynamics
+using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+using PottsDynamics.LatticePDE: laplacian, lattice_domain
 @parameters x y Dc = 0.2
 @variables c(..)
-const FD_BIG = PDESystem([Differential(Potts.t)(c(Potts.t, x, y)) ~ Dc * laplacian(c(Potts.t, x, y))], [c(0, x, y) ~ 0.0],
-    lattice_domain(Potts.t, (x, y), (120, 100)), [Potts.t, x, y], [c(Potts.t, x, y)], [Dc]; name = :fields)
+const FD_BIG = PDESystem([Differential(PottsDynamics.t)(c(PottsDynamics.t, x, y)) ~ Dc * laplacian(c(PottsDynamics.t, x, y))], [c(0, x, y) ~ 0.0],
+    lattice_domain(PottsDynamics.t, (x, y), (120, 100)), [PottsDynamics.t, x, y], [c(PottsDynamics.t, x, y)], [Dc]; name = :fields)
 @potts_model FdBig begin
     @kinds medium A
     @lattice Lattice((120, 100); boundary = Closed())

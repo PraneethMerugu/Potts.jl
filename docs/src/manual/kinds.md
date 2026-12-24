@@ -96,7 +96,7 @@ An empty class, a kind listed twice (also through a nested class), a member that
 kind or an earlier class, and a class named like another declaration are errors when the
 model is built. A model extending another (`@extend endothelial = base = Base()`) can use the
 base's classes; it may restate a base class with the same members in the same order, but not otherwise.
-Classes are stored on the model as [`Potts.KindClass`](@ref) values.
+Classes are stored on the model as [`PottsDynamics.KindClass`](@ref) values.
 
 ## Frozen kinds
 
@@ -104,8 +104,8 @@ A kind marked `[frozen]` never moves: its sites never change owner and never cop
 neighbors. Use it for walls, obstacles and substrates. The medium cannot be frozen.
 
 ```@example kinds
-using Potts, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 
 @potts_model Obstacles begin

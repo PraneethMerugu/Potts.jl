@@ -9,7 +9,7 @@ include(joinpath(@__DIR__, "runner", "PottsTestRunner.jl"))
 
 const ROOT = dirname(@__DIR__)
 const TESTDIRS = Dict(
-    "Potts" => joinpath(ROOT, "test"),
+    "PottsDynamics" => joinpath(ROOT, "test"),
     (
         p => joinpath(ROOT, "lib", p, "test") for p in
             ("CorePotts", "LatticeFields", "LatticePDE", "PottsModels")
@@ -190,7 +190,7 @@ end
     @test occursin("core", lib) && occursin("qa", lib)
     @test !occursin("<Package>_<group>", lib)
     # the root also takes <Package>_<group>
-    root = unknown("Potts")
+    root = unknown("PottsDynamics")
     @test occursin("<Package>_<group>", root) && occursin("CorePotts", root)
 end
 
@@ -204,7 +204,7 @@ end
         @test PottsTestRunner.is_qa_group(t.groups["qa"])
     end
     # the root's All runs the packages, which drop their own qa groups
-    root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    root = PottsTestRunner.load_groups(TESTDIRS["PottsDynamics"])
     @test PottsTestRunner.all_groups(root, false) == root.settings["all"]
 end
 
@@ -214,20 +214,20 @@ end
     selected = PottsTestRunner.selected
     core = PottsTestRunner.load_groups(TESTDIRS["CorePotts"])
     models = PottsTestRunner.load_groups(TESTDIRS["PottsModels"])
-    root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    root = PottsTestRunner.load_groups(TESTDIRS["PottsDynamics"])
     for (t, item) in ((core, [:corepotts, :qa]), (models, [:pottsmodels, :qa]))
         @test selected([t.groups["qa"]], item; qa = false)
         @test selected([t.groups["qa"]], item; qa = true)
     end
     # a group that does not name qa skips its :qa items when qa is false
-    @test !selected([root.groups["Potts"]], [:potts, :qa]; qa = false)
-    @test selected([root.groups["Potts"]], [:potts, :qa]; qa = true)
-    @test selected([root.groups["Potts"]], [:potts, :units]; qa = false)
+    @test !selected([root.groups["PottsDynamics"]], [:potts, :qa]; qa = false)
+    @test selected([root.groups["PottsDynamics"]], [:potts, :qa]; qa = true)
+    @test selected([root.groups["PottsDynamics"]], [:potts, :units]; qa = false)
     # the :makie items run in the Makie group only, whatever other tags they have
     makie = root.groups["Makie"]
     for tags in ([:makie], [:potts, :makie], [:potts, :makie, :qa])
         @test selected([makie], tags)
-        for g in ("Potts", "Potts_core", "Potts_fields", "Potts_symbolic", "Potts_qa")
+        for g in ("PottsDynamics", "PottsDynamics_core", "PottsDynamics_fields", "PottsDynamics_symbolic", "PottsDynamics_qa")
             @test !selected([root.groups[g]], tags)
         end
     end
@@ -435,7 +435,7 @@ end
     # the selector syntax is gone (D-254): a group comes from Kaimon's profile, so an old
     # pattern cannot match no item and pass
     withenv("POTTS_TEST_NAME" => nothing, "GROUP" => nothing) do
-        for arg in ("group=gpu,rocm::lockless", "group=Potts_qa", " group=qa")
+        for arg in ("group=gpu,rocm::lockless", "group=PottsDynamics_qa", " group=qa")
             msg = argument_error(() -> PottsTestRunner.name_pattern([arg]))
             @test occursin("use `profile=`", msg)
             @test occursin(
@@ -452,7 +452,7 @@ end
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin
     check = PottsTestRunner.check_kaimon_rule
-    root = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    root = PottsTestRunner.load_groups(TESTDIRS["PottsDynamics"])
     models = PottsTestRunner.load_groups(TESTDIRS["PottsModels"])
     heavy = (
         (root, "GPU"), (root, "GPU_corepde"), (root, "GPU_potts"), (root, "PottsModels"),
@@ -464,11 +464,11 @@ end
             @test occursin("GROUP=$g", msg) && occursin("profile = \"Gate\"", msg)
             @test check(t, g, r"lockless") === nothing          # with a pattern it runs
         end
-        @test check(root, "Potts_core", nothing) === nothing    # not a heavy group
+        @test check(root, "PottsDynamics_core", nothing) === nothing    # not a heavy group
         @test check(root, "Gate", nothing) === nothing
         # the entry point of runtests.jl refuses before anything runs
         withenv("GROUP" => "GPU", "POTTS_TEST_NAME" => nothing) do
-            run() = PottsTestRunner.run_tests(TESTDIRS["Potts"], String[])
+            run() = PottsTestRunner.run_tests(TESTDIRS["PottsDynamics"], String[])
             msg = argument_error(run)
             @test occursin("profile = \"Gate\"", msg)
         end
@@ -499,14 +499,14 @@ end
         @test all(p -> p.second["env"]["GROUP"] == p.first, profiles)
     end
     test_table(pkg) = TOML.parse(PottsTestRunner.kaimon_toml(TESTDIRS[pkg]))["test"]
-    @test test_table("Potts")["env"]["GROUP"] == "Potts_core"
+    @test test_table("PottsDynamics")["env"]["GROUP"] == "PottsDynamics_core"
     for pkg in ("CorePotts", "LatticePDE", "PottsModels")
         @test test_table(pkg)["env"]["GROUP"] == "core"
     end
     @test !haskey(test_table("LatticeFields"), "env")            # it has no core group
-    root = test_table("Potts")["profiles"]
+    root = test_table("PottsDynamics")["profiles"]
     @test root["Multithreaded"]["threads"] == "4"                # min_threads
-    @test !haskey(root["Potts"], "threads")
+    @test !haskey(root["PottsDynamics"], "threads")
     @test haskey(root, "Gate")
     # no device variable: a device group finds the platform's device itself
     @test !any(p -> haskey(p["env"], "POTTS_GPU"), values(root))
@@ -515,16 +515,16 @@ end
 @testitem "test runner: the gate table loads and its errors throw" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin
-    t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    t = PottsTestRunner.load_groups(TESTDIRS["PottsDynamics"])
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     models = ["PottsModels-$k-of-3" for k in 1:3]
     tail = ["LatticeFields", "Makie", "Multithreaded"]
     # longest first: a free core set takes the next lane, so the short ones fill the tail
     @test [l.name for l in lanes] == [
-        "GPU-CorePDE", "Potts", "GPU-Potts", "LatticePDE", "CorePotts", models..., tail...,
+        "GPU-CorePDE", "PottsDynamics", "GPU-Potts", "LatticePDE", "CorePotts", models..., tail...,
     ]
     @test [l.set for l in lanes] == [
-        "GPU", "Potts", "GPU", "Libs", "Libs", "PottsModels", "PottsModels", "PottsModels",
+        "GPU", "PottsDynamics", "GPU", "Libs", "Libs", "PottsModels", "PottsModels", "PottsModels",
         "Libs", "Libs", "Libs",
     ]
     # one group per lane: each library group gets its own lane and process
@@ -547,7 +547,7 @@ end
     @test sort(lane_leaves) == sort(leaves("GPU"))
     @test allunique(lane_leaves)
     @test Set(leaves("GPU")) ==
-        Set(["LatticeFields_gpu", "LatticePDE_gpu", "CorePotts_gpu", "Potts_gpu"])
+        Set(["LatticeFields_gpu", "LatticePDE_gpu", "CorePotts_gpu", "PottsDynamics_gpu"])
     # the halves run as GROUP=GPU does: on the device, without the :qa items
     for g in gpu_lanes
         @test t.groups[g]["device"] == true && t.groups[g]["qa"] == false
@@ -556,7 +556,7 @@ end
     # the two suites that write a device IR scan run in lanes of the check set, apart
     @test gate["rocm_check"] == t.groups["GPU"]["rocm_check"] == "device_coverage.jl"
     @test gate["rocm_check_set"] == "GPU"
-    scans = ("CorePotts_gpu", "Potts_gpu")
+    scans = ("CorePotts_gpu", "PottsDynamics_gpu")
     @test [count(l -> s in reduce(vcat, leaves.(l.groups)), lanes) for s in scans] == [1, 1]
     lane_of(s) = only(l for l in lanes if s in reduce(vcat, leaves.(l.groups)))
     @test all(s -> lane_of(s).set == gate["rocm_check_set"], scans)
@@ -614,19 +614,19 @@ end
 @testitem "test runner: the gate's pattern selects lanes by their set" setup = [
     TestRunnerSetup,
 ] tags = [:potts, :test_runner] begin
-    t = PottsTestRunner.load_groups(TESTDIRS["Potts"])
+    t = PottsTestRunner.load_groups(TESTDIRS["PottsDynamics"])
     lanes = PottsTestRunner.gate_lanes(t, "Gate")
     pick(p) = [l.name for l in PottsTestRunner.select_lanes(lanes, p)]
     models = ["PottsModels-$k-of-3" for k in 1:3]
     tail = ["LatticeFields", "Makie", "Multithreaded"]
     libs = ["LatticePDE", "CorePotts", tail...]
-    @test pick(nothing) == ["Potts", "LatticePDE", "CorePotts", models..., tail...]
+    @test pick(nothing) == ["PottsDynamics", "LatticePDE", "CorePotts", models..., tail...]
     @test pick(r"GPU") == ["GPU-CorePDE", "GPU-Potts"]
-    @test pick(r"Potts|Libs") == ["Potts", libs...]  # a full match: no shards
+    @test pick(r"PottsDynamics|Libs") == ["PottsDynamics", libs...]  # a full match: no shards
     @test pick(r"Libs") == libs
     @test pick(r"PottsModels") == models
     @test pick(r"gpu"i) == ["GPU-CorePDE", "GPU-Potts"]
-    @test pick(r"GPU|Potts|Libs|PottsModels") == [l.name for l in lanes]
+    @test pick(r"GPU|PottsDynamics|Libs|PottsModels") == [l.name for l in lanes]
     msg = argument_error(() -> pick(r"Pott"))
     @test occursin("no lane", msg) && occursin("PottsModels", msg)
 end

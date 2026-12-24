@@ -103,9 +103,9 @@ then the fields over a quarter of the MCS, four times.
   at most one repeat. `SequentialCPM(; skip_interior = true)` cannot split a sweep.
 
 ```@example sweep
-using Potts
-using Potts.Layouts
-using Potts.Fields
+using PottsDynamics
+using PottsDynamics.Layouts
+using PottsDynamics.Fields
 
 @variables c(..) = 0.0 incell(..)::Bool [input = true]
 C = c(t, x, y)
@@ -149,13 +149,13 @@ algorithm choice, `SequentialCPM(; acceptance = MetropolisHastings())`, and
   (with an offset, ``\Delta H < \varepsilon`` and half of ``\Delta H = \varepsilon``).
 - Barker's acceptance is smooth in ``\Delta H``, which matters for gradient-based methods
   through the stochastic dynamics (e.g. StochasticAD.jl). This is a research direction, not a
-  feature of Potts.jl.
+  feature of PottsDynamics.jl.
 
 The `acceptance` keyword of the algorithm overrides the model's law, so one problem runs
 under both:
 
 ```@example sweep
-using Potts
+using PottsDynamics
 
 @potts_model Sorting begin
     @kinds medium dark light

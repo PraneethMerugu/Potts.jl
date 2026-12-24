@@ -30,7 +30,7 @@
 # The lid cuts the top layer of the ball. The volumes then relax to their targets. The
 # run is 6000 MCS long, and the F-actin field takes one explicit Euler step per MCS.
 
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using PottsModels.Analysis: unwrap_track
 using CairoMakie
 

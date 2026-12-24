@@ -8,8 +8,8 @@ scope explicit; otherwise it follows from the expression (a cell expression give
 per cell, a fold over cells one number).
 
 ```@example observables
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Census begin
     @kinds medium dark light
@@ -44,7 +44,7 @@ parameters. `observe(prob, x)` evaluates a quantity on the initial state, and
 ## Energy
 
 `total_energy(prob, u)` is ``H`` of a state `u` (by default the initial state). It is a
-useful summary of relaxation, and a check of a model: Potts derives ``\Delta H`` from the
+useful summary of relaxation, and a check of a model: PottsDynamics derives ``\Delta H`` from the
 same terms, and the test suite verifies that they agree.
 
 ```@example observables

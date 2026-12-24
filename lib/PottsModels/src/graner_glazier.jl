@@ -40,7 +40,7 @@ Differences from the paper (Glazier & Graner 1993):
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> GranerGlazier(; name = :sorting, T = 20.0) isa PottsSystem
 true
@@ -172,7 +172,7 @@ at 1, 10 and 100 paper MCS (6 seeds; measured, see "Paper-size Graner–Glazier 
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 σ, kinds = graner_glazier_aggregate(1000; seed = 1)
 sys = GranerGlazier(; name = :sorting, lattice = size(σ))
 prob = PottsProblem(sys, [ownership => σ, kind => kinds], (0, 1000); seed = 1)

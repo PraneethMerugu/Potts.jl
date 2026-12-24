@@ -6,8 +6,8 @@
 # printed, on closed and periodic lattices, permeable and impermeable.
 
 @testsetup module NeighborWritesSetup
-using Potts, Test, StableRNGs
-using Potts: CorePotts
+using PottsDynamics, Test, StableRNGs
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 const NW_PERIODIC = :(Lattice((24, 24); boundary = Periodic(), neighborhood = Moore(1)))
@@ -32,7 +32,7 @@ function nw_system(
         energy = :(cells(A) => 2.0 * (volume - 12)^2)
     )
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     return mtkcompile(
         Core.eval(
             m, quote
@@ -164,7 +164,7 @@ end
 
 function nw_eq6_system(; lattice, D, impermeable)
     m = Module()
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     rhs = if impermeable
         :(
             ifelse(
@@ -202,7 +202,7 @@ end
 ] begin
     @testset "neighbor writes: syntax, updates and footprint" begin
         sys = nw_system(nw_shift())
-        us = Potts.updates(sys)
+        us = PottsDynamics.updates(sys)
         @test length(us) == 2
         @test all(u -> u.phase === :on_copy && u.scope === :site, us)
         @test occursin("gather", string(us[1].eq.lhs))
@@ -214,7 +214,7 @@ end
         # site `n` reads 2 + 1 from the target
         far = nw_system(:((cue[n] ~ 1.0 for n in VonNeumann(2)(target))))
         farprob = PottsProblem(far, nw_state(StableRNG(1)), (0, 1))
-        # the lhs `x[gather(n, target, …)]` is itself a read over `R`, so a Potts footprint
+        # the lhs `x[gather(n, target, …)]` is itself a read over `R`, so a PottsDynamics footprint
         # already has read ≥ write; `CorePotts.reach` (a written site counts as read) is
         # defense in depth here and the safeguard for a hand-written `CorePotts.Footprint`
         # (lib/CorePotts/test/neighbor_writes_tests.jl). A spacing of 2 + 2 keeps two work
@@ -368,7 +368,7 @@ end
         refused(ex; kw...) = nw_error(() -> nw_system(ex; kw...))
         # one identifying token per refusal (D-292)
         function says(e, word)
-            return e isa Union{ArgumentError, Potts.PottsCompileError} &&
+            return e isa Union{ArgumentError, PottsDynamics.PottsCompileError} &&
                 occursin(word, sprint(showerror, e))
         end
         # a cell variable
@@ -458,7 +458,7 @@ end
                 O2[target] ~ 0.0
             end
         )
-        @test sys isa Potts.CompiledPottsSystem
+        @test sys isa PottsDynamics.CompiledPottsSystem
     end
 end
 
@@ -476,7 +476,7 @@ end
         prob = PottsProblem(nw_system(nw_shift()), nw_state(StableRNG(4)), (0, 100); T)
         integ = init(prob, alg; save_start = false, save_end = false, save_everystep = false)
         @test minimum(warm(integ) for _ in 1:5) == 0
-        @test_opt target_modules = (CorePotts, Potts) step!(integ)
+        @test_opt target_modules = (CorePotts, PottsDynamics) step!(integ)
     end
 end
 
@@ -659,7 +659,7 @@ end
     refused(cond) = nw_error(
         () -> nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if $cond)))
     )
-    says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
+    says(e, word) = e isa PottsDynamics.PottsCompileError && occursin(word, sprint(showerror, e))
     # `centroid(c, k)`: in copy scope only in drives (D-330)
     @test says(
         refused(:(centroid(owner[n], 1) > 4.0)),
@@ -669,7 +669,7 @@ end
     @test says(refused(:(displacement(new, 3) > 0)), "is not an axis of the 2D")
     # control: a filter that reads a valid axis compiles
     valid = :((cue[n] ~ 1.0 for n in Moore(1)(target) if displacement(new, 2) > 0))
-    @test nw_system(valid) isa Potts.CompiledPottsSystem
+    @test nw_system(valid) isa PottsDynamics.CompiledPottsSystem
     # `connected(…; rule = Global())` searches the whole cell, and the commit may run in
     # parallel (checkerboard): refused when the model is built, in a filter as in a right
     # side
@@ -686,7 +686,7 @@ end
     loc = nw_system(
         :((cue[n] ~ 1.0 for n in Moore(1)(target) if connected(old; rule = Local())))
     )
-    @test loc isa Potts.CompiledPottsSystem
+    @test loc isa PottsDynamics.CompiledPottsSystem
     sol = solve(PottsProblem(loc, nw_state(StableRNG(2)), (0, 2)), SequentialCPM())
     @test sum(sol.u[end].site.cue) > 0
 end
@@ -720,7 +720,7 @@ end
     NeighborWritesSetup,
 ] tags = [:potts, :neighbor_writes] begin
     refused(i) = nw_error(() -> nw_system(:(tag[ifelse($i, new, old)] ~ tag[new] + 1.0)))
-    says(e, word) = e isa Potts.PottsCompileError && occursin(word, sprint(showerror, e))
+    says(e, word) = e isa PottsDynamics.PottsCompileError && occursin(word, sprint(showerror, e))
     # a contact-table read: exact between sweeps only
     @test says(
         refused(:(count(true for c in neighbors(new)) > 0)),
@@ -744,5 +744,5 @@ end
     @test says(refused(:(connected(old; rule = Global()))), "rule = Global()")
     # control: a moment read in the index compiles (#197)
     valid = :(tag[ifelse(eccentricity[new] > 0.5, new, old)] ~ tag[new] + 1.0)
-    @test nw_system(valid) isa Potts.CompiledPottsSystem
+    @test nw_system(valid) isa PottsDynamics.CompiledPottsSystem
 end

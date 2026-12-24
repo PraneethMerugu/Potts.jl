@@ -6,10 +6,10 @@
 # names of CorePotts and LatticeFields, whether or not Makie is loaded.
 
 @testsetup module NamesSetup
-using Potts, CorePotts, PottsModels
+using PottsDynamics, CorePotts, PottsModels
 include(joinpath(@__DIR__, "shared", "names_checks.jl"))
-const LF = Potts.LatticeFields
-const LP = Potts.LatticePDE
+const LF = PottsDynamics.LatticeFields
+const LP = PottsDynamics.LatticePDE
 const LF_MODULES = (LF, LF.IR, LF.Compile, LF.Schedule, LF.Exec, LF.Solvers, LF.Problems)
 end
 
@@ -71,7 +71,7 @@ end
 @testitem "field libraries: the renamed names are gone" setup = [NamesSetup] tags = [
     :potts, :names,
 ] begin
-    using .NamesSetup: LF, LP, Potts
+    using .NamesSetup: LF, LP, PottsDynamics
     @testset "field libraries: the renamed names are gone" begin
         removed = (
             LF.Problems => (:FieldAlgorithm, :ImplicitAlgorithm, :PolicyTexts, :LatticeMG),
@@ -81,7 +81,7 @@ end
                 :at, :at2, :AdvectionScheme, :jacobian_sparsity,
                 :LatticeMG, :PottsEntity, :get_potts_entity, :Multigrid,
             ),
-            Potts => (:at, :at2, :Multigrid),
+            PottsDynamics => (:at, :at2, :Multigrid),
         )
         for (mod, ns) in removed, n in ns
             @test !isdefined(mod, n) || (println(mod, ".", n, " is still defined"); false)
@@ -96,9 +96,9 @@ end
         @test LF.Solvers.VCycle(2, 2) isa LF.Solvers.VCycle &&
             LP.LatticeMultigrid === LF.Problems.LatticeMultigrid
         @test LP.field_jacobian_sparsity === LF.Problems.field_jacobian_sparsity
-        @test Base.ispublic(Potts, :PottsEntity) && !Base.isexported(Potts, :PottsEntity)
-        @test Base.ispublic(Potts, :get_potts_entity) &&
-            !Base.isexported(Potts, :get_potts_entity)
+        @test Base.ispublic(PottsDynamics, :PottsEntity) && !Base.isexported(PottsDynamics, :PottsEntity)
+        @test Base.ispublic(PottsDynamics, :get_potts_entity) &&
+            !Base.isexported(PottsDynamics, :get_potts_entity)
     end
 end
 
@@ -122,9 +122,9 @@ end
 @testitem "packages: exported and public names are ASCII" setup = [NamesSetup] tags = [
     :potts, :names,
 ] begin
-    using .NamesSetup: Potts, CorePotts, PottsModels, non_ascii_names
+    using .NamesSetup: PottsDynamics, CorePotts, PottsModels, non_ascii_names
     @testset "packages: exported and public names are ASCII" begin
-        for mod in (CorePotts, Potts, Potts.Layouts, PottsModels, PottsModels.Analysis)
+        for mod in (CorePotts, PottsDynamics, PottsDynamics.Layouts, PottsModels, PottsModels.Analysis)
             @test isempty(non_ascii_names(mod)) ||
                 (println(mod, ": ", non_ascii_names(mod)); false)
         end
@@ -135,7 +135,7 @@ end
     :potts,
     :names,
 ] begin
-    using .NamesSetup: Potts, CorePotts, PottsModels
+    using .NamesSetup: PottsDynamics, CorePotts, PottsModels
     @testset "packages: the renamed names are gone" begin
         removed = (
             CorePotts => (
@@ -143,7 +143,7 @@ end
                 :CPMAlgorithm, :AcceptanceLaw, :RelationSpec,
                 :TrackDeltaH, :BLOCK_GRAIN, :FUSE_SITES, :FUSE_CELLS,
             ),
-            Potts => (:wrap,),
+            PottsDynamics => (:wrap,),
             PottsModels => (
                 :fortuna_layout, :fortuna_lattice, :merks2008_sprout, :merks2008_denovo,
             ),
@@ -166,15 +166,15 @@ end
         @test Base.ispublic(CorePotts, :TrackEnergyChange)
         @test :accepted_energy_change in fieldnames(CorePotts.PottsStats) &&
             :accepted_ΔH ∉ fieldnames(CorePotts.PottsStats)
-        # names that clash with a package loaded beside Potts are public, not exported
+        # names that clash with a package loaded beside PottsDynamics are public, not exported
         for n in (
                 :declared_parameters, :declared_variables, :RK4, :wrap_system, :anneal,
                 :Layouts,
             )
-            @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
+            @test Base.ispublic(PottsDynamics, n) && !Base.isexported(PottsDynamics, n)
         end
-        @test !isdefined(Potts, :parameters) || !Base.isexported(Potts, :parameters)
-        @test !isdefined(Potts, :variables) || !Base.isexported(Potts, :variables)
+        @test !isdefined(PottsDynamics, :parameters) || !Base.isexported(PottsDynamics, :parameters)
+        @test !isdefined(PottsDynamics, :variables) || !Base.isexported(PottsDynamics, :variables)
         for n in (
                 :mean_squared_displacement, :furth_mean_squared_displacement,
                 :trapezoid_integral,
@@ -191,7 +191,7 @@ end
         @test Base.isexported(PottsModels.Analysis, :contact_components)
         # D-395 N10: names the docs teach are public, not exported
         for n in (:lookup, :t, :D, :Fields)
-            @test Base.ispublic(Potts, n) && !Base.isexported(Potts, n)
+            @test Base.ispublic(PottsDynamics, n) && !Base.isexported(PottsDynamics, n)
         end
         @test Base.ispublic(CorePotts, :link_store) &&
             !Base.isexported(CorePotts, :link_store)
@@ -202,7 +202,7 @@ end
     :potts,
     :names,
 ] begin
-    using .NamesSetup: Potts, CorePotts, LF, LP
+    using .NamesSetup: PottsDynamics, CorePotts, LF, LP
     @testset "packages: the plot functions and their re-exports" begin
         # D-410: one package owns each plot function, and the packages above it export the
         # same function, so `using` two of them does not clash
@@ -212,7 +212,7 @@ end
         )
         fields = (:fieldplot, :fieldplot!)
         for (owner, ns, others) in (
-                (CorePotts, lattice, (Potts,)), (LF, fields, (LP, Potts)),
+                (CorePotts, lattice, (PottsDynamics,)), (LF, fields, (LP, PottsDynamics)),
             )
             for n in ns
                 f = getglobal(owner, n)
@@ -229,7 +229,7 @@ end
         end
         # the recipes add no other names to the packages: `Makie.Plot{pottsplot}` is the
         # public spelling of the plot type
-        for mod in (Potts, CorePotts, LF, LP), n in (:PottsPlot, :FieldPlot, :ContactMap)
+        for mod in (PottsDynamics, CorePotts, LF, LP), n in (:PottsPlot, :FieldPlot, :ContactMap)
             @test !Base.isexported(mod, n)
         end
         # the names of MakiePotts that Makie's own functions replace are gone
@@ -238,7 +238,7 @@ end
             :record_field, :explore_potts, :potts_legend, :potts_theme, :pottsvolume,
             :pottsvolume!,
         )
-        for mod in (Potts, CorePotts, LF, LP), n in removed
+        for mod in (PottsDynamics, CorePotts, LF, LP), n in removed
             @test !isdefined(mod, n) || (println(mod, ".", n, " is still defined"); false)
         end
     end
@@ -248,7 +248,7 @@ end
     :potts,
     :names,
 ] begin
-    using .NamesSetup: Potts
+    using .NamesSetup: PottsDynamics
     @testset "packages: the layout words are opt-in" begin
         words = (
             :AbstractLayout, :Tiling, :Scattered, :Border, :InsertUntil,
@@ -257,13 +257,13 @@ end
             :Splits, :Interior, :Fill, :Objects, :Group,
         )
         for n in words
-            @test Base.isexported(Potts.Layouts, n) && !Base.isexported(Potts, n)
-            # the layout words are Potts's own (public there too); the shapes are
+            @test Base.isexported(PottsDynamics.Layouts, n) && !Base.isexported(PottsDynamics, n)
+            # the layout words are PottsDynamics's own (public there too); the shapes are
             # GeometryBasics'
-            isdefined(Potts, n) && @test getglobal(Potts.Layouts, n) === getglobal(Potts, n)
+            isdefined(PottsDynamics, n) && @test getglobal(PottsDynamics.Layouts, n) === getglobal(PottsDynamics, n)
         end
         for n in (:HyperSphere, :Circle, :Sphere, :Point)
-            @test parentmodule(getglobal(Potts.Layouts, n)) !== Potts
+            @test parentmodule(getglobal(PottsDynamics.Layouts, n)) !== PottsDynamics
         end
     end
 end
@@ -271,15 +271,15 @@ end
 @testitem "packages: the Experimental API page and the experimental notes agree" setup = [
     NamesSetup,
 ] tags = [:potts, :names] begin
-    using .NamesSetup: Potts, CorePotts, PottsModels, LF, LP
+    using .NamesSetup: PottsDynamics, CorePotts, PottsModels, LF, LP
     include(joinpath(@__DIR__, "shared", "experimental_checks.jl"))
     @testset "packages: the Experimental API page and the experimental notes agree" begin
         roots = Dict(
-            :Potts => Potts, :CorePotts => CorePotts, :LatticePDE => LP,
+            :PottsDynamics => PottsDynamics, :CorePotts => CorePotts, :LatticePDE => LP,
             :LatticeFields => LF, :PottsModels => PottsModels,
         )
         mods = unique!(
-            reduce(vcat, own_modules.((Potts, CorePotts, LP, LF, PottsModels)))
+            reduce(vcat, own_modules.((PottsDynamics, CorePotts, LP, LF, PottsModels)))
         )
         rows = experimental_rows()
         listed = Set{Base.Docs.Binding}()
@@ -288,11 +288,11 @@ end
         # package's function)
         for w in rows["The model language"]
             s = Symbol(w)
-            known = s in Potts.SECTIONS || hasproperty(Potts.DSL, s) ||
-                s in Potts.BUILTIN_NAMES
+            known = s in PottsDynamics.SECTIONS || hasproperty(PottsDynamics.DSL, s) ||
+                s in PottsDynamics.BUILTIN_NAMES
             @test (w, known) == (w, true)
-            (startswith(w, "@") || !isdefined(Potts, s)) && continue
-            b = Base.Docs.Binding(Potts, s)
+            (startswith(w, "@") || !isdefined(PottsDynamics, s)) && continue
+            b = Base.Docs.Binding(PottsDynamics, s)
             b.mod in mods && has_docstring(b) && push!(listed, b)
         end
         for (section, ns) in rows, q in ns
@@ -319,12 +319,12 @@ end
 ] tags = [
     :potts, :names,
 ] begin
-    using Potts
+    using PottsDynamics
     @testset "packages: the DSL names are ASCII, primes are aliases" begin
-        @test all(n -> isascii(String(n)), Potts.BUILTIN_NAMES)
-        @test all(n -> isascii(String(n)), keys(Potts.DSL))
-        @test :neighbor_kind in Potts.BUILTIN_NAMES &&
-            :neighbor_owner in Potts.BUILTIN_NAMES
+        @test all(n -> isascii(String(n)), PottsDynamics.BUILTIN_NAMES)
+        @test all(n -> isascii(String(n)), keys(PottsDynamics.DSL))
+        @test :neighbor_kind in PottsDynamics.BUILTIN_NAMES &&
+            :neighbor_owner in PottsDynamics.BUILTIN_NAMES
         @potts_model NamesAscii begin
             @kinds medium dark light
             @parameters J[kind, kind] = [0.0 2.0 2.0; 2.0 1.0 3.0; 2.0 3.0 1.0]
@@ -344,9 +344,9 @@ end
         end
         @named ascii = NamesAscii()
         @named primed = NamesPrimed()
-        @test string.(last.(Potts.hamiltonian(ascii))) ==
-            string.(last.(Potts.hamiltonian(primed)))
-        @test occursin("neighbor_kind", string(last(only(Potts.hamiltonian(ascii)))))
+        @test string.(last.(PottsDynamics.hamiltonian(ascii))) ==
+            string.(last.(PottsDynamics.hamiltonian(primed)))
+        @test occursin("neighbor_kind", string(last(only(PottsDynamics.hamiltonian(ascii)))))
         # a model needs a name, as an MTK system does
         @test_throws UndefKeywordError NamesAscii()
     end
@@ -357,25 +357,25 @@ end
 ] tags = [
     :potts, :names,
 ] begin
-    using .NamesSetup: Potts, CorePotts, PottsModels, CLASH_PACKAGES, manifest_package,
+    using .NamesSetup: PottsDynamics, CorePotts, PottsModels, CLASH_PACKAGES, manifest_package,
         export_clashes
     @testset "packages: no export clashes with the packages a user loads beside them" begin
         others = [manifest_package(p) for p in CLASH_PACKAGES]
-        for mod in (CorePotts, Potts, PottsModels)
+        for mod in (CorePotts, PottsDynamics, PottsModels)
             @test export_clashes(mod, others) == Pair{Symbol, Symbol}[]
         end
-        # the opt-in submodules keep their words: `using Potts.Layouts` brings
+        # the opt-in submodules keep their words: `using PottsDynamics.Layouts` brings
         # GeometryBasics' `Point` and `Sphere` (DomainSets has its own); `Fill` (a layout
         # filling a region) is kept too: FillArrays exports an array of that name
         layouts_allow = (
             :Fill => :FillArrays, :Point => :DomainSets, :Sphere => :DomainSets,
         )
         # and `t`, MTK's unitless `t_nounits` (ModelingToolkitBase's own `t` carries units
-        # and is public, not exported) `using Potts.Fields` brings `Δ` (Graphs exports a
+        # and is public, not exported) `using PottsDynamics.Fields` brings `Δ` (Graphs exports a
         # maximum-degree function of that name) and `t`, MTK's unitless `t_nounits`
         # (ModelingToolkitBase's own `t` carries units)
         fields_allow = (:t => :ModelingToolkitBase, :Δ => :Graphs)
-        @test export_clashes(Potts.Fields, others; allow = fields_allow) ==
+        @test export_clashes(PottsDynamics.Fields, others; allow = fields_allow) ==
             Pair{Symbol, Symbol}[]
         # `contact_components` (D-395 N16) clashes with no package
         @test export_clashes(PottsModels.Analysis, others) == Pair{Symbol, Symbol}[]
@@ -385,10 +385,10 @@ end
 @testitem "packages: the v0.5 export split of CorePotts and LatticePDE" setup = [
     NamesSetup,
 ] tags = [:potts, :names] begin
-    using .NamesSetup: Potts, CorePotts, LP
+    using .NamesSetup: PottsDynamics, CorePotts, LP
     @testset "packages: the v0.5 export split of CorePotts and LatticePDE" begin
         # D-397 (D-393 phase 2): the internal hooks of CorePotts (audit row N28) and the
-        # Tier 3 names N19-N21 leave `export` and stay public, so `using Potts` no longer
+        # Tier 3 names N19-N21 leave `export` and stay public, so `using PottsDynamics` no longer
         # brings them into scope and they stay reachable qualified
         internal = (
             :embed_covariance, :centroid_position, :AllMobile, :MaskMobility, :is_mobile,
@@ -413,16 +413,16 @@ end
         )
         @test length(internal) == 74
         user = Module()
-        Core.eval(user, :(using Potts))
+        Core.eval(user, :(using PottsDynamics))
         for n in internal
             @test (
                 Base.ispublic(CorePotts, n) && !Base.isexported(CorePotts, n) &&
-                    !Base.isexported(Potts, n) && !isdefined(user, n)
+                    !Base.isexported(PottsDynamics, n) && !isdefined(user, n)
             ) || (println("CorePotts.", n, " is still exported or not public"); false)
         end
         # user-level analysis functions stay exported (D-397)
         for n in (:contact_graph, :contact_neighbors)
-            @test Base.isexported(CorePotts, n) && Base.isexported(Potts, n) &&
+            @test Base.isexported(CorePotts, n) && Base.isexported(PottsDynamics, n) &&
                 isdefined(user, n)
         end
         # N19: `HEX` is public, not exported (`Grid` takes `geometry = LatticePDE.HEX`)

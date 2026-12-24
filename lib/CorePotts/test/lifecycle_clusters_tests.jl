@@ -9,7 +9,7 @@
 # cluster, a walk bound small enough that events wait for their regions, a float cluster
 # surface over a weighted relation (dyadic weights, so its sums are exact), and a cluster
 # plane that leaves a root or its daughter empty; on the CPU and on a device (and on four
-# CPU threads in the Potts suite, `test/lifecycle_clusters_threads_tests.jl`). Negative
+# CPU threads in the PottsDynamics suite, `test/lifecycle_clusters_threads_tests.jl`). Negative
 # controls: a reference that transitions a member by its root's rule, or gives the
 # daughters in id order, differs from the pipeline; a corrupted cluster tracker or label
 # fails the recount.

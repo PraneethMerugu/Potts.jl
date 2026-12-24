@@ -18,10 +18,10 @@ and its footprint.
 
 It is read-only. `setmetadata`, `rename`, `compose`, `extend`, `toggle_namespacing` and its
 use as a component of an MTK System (`system ∘ csys`) throw an `ArgumentError`: apply them
-to the model, then compile it. [`Potts.inner`](@ref)`(csys)` is the System of the model as
+to the model, then compile it. [`PottsDynamics.inner`](@ref)`(csys)` is the System of the model as
 compiled.
 
-The fields are not public. Read it through the MTK accessors and [`Potts.inner`](@ref).
+The fields are not public. Read it through the MTK accessors and [`PottsDynamics.inner`](@ref).
 
 # Examples
 ```julia
@@ -29,7 +29,7 @@ csys = mtkcompile(sys)
 prob = PottsProblem(csys, op, (0, 100); seed = 1)
 ```
 
-See also [`PottsSystem`](@ref), [`generated_code`](@ref), [`Potts.ode_system`](@ref).
+See also [`PottsSystem`](@ref), [`generated_code`](@ref), [`PottsDynamics.ode_system`](@ref).
 """
 struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     sys::PottsSystem
@@ -126,7 +126,7 @@ Base.nameof(c::CompiledPottsSystem) = nameof(getfield(c, :sys))
 fields(c::CompiledPottsSystem) = fields(getfield(c, :sys))
 
 # `csys.x` is the model's quantity or component, as `sys.x` of the model compiled from
-# (MTK's `getproperty`), whatever its name: Potts reads the compiled payload with
+# (MTK's `getproperty`), whatever its name: PottsDynamics reads the compiled payload with
 # `getfield`, as MTK reads a system's fields
 Base.getproperty(c::CompiledPottsSystem, n::Symbol) = getproperty(getfield(c, :authored), n)
 function Base.propertynames(c::CompiledPottsSystem; private::Bool = false)
@@ -648,7 +648,7 @@ end
 Validate and analyze a Potts model (the symbolic half of compilation; code is generated
 per scalar type by `PottsProblem`). MTK's `mtkcompile` keywords (`inputs`, `outputs`,
 `simplify`, …) are an `ArgumentError` that names them: they apply to an MTK `System`, so
-give them to `mtkcompile(Potts.inner(sys); …)`, which compiles the cell and model equations
+give them to `mtkcompile(PottsDynamics.inner(sys); …)`, which compiles the cell and model equations
 alone. `mtkcompile` of a `CompiledPottsSystem` returns it.
 """
 function ModelingToolkitBase.mtkcompile(authored::PottsSystem; kw...)
@@ -742,7 +742,7 @@ function _refuse_compile_keywords(sys, kw)
                 "mtkcompile(", nameof(sys), "; ", join(keys(kw), ", "),
                 "): a Potts model takes no ",
                 "`mtkcompile` keywords; MTK's keywords apply to an MTK System: \
-                    `mtkcompile(Potts.inner(sys); …)` compiles the cell ",
+                    `mtkcompile(PottsDynamics.inner(sys); …)` compiles the cell ",
                 "and model equations alone"
             )
         )
@@ -1537,7 +1537,7 @@ function _compile_bound(
     _check_units(sys)
 
     # the lowered model's inner System is rebuilt from its lowered payload, so MTK's
-    # accessors on `Potts.inner(csys)` list what the lowering kept (an eliminated algebraic
+    # accessors on `PottsDynamics.inner(csys)` list what the lowering kept (an eliminated algebraic
     # variable is observed)
     fsys = something(fieldsys, getfield(sys, :fields), Some(nothing))
     # the PDESystem's digest is recorded in the payload, so the compiled `sys` composes
@@ -2216,7 +2216,7 @@ function _authored_name(i)
     return k === nothing ? string(v) : string(v, "[", k, "]")
 end
 
-# `x[i]`, `J[i, j]` as authored (not `Potts.at(x(t), i)`)
+# `x[i]`, `J[i, j]` as authored (not `PottsDynamics.at(x(t), i)`)
 function _indexed_string(x)
     x = _unwrap(x)
     if x isa SymbolicUtils.BasicSymbolic && iscall(x) && operation(x) === value_at
@@ -2921,7 +2921,7 @@ function _located(f, sys::PottsSystem, x; compile::Bool = true)
         ln = get(_p(sys, :sources), _source_key(x), nothing)
         loc = ln === nothing ? "" : " at $(ln.file):$(ln.line)"
         msg = _builtin_text(e.msg)
-        # a condition a PDESystem brought (`@fields`, `Potts.couple`) is named as its
+        # a condition a PDESystem brought (`@fields`, `PottsDynamics.couple`) is named as its
         # condition
         o = x isa _BcsLine ? _bcs_origin(sys, x.eq) : nothing
         if o !== nothing

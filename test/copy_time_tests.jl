@@ -3,8 +3,8 @@
 # since MCS 0, not since the start of `tspan`).
 
 @testsetup module CopyTimeSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # `time` read by an on-copy update, a drive and the temperature; with `mcs_duration = 0.5`
 # the MCS with index n reads n / 2
@@ -200,7 +200,7 @@ end
     p32 = copy_time_problem(CopyTimeTenth, 10; w = 3.0, T = Float32)
     @test eltype(p32.u0.site.m) === Float32
     prop = copy_proposal(p32, (8, 5), (7, 5))
-    ctx = Potts._host_ctx(p32)
+    ctx = PottsDynamics._host_ctx(p32)
     @test p32.f.delta_H(p32.u0, p32.p, prop, ctx) isa Float32
     # no double in the LLVM of the ΔH entry point (the Float32 idiom of the contact tests);
     # the bitwise readback below is the check that a Float64 clock constant fails
@@ -222,7 +222,7 @@ end
     # the host hook: `time` is 0, as `mcs`
     prob = copy_time_problem(CopyTime, 3; w = 3.0)
     prop = copy_proposal(prob, (8, 5), (7, 5))
-    @test prob.f.delta_H(prob.u0, prob.p, prop, Potts._host_ctx(prob)) ==
+    @test prob.f.delta_H(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob)) ==
         energy_change(prob, prob.u0, prop)
     # an energy is a state function: it has no clock
     err = try
@@ -231,6 +231,6 @@ end
     catch e
         e
     end
-    @test err isa Potts.PottsCompileError
+    @test err isa PottsDynamics.PottsCompileError
     @test occursin("`time`", sprint(showerror, err))
 end

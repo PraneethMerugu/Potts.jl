@@ -122,50 +122,50 @@ end
 
 @testitem "compartment validation" setup = [SymbolicSetup] tags = [:potts, :symbolic] begin
     @testset "compartment validation" begin
-        @test_throws Potts.PottsCompileError mtkcompile(
-            Potts.PottsSystem(;
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            PottsDynamics.PottsSystem(;
                 name = :x, kinds = [:medium, :ka],
-                lattice = Potts.lattice_spec((8, 8)),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 energies = [
-                    Potts.EnergyTerm(Potts.CellDomain(Int[]), Potts.B.cluster_volume^2),
+                    PottsDynamics.EnergyTerm(PottsDynamics.CellDomain(Int[]), PottsDynamics.B.cluster_volume^2),
                 ]
             )
         )
-        @test_throws Potts.PottsCompileError mtkcompile(
-            Potts.PottsSystem(;
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            PottsDynamics.PottsSystem(;
                 name = :x, kinds = [:medium, :ka],
-                lattice = Potts.lattice_spec((8, 8)),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 energies = [
-                    Potts.EnergyTerm(Potts.ContactDomain(:contact), Potts.B.cluster_volume),
+                    PottsDynamics.EnergyTerm(PottsDynamics.ContactDomain(:contact), PottsDynamics.B.cluster_volume),
                 ]
             )
         )
         # Cell and cluster divisions mix per kind, but one kind divides by one domain
         function divsys(cellk, clusterk)
-            return Potts.PottsSystem(;
+            return PottsDynamics.PottsSystem(;
                 name = :x, kinds = [:medium, :ka, :kb],
-                lattice = Potts.lattice_spec((8, 8)),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 divisions = [
-                    Potts.divide(cellk; when = Potts.B.volume > 1),
-                    Potts.divide(clusterk; when = Potts.B.volume > 1),
+                    PottsDynamics.divide(cellk; when = PottsDynamics.B.volume > 1),
+                    PottsDynamics.divide(clusterk; when = PottsDynamics.B.volume > 1),
                 ]
             )
         end
         err = try
-            mtkcompile(divsys(Potts.cells(1), Potts.clusters(1, 2)))
+            mtkcompile(divsys(PottsDynamics.cells(1), PottsDynamics.clusters(1, 2)))
         catch e
             e
         end
-        @test err isa Potts.PottsCompileError
+        @test err isa PottsDynamics.PottsCompileError
         # bare `cells` is every kind
-        @test_throws Potts.PottsCompileError mtkcompile(
-            divsys(Potts.cells, Potts.clusters(2))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            divsys(PottsDynamics.cells, PottsDynamics.clusters(2))
         )
-        @test mtkcompile(divsys(Potts.cells(2), Potts.clusters(1))) isa
-            Potts.CompiledPottsSystem
+        @test mtkcompile(divsys(PottsDynamics.cells(2), PottsDynamics.clusters(1))) isa
+            PottsDynamics.CompiledPottsSystem
     end
 end
 
@@ -331,16 +331,16 @@ end
         # clusters used only in a division condition or an observed quantity still get
         # storage
         base = (;
-            name = :x, kinds = [:medium, :ka], lattice = Potts.lattice_spec((8, 8)),
-            sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
+            name = :x, kinds = [:medium, :ka], lattice = PottsDynamics.lattice_spec((8, 8)),
+            sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
         )
         @test getfield(
             mtkcompile(
-                Potts.PottsSystem(;
+                PottsDynamics.PottsSystem(;
                     base..., divisions = [
-                        Potts.divide(
-                            Potts.cells(1);
-                            when = Potts.B.cluster == Potts.B.id
+                        PottsDynamics.divide(
+                            PottsDynamics.cells(1);
+                            when = PottsDynamics.B.cluster == PottsDynamics.B.id
                         ),
                     ]
                 )
@@ -348,11 +348,11 @@ end
         )
         @test getfield(
             mtkcompile(
-                Potts.PottsSystem(;
+                PottsDynamics.PottsSystem(;
                     base..., observed = [
-                        Potts._observed_eq(
-                            Potts.observed_var(:cv),
-                            Potts.B.cluster_volume
+                        PottsDynamics._observed_eq(
+                            PottsDynamics.observed_var(:cv),
+                            PottsDynamics.B.cluster_volume
                         ),
                     ]
                 )
@@ -366,7 +366,7 @@ end
 ] begin
     @testset "irregular lattice domains in the surface" begin
         sys = DiskSorting(; name = :disk)
-        mask = Potts.lattice(sys).domain
+        mask = PottsDynamics.lattice(sys).domain
         σ, kinds = two_kind_blocks()
         σd = zeros(Int32, 40, 40)
         σd[9:32, 9:32] .= σ

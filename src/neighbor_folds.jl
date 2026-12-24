@@ -220,7 +220,7 @@ function _lower_neighbor_fold(args, env)
     end
     ik = inner(k)
     return quote
-        let $a = Potts._as_slot($(lower(anchor, env))), $acc = $init, $cnt = 0,
+        let $a = PottsDynamics._as_slot($(lower(anchor, env))), $acc = $init, $cnt = 0,
                 $(extra...)
 
             if (0 < $a) & ($a <= size($st.cell.contact_nbr, 2))
@@ -266,9 +266,9 @@ function _lower_cell_contact(args, env)
         end
     end
     return :(
-        Potts._contact(
-            $(env.T), $st.cell, Potts._as_slot($(lower(x, env))),
-            Potts._as_slot($(lower(y, env)))
+        PottsDynamics._contact(
+            $(env.T), $st.cell, PottsDynamics._as_slot($(lower(x, env))),
+            PottsDynamics._as_slot($(lower(y, env)))
         )
     )
 end

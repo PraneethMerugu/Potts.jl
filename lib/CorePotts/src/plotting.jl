@@ -70,7 +70,7 @@ or when `color` is not a quantity of the model.
 
 # Examples
 ```julia
-using Potts, CairoMakie
+using PottsDynamics, CairoMakie
 sol = solve(prob, SequentialCPM(); saveat = 10)
 fig, ax, plt = pottsplot(sol)                      # the last save, colored by kind
 axislegend(ax)
@@ -110,7 +110,7 @@ Without `ax`, the plot goes to Makie's current axis. Load a Makie backend first
 
 # Examples
 ```julia
-using Potts, CairoMakie
+using PottsDynamics, CairoMakie
 fig = Figure()
 i = Observable(1)
 pottsplot!(Axis(fig[1, 1]), sol; index = i)
@@ -150,7 +150,7 @@ Throws an `ArgumentError` when `index` is not a save, or when a 3D lattice has n
 
 # Examples
 ```julia
-using Potts, CairoMakie
+using PottsDynamics, CairoMakie
 fig, ax, plt = fieldplot(sol, :c)
 pottsboundaries!(ax, sol; color = :white)
 ```
@@ -217,7 +217,7 @@ is symmetric: entries `(a, b)` and `(b, a)` show the same length. Load a Makie b
 
 # Examples
 ```julia
-using Potts, CairoMakie
+using PottsDynamics, CairoMakie
 fig, ax, plt = contactmap(sol; normalize = true)
 Colorbar(fig[1, 2], plt; label = "fraction of the boundary length")
 ```

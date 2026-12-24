@@ -1,10 +1,10 @@
 # `BackwardEuler` in a model. A field group with
 # `field_solver = BackwardEuler()` steps through the same runtime as standalone fields
 # (`Problems.GroupRuntime`, the implicit cache), bound to the state's site arrays: with σ
-# frozen the model equals B (`Potts.fields` → `discretize`) bitwise; a moving σ enters the
+# frozen the model equals B (`PottsDynamics.fields` → `discretize`) bitwise; a moving σ enters the
 # next window's solve through the CPM's own input array; a parameter write rebinds in place
 # (`reset!`: the hierarchy is rebuilt); a solve that fails ends the run. Before the fix
-# (437a84ef): `BackwardEuler` is not defined in Potts (every testset errors). Negative
+# (437a84ef): `BackwardEuler` is not defined in PottsDynamics (every testset errors). Negative
 # control (mutation): `install_launches!` without `reset!` keeps the stale hierarchy and
 # `jac:` arrays after a parameter write, and FiStill's run differs from a fresh problem's
 # (FiMix passes: its mask reads `e`, so it rebuilds every window anyway).
@@ -78,7 +78,7 @@ end
         ap, ip = fc_runA(FcPair, 3, (:u, :v))
         bp, sb = fc_runB(FcPair, 3, (:u, :v); alg = QuasiSteady())
         @test sb.retcode == FiRC.Success && ap == bp
-        @test Potts.LatticeFields.Problems.coupled_solve(fi_rt(ip).cache) &&
+        @test PottsDynamics.LatticeFields.Problems.coupled_solve(fi_rt(ip).cache) &&
             fi_rt(ip).cache.newton == 1
         @test fi_warm(ip) == 0
         @test maximum(abs, ap[end][1]) > 0.01 && maximum(abs, ap[end][2]) > 0.01
@@ -93,15 +93,15 @@ end
         # Hexagonal lattice (`FiHexF`, `FiHex`)
         k = 4
         ah, ih = fi_runA(FiHexF, fi_op(dims), k)
-        bp = Potts.LatticePDE.discretize(
-            Potts.fields(FiHexF(; name = :f)),
-            Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(dims; geometry = Potts.LatticeFields.IR.HEX);
+        bp = PottsDynamics.LatticePDE.discretize(
+            PottsDynamics.fields(FiHexF(; name = :f)),
+            PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(dims; geometry = PottsDynamics.LatticeFields.IR.HEX);
                 T = Float64
             ); u0 = [:c => zeros(dims)], tspan = (0, k), inputs = [:kind => fi_kin(dims)]
         )
         @test ah == (s -> [s[:c, i] for i in 2:length(s.t)])(
-            Potts.LatticePDE.solve(
+            PottsDynamics.LatticePDE.solve(
                 bp, BackwardEuler(); dt = 1.0, saveat = 1.0
             )
         )
@@ -392,15 +392,15 @@ end
         dims, k = (12, 10), 1
         tight = BackwardEuler(; linsolve = LatticePCG(; reltol = 1.0e-12, maxiters = 64))
         a, integ = fi_runA(FiHexFace, fi_op(dims), k; field_solver = tight)
-        bp = Potts.LatticePDE.discretize(
-            Potts.fields(FiHexFace(; name = :f)),
-            Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid(dims; geometry = Potts.LatticeFields.IR.HEX);
+        bp = PottsDynamics.LatticePDE.discretize(
+            PottsDynamics.fields(FiHexFace(; name = :f)),
+            PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid(dims; geometry = PottsDynamics.LatticeFields.IR.HEX);
                 T = Float64
             ); u0 = [:c => zeros(dims)], tspan = (0, k), inputs = []
         )
         @test a == (s -> [s[:c, i] for i in 2:length(s.t)])(
-            Potts.LatticePDE.solve(
+            PottsDynamics.LatticePDE.solve(
                 bp, BackwardEuler(;
                     linsolve = LatticePCG(; reltol = 1.0e-12, maxiters = 64)
                 );
@@ -604,7 +604,7 @@ end
     :potts, :fields_implicit,
 ] begin
     @testset "a Dual run's integrator, remake and refusals" begin
-        # `ForwardDiff.derivative` through `solve` (plain and `Potts.couple`)
+        # `ForwardDiff.derivative` through `solve` (plain and `PottsDynamics.couple`)
         f(k) = fi_dq(fi_drun(ExplicitEuler(), [:kd => k]))
         @test ForwardDiff.derivative(f, 0.1) ≈ (f(0.1 + 1.0e-5) - f(0.1 - 1.0e-5)) /
             2.0e-5 rtol = 1.0e-6
@@ -621,10 +621,10 @@ end
             ],
             [c_c(0, X_c, Y_c) ~ 0.0], (24, 20), [c_c(T_c, X_c, Y_c), endo_c], [Dc_c, kd_c]
         )
-        cm = Potts.couple(
+        cm = PottsDynamics.couple(
             FiCoupleHost(; name = :m), csys; inputs = [
                 endo_c =>
-                    Potts.kind == 1,
+                    PottsDynamics.kind == 1,
             ]
         )
         σ_c = zeros(Int32, 24, 20)
@@ -902,8 +902,8 @@ end
     :potts, :fields_implicit,
 ] begin
     @testset "PottsProblem accepts LinearSolve algorithms and function precs" begin
-        LS = Potts.LatticeFields.Problems.LinearSolve
-        LA = Potts.LatticeFields.Problems.LinearAlgebra
+        LS = PottsDynamics.LatticeFields.Problems.LinearSolve
+        LA = PottsDynamics.LatticeFields.Problems.LinearAlgebra
         dims = (12, 10)
         ref = solve(
             PottsProblem(
@@ -932,22 +932,22 @@ end
         end
         # KLUFactorization and KrylovJL_CG(; precs = LatticeMultigrid()) are
         # session-independent; closure precs is session-bound
-        cs = Potts.mtkcompile(FiStill(; name = :f))
-        @test !Potts._session_bound(
-            Potts._resolve_solvers(
+        cs = PottsDynamics.mtkcompile(FiStill(; name = :f))
+        @test !PottsDynamics._session_bound(
+            PottsDynamics._resolve_solvers(
                 cs; field_solver = BackwardEuler(; linsolve = LS.KLUFactorization())
             )
         )
-        @test !Potts._session_bound(
-            Potts._resolve_solvers(
+        @test !PottsDynamics._session_bound(
+            PottsDynamics._resolve_solvers(
                 cs;
                 field_solver = BackwardEuler(;
                     linsolve = LS.KrylovJL_CG(; precs = LatticeMultigrid())
                 )
             )
         )
-        @test Potts._session_bound(
-            Potts._resolve_solvers(
+        @test PottsDynamics._session_bound(
+            PottsDynamics._resolve_solvers(
                 cs;
                 field_solver = BackwardEuler(;
                     linsolve = LatticePCG(; precs = (A, p) -> (LA.I, LA.I))

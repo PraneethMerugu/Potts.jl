@@ -4,20 +4,20 @@
 # fields_discretization_tests.jl.
 
 @testsetup module CoupleSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
 using ForwardDiff: ForwardDiff
 using OrdinaryDiffEqTsit5: Tsit5
 
 module CpPDE
-    using Potts: Potts
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-    const Interval = Potts.ModelingToolkitBase.DomainSets.Interval
-    const t = Potts.t
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
+    const t = PottsDynamics.t
     const Dt = Differential(t)
-    const laplacian = Potts.LatticePDE.laplacian
+    const laplacian = PottsDynamics.LatticePDE.laplacian
     @parameters x y Dc = 0.2 s = 0.5 kd = 0.1 av = 0.01
     @variables c(..) u(..) endo(..)::Bool [input = true] vol(..) [input = true] med(
         ..
@@ -163,10 +163,10 @@ function cp_compile_msg(f)
         f()
         "built"
     catch e
-        if e isa Potts.PottsCompileError
+        if e isa PottsDynamics.PottsCompileError
             sprint(showerror, e)
         else
-            "wrong exception $(typeof(e)), expected Potts.PottsCompileError"
+            "wrong exception $(typeof(e)), expected PottsDynamics.PottsCompileError"
         end
     end
 end
@@ -177,7 +177,7 @@ cp_q(sol) = sum(CP_W .* sol.u[end].site.c)
 
 const CP_ODE_TOL = 6.0e-5
 
-const LP = Potts.LatticePDE
+const LP = PottsDynamics.LatticePDE
 
 function cp_hand(σ, kind)
     return [
@@ -245,15 +245,15 @@ function cp_build_err(ex)
 end
 
 module CpCases
-    using Potts: Potts
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-    const Interval = Potts.ModelingToolkitBase.DomainSets.Interval
-    const t = Potts.t
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
+    const t = PottsDynamics.t
     const Dt = Differential(t)
-    const laplacian = Potts.LatticePDE.laplacian
-    const masked = Potts.LatticePDE.masked
+    const laplacian = PottsDynamics.LatticePDE.laplacian
+    const masked = PottsDynamics.LatticePDE.masked
     @parameters x y Dc = 0.2 s = 0.5 kd = 0.1 kq = 1.0
-    @variables c(..) q(..) w(..) cc(..) [lattice_level = Potts.LatticePDE.Coarse(2)]
+    @variables c(..) q(..) w(..) cc(..) [lattice_level = PottsDynamics.LatticePDE.Coarse(2)]
     @variables endo(..)::Bool [input = true] isB(..)::Bool [input = true] vol(..) [
         input = true,
     ] cin(..) [input = true]
@@ -346,7 +346,7 @@ end
 
 function cp_fresh_err(ex, E::Type{<:Exception} = ArgumentError)
     m = Module(:CpFresh)
-    Core.eval(m, :(using Potts))
+    Core.eval(m, :(using PottsDynamics))
     return try
         Core.eval(m, ex)
         "built"
@@ -386,10 +386,10 @@ end
 # ---- from fields_short.jl
 # ---------------------------------------------------------------------------
 module FsMerks
-    using Potts: Potts
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-    using Potts.LatticePDE: laplacian, lattice_domain
-    const t = Potts.t
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.LatticePDE: laplacian, lattice_domain
+    const t = PottsDynamics.t
     @parameters x y Dc = 0.75 σc = 5.4e-3 δc = 5.4e-3
     @variables c(..) cell(..)::Bool [input = true] ecm(..)::Bool [input = true]
     const C = c(t, x, y)
@@ -403,7 +403,7 @@ module FsMerks
             [C, cell(t, x, y), ecm(t, x, y)], [Dc, σc, δc]; name = :merks_field
         )
     end
-    const SHORT = Potts.LatticePDE.pdesystem(
+    const SHORT = PottsDynamics.LatticePDE.pdesystem(
         [eq()], [c(0, x, y) ~ 0.0];
         name = :merks_field
     )
@@ -416,8 +416,8 @@ module FsMerks
 end
 
 module FsShort
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters Dc = 0.2 s = 0.5 kd = 0.1
     @variables c(..) = 0.0 endo(..)::Bool [input = true]
     const C = c(t, x, y)
@@ -479,7 +479,7 @@ function fs_op(dims = (40, 30))
     return [ownership => σ, kind => fill(:endothelial, 3)]
 end
 
-function fs_run(m; op = fs_op(Potts._p(m, :lattice).dims), k = 20)
+function fs_run(m; op = fs_op(PottsDynamics._p(m, :lattice).dims), k = 20)
     return solve(
         PottsProblem(m, op, (0, k); seed = 5), SequentialCPM(); saveat = 0:5:k
     )
@@ -488,8 +488,8 @@ end
 # ---- from fields_couple_names_tests.jl
 # -----------------------------------------------------------------------
 module CeS
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters Dc = 0.2 s = 0.5 kd = 0.1
     @variables c(..) = 0.0 a(..)::Bool [input = true] sv(..) [input = true]
     const C = c(t, x, y)
@@ -544,8 +544,8 @@ end
 end
 
 module CeB
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters Dc = 0.2
     @variables c(..) = 0.0
     const C = c(t, x, y)
@@ -596,8 +596,8 @@ function ce_steps(m, op, k; kw...)
 end
 
 module CeArr
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @variables u(..)[1:2] = [0.5, 0.5] w(..)[1:2] = [0.0, 0.0] k(..)::Bool [input = true]
     const U, W = u(t, x, y), w(t, x, y)
     function fi()
@@ -707,8 +707,8 @@ function ce_values(r)
 end
 
 module CeArrF
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @variables u(..)[1:2] = [0.0, 0.0] a(..) = 0.0 b(..) = 0.0
     const U, A, B = u(t, x, y), a(t, x, y), b(t, x, y)
     function arr()
@@ -732,8 +732,8 @@ module CeArrF
 end
 
 module CeAdv
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters ux = 0.3 s = 0.01
     @variables c(..) = 0.0 cb(..) = 0.5 [bounds = (0, 1)] ci(..) = 0.5
     const C, CB, CI = c(t, x, y), cb(t, x, y), ci(t, x, y)
@@ -806,8 +806,8 @@ function CeIvAdvB(; name = :CeIvAdvB, kw...)
 end
 
 module CeMask
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @variables c(..) = 0.0 m(..)::Bool [input = true]
     const C = c(t, x, y)
     function sys()
@@ -834,8 +834,8 @@ function ce_mask_sigma()
 end
 
 module CeFace
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @variables c(..) = 0.0
     const C = c(t, x, y)
     function nolap()
@@ -854,8 +854,8 @@ module CeFace
     end
 end
 
-const CE_W1 = Potts.CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
-const CE_W2 = Potts.CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+const CE_W1 = PottsDynamics.CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
+const CE_W2 = PottsDynamics.CorePotts.Weighted(Moore(1), o -> 1 / sqrt(sum(abs2, o)))
 
 @potts_model _CeWBase begin
     @structural_parameters w = CE_W1
@@ -871,8 +871,8 @@ CeW2(; name = :CeW2, kw...) = _CeWBase(; w = CE_W2, name, kw...)
 # ---- from fields_couple_inputs_tests.jl
 # -----------------------------------------------------------------------
 module Input
-    using Potts: Potts
-    using Potts.Fields
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.Fields
     @parameters Dc = 0.5 s = 0.4 k = 0.05
     @variables c(..) = 0.0 u(..) = 0.0 K(..) = 0.0 secreting(..)::Bool [input = true] kin(
         ..
@@ -943,7 +943,7 @@ module Input
     end
     function kindlong()
         return PDESystem(
-            [Differential(t)(C) ~ Dc * laplacian(C) + s * (Potts.kind == 1) - k * C], [],
+            [Differential(t)(C) ~ Dc * laplacian(C) + s * (PottsDynamics.kind == 1) - k * C], [],
             [], [
                 t, x, y,
             ], [C], [Dc, s, k];

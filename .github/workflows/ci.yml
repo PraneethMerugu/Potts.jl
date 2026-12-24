@@ -103,6 +103,7 @@ jobs:
             mkdir -p "$HOME/potts-ci" && cp "$LOCK" "$HOME/potts-ci/Manifest.toml"
           fi
           if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
+          bash .github/ci/lock_rename.sh Manifest.toml
           julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
           if [ -f "$LOCK" ]; then
             echo "Dependency changes against the lock:"

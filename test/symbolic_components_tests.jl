@@ -39,22 +39,22 @@ end
         op = [ownership => σ, kind => [:A, :B]]
         frozen(sys) = PottsProblem(sys, op, (0, 10); T = Float64)
         for (solver, exact, tol) in (
-                (Potts.ExplicitEuler(), t -> (1 - 0.3)^t, 1.0e-12),
+                (PottsDynamics.ExplicitEuler(), t -> (1 - 0.3)^t, 1.0e-12),
                 (
-                    Potts.RK4(substeps = 2),
+                    PottsDynamics.RK4(substeps = 2),
                     t -> (1 + (z = -0.15) + z^2 / 2 + z^3 / 6 + z^4 / 24)^(2t), 1.0e-12,
                 ),
             )
             sys = component_model()
             cs = mtkcompile(sys)
             @test Set(
-                Potts.info(v).name
-                    for v in Potts.declared_variables(getfield(cs, :sys))
+                PottsDynamics.info(v).name
+                    for v in PottsDynamics.declared_variables(getfield(cs, :sys))
             ) ==
                 Set([:decay₊y_c, :clock₊m_c])
             @test Set(
-                Potts.info(v).name
-                    for v in Potts.declared_parameters(getfield(cs, :sys))
+                PottsDynamics.info(v).name
+                    for v in PottsDynamics.declared_parameters(getfield(cs, :sys))
             ) ==
                 Set([:T, :decay₊k_c, :clock₊τ_c])   # r_c is coupled
             # no copies (T = 0 and frozen cells) so the volume coupling is exact
@@ -87,13 +87,13 @@ end
         @test m[1:8] == (0:7) ./ 8
         @test m[9] == 0.0 && sol.u[9].cell.clock₊m_c[3] == 0.0 &&
             count(>(0), sol.u[9].cell.volume) == 3
-        @test_throws Potts.PottsCompileError mtkcompile(
-            Potts.PottsSystem(;
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            PottsDynamics.PottsSystem(;
                 name = :x, kinds = [:medium, :A],
-                lattice = Potts.lattice_spec((8, 8)),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
-                components = [Potts.ComponentSpec(:clock, clock, Potts.CellDomain(Int[]))],
-                equations = [Potts.Symbolics.variable(Symbol("clock₊nope")) ~ 1.0]
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
+                components = [PottsDynamics.ComponentSpec(:clock, clock, PottsDynamics.CellDomain(Int[]))],
+                equations = [PottsDynamics.Symbolics.variable(Symbol("clock₊nope")) ~ 1.0]
             )
         )
     end
@@ -145,7 +145,7 @@ end
             @lattice Lattice((8, 8))
             @sweep Metropolis(; temperature = T)
         end
-        @test_throws Potts.PottsCompileError mtkcompile(BadCoupling(; name = :b))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(BadCoupling(; name = :b))
         # component values without defaults must be given
         @potts_model NoDefault begin
             @kinds medium A
@@ -190,16 +190,16 @@ end
             (0, 6); field_solver = ExplicitEuler()
         )
         @test p1.f.fingerprint == p2.f.fingerprint &&
-            Potts.lattice(DiskSorting(; name = :a)) ==
-            Potts.lattice(DiskSorting(; name = :b))
+            PottsDynamics.lattice(DiskSorting(; name = :a)) ==
+            PottsDynamics.lattice(DiskSorting(; name = :b))
         integ = init(p1, SequentialCPM())
         foreach(_ -> step!(integ), 1:3)
         ck = checkpoint(integ)
         @test solve!(init(p2, SequentialCPM(); checkpoint = ck)).u[end].ownership ==
             solve(p1, SequentialCPM()).u[end].ownership
         # site populations stay inside the domain
-        @test observe(p1, Potts._fold_iter(count, s -> true, Potts.SITES, nothing)) ==
-            count(Potts.lattice(DiskSorting(; name = :d)).domain)
+        @test observe(p1, PottsDynamics._fold_iter(count, s -> true, PottsDynamics.SITES, nothing)) ==
+            count(PottsDynamics.lattice(DiskSorting(; name = :d)).domain)
     end
 end
 
@@ -231,7 +231,7 @@ end
         σ[15:17, 3:5] .= 3
         p = PottsProblem(
             Systemic(; name = :s), [ownership => σ, kind => [1, 1, 1]],
-            (0, 10); ode_solver = Potts.RK4(substeps = 4)
+            (0, 10); ode_solver = PottsDynamics.RK4(substeps = 4)
         )
         @test :pk₊drug_c in propertynames(p.u0.model) && :pk₊drug_k in propertynames(p.p)
         for alg in (SequentialCPM(), CheckerboardCPM())
@@ -248,11 +248,11 @@ end
     end
 end
 
-@testitem "component bindings Potts does not read" setup = [SymbolicSetup] tags = [
+@testitem "component bindings PottsDynamics does not read" setup = [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
-    @testset "component bindings Potts does not read" begin
-        t = Potts.t
+    @testset "component bindings PottsDynamics does not read" begin
+        t = PottsDynamics.t
         σ = zeros(Int32, 10, 10)
         σ[3:5, 3:5] .= 1
         op = [ownership => σ, kind => [:A]]
@@ -292,39 +292,39 @@ end
                 run(sys; kw...)
                 false
             catch e
-                e isa Potts.PottsCompileError
+                e isa PottsDynamics.PottsCompileError
             end
         end
         let
             @parameters k = 0.3
             @parameters k2 = 2k
-            Potts.ModelingToolkitBase.@variables y(t) = 1.0 o(t)
+            PottsDynamics.ModelingToolkitBase.@variables y(t) = 1.0 o(t)
             # an unused bound parameter
-            sol = run(System([Potts.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp))
+            sol = run(System([PottsDynamics.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp))
             @test sol.u[end].cell.comp₊y[1] ≈ (1 - 0.3)^2
             # the same parameter used by the component, or read by the model, is the
             # computed parameter `comp₊k2 = 2 comp₊k` (before: rejected naming `k2`)
-            sol = run(System([Potts.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
+            sol = run(System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
             @test sol.u[end].cell.comp₊y[1] ≈ (1 - 0.6)^2
             sol = run(
-                System([Potts.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp);
+                System([PottsDynamics.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp);
                 with_obs = true
             )
-            @test Potts.observe(sol, :ok2)[end][1] ≈ 0.6
+            @test PottsDynamics.observe(sol, :ok2)[end][1] ≈ 0.6
             # at model scope, with nothing reading `comp.k2`, it builds
             sol = run(
-                System([Potts.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp);
+                System([PottsDynamics.D(y) ~ -k * y], t, [y], [k, k2]; name = :comp);
                 scope = :model
             )
             @test Symbol(sol.retcode) === :Success
             # an observed variable bound (or given an initial value) consistent with its
             # equation
-            Potts.ModelingToolkitBase.@variables ob(t) = 2y
-            sol = run(System([ob ~ 2y, Potts.D(y) ~ -k * ob], t; name = :comp))
+            PottsDynamics.ModelingToolkitBase.@variables ob(t) = 2y
+            sol = run(System([ob ~ 2y, PottsDynamics.D(y) ~ -k * ob], t; name = :comp))
             @test sol.u[end].cell.comp₊y[1] ≈ (1 - 0.6)^2
             sol = run(
                 System(
-                    [o ~ 2y, Potts.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
                         o =>
                             2y,
                     ]
@@ -335,17 +335,17 @@ end
             # negative control: one that reads an unknown is rejected
             sol = run(
                 System(
-                    [o ~ 2y, Potts.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
                         y =>
                             2k,
                     ]
                 )
             )
             @test sol.u[end].cell.comp₊y[1] ≈ 0.6 * (1 - 0.6)^2
-            Potts.ModelingToolkitBase.@variables q(t)
+            PottsDynamics.ModelingToolkitBase.@variables q(t)
             @test rejected(
                 System(
-                    [o ~ 2y, Potts.D(y) ~ -k * o, Potts.D(q) ~ -q], t;
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o, PottsDynamics.D(q) ~ -q], t;
                     name = :comp, initial_conditions = [y => 2q, q => 1.0]
                 ),
                 "2q"

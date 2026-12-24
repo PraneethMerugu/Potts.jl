@@ -37,7 +37,7 @@ end
 ] begin
     @testset "@sweep: combine judged by its printed form; offset must be a finite \
         Real" begin
-        spec(; kw...) = Potts.sweep_spec(:metropolis; temperature = 1.0, kw...)
+        spec(; kw...) = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0, kw...)
         anon = (a, b) -> a
         for c in (
                 anon, Base.Fix2(anon, 1), SweepHolder(anon),
@@ -70,12 +70,12 @@ end
     :potts, :solvers,
 ] begin
     @testset "@sweep: mcs_duration validated; a hand-built SweepSpec is checked too" begin
-        spec(; kw...) = Potts.sweep_spec(:metropolis; temperature = 1.0, kw...)
-        hand(o, md) = Potts.SweepSpec(:metropolis, 1.0, min, o, md)
+        spec(; kw...) = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0, kw...)
+        hand(o, md) = PottsDynamics.SweepSpec(:metropolis, 1.0, min, o, md)
         function sys(sw)
-            return Potts.PottsSystem(;
-                name = :hand, kinds = [:medium, :A], lattice = Potts.lattice_spec((8, 8)),
-                energies = [Potts.energy(Potts.cells(1) => (Potts.B.volume - 9.0)^2)],
+            return PottsDynamics.PottsSystem(;
+                name = :hand, kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
+                energies = [PottsDynamics.energy(PottsDynamics.cells(1) => (PottsDynamics.B.volume - 9.0)^2)],
                 sweep = sw
             )
         end
@@ -100,13 +100,13 @@ end
         iscomb(e) = e isa ArgumentError
         anon = (a, b) -> a
         for c in (anon, Base.Fix2(anon, 1))
-            @test iscomb(solver_err(() -> Potts.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0)))
-            @test iscomb(solver_err(() -> sys(Potts.SweepSpec(:barker, 1.0, c, 0.0, 1.0))))
+            @test iscomb(solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0)))
+            @test iscomb(solver_err(() -> sys(PottsDynamics.SweepSpec(:barker, 1.0, c, 0.0, 1.0))))
         end
         for c in (max, SweepMix(0.3), Base.Fix2(min, 1))
-            @test Potts.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0).combine === c
-            @test Potts._p(
-                sys(Potts.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0)),
+            @test PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0).combine === c
+            @test PottsDynamics._p(
+                sys(PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0)),
                 :sweep
             ).combine ===
                 c
@@ -114,7 +114,7 @@ end
         # the order of `@sweep`'s checks: offset, then combine, then mcs_duration
         @test isoff(solver_err(() -> spec(offset = NaN, combine = anon, mcs_duration = 0)))
         @test iscomb(solver_err(() -> spec(combine = anon, mcs_duration = 0)))
-        @test isoff(solver_err(() -> Potts.SweepSpec(:metropolis, 1.0, anon, NaN, 0)))
+        @test isoff(solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, anon, NaN, 0)))
         # accepted values are stored as `float` of the value (its own float type), by
         # `@sweep` and by hand alike
         for md in (1, 0.5f0, 3 // 2, big"0.25", 1.0e300, floatmin(Float64), nextfloat(0.0))
@@ -125,7 +125,7 @@ end
         # control: a valid hand-built spec builds, compiles, and fingerprints like the
         # `@sweep` one
         good = sys(hand(0, 0.5))
-        @test Potts._p(good, :sweep).mcs_duration === 0.5
+        @test PottsDynamics._p(good, :sweep).mcs_duration === 0.5
         function fp(sw)
             σ = zeros(Int32, 8, 8)
             σ[3:5, 3:5] .= 1
@@ -147,10 +147,10 @@ end
 ] begin
     @testset "canonical depth: values too deep are PottsCompileError naming the part" begin
         deep = solver_deep_relation(9)
-        @test deep isa Potts.PottsCompileError
+        @test deep isa PottsDynamics.PottsCompileError
         # control: the same relation within the cap compiles and runs
         ok = solver_deep_relation(3)
-        @test ok isa Potts.CompiledPottsSystem
+        @test ok isa PottsDynamics.CompiledPottsSystem
         σ = zeros(Int32, 12, 12)
         σ[3:5, 3:5] .= 1
         @test Symbol(
@@ -162,12 +162,12 @@ end
             :Success
         # a constant in an expression key (`_symkey`): too deep names it, within the cap
         # prints
-        e = solver_err(() -> Potts._symkey(solver_nest(12)))
-        @test e isa Potts.PottsCompileError
-        @test Potts._symkey(solver_nest(3)) isa String
+        e = solver_err(() -> PottsDynamics._symkey(solver_nest(12)))
+        @test e isa PottsDynamics.PottsCompileError
+        @test PottsDynamics._symkey(solver_nest(3)) isa String
         cyc = Ref{Any}(nothing)
         cyc[] = cyc
-        @test solver_err(() -> Potts._symkey(cyc)) isa Potts.PottsCompileError
+        @test solver_err(() -> PottsDynamics._symkey(cyc)) isa PottsDynamics.PottsCompileError
     end
 end
 
@@ -178,11 +178,11 @@ end
 ] begin
     @testset "field solvers: one ExplicitEuler for coupled and standalone routes" begin
         m = Module()
-        Core.eval(m, :(using Potts; using Potts.LatticePDE))
-        @test Core.eval(m, :ExplicitEuler) === Potts.ExplicitEuler ===
-            Potts.LatticePDE.ExplicitEuler ===
-            Potts.LatticeFields.Problems.ExplicitEuler
-        @test Core.eval(m, :ExplicitMap) === Potts.LatticePDE.ExplicitMap
+        Core.eval(m, :(using PottsDynamics; using PottsDynamics.LatticePDE))
+        @test Core.eval(m, :ExplicitEuler) === PottsDynamics.ExplicitEuler ===
+            PottsDynamics.LatticePDE.ExplicitEuler ===
+            PottsDynamics.LatticeFields.Problems.ExplicitEuler
+        @test Core.eval(m, :ExplicitMap) === PottsDynamics.LatticePDE.ExplicitMap
         # `substeps = 0` is no count: an ArgumentError with the route
         sv_throws(
             ArgumentError, ["`substeps = 0` is not a count", "leave `substeps` out"],
@@ -213,7 +213,7 @@ end
         ) isa
             PottsProblem   # control
         # an ODE's `substeps = nothing` is one step, keyword-built
-        @test Potts._ode_solver(ExplicitEuler()) === ExplicitEuler(; substeps = 1)
+        @test PottsDynamics._ode_solver(ExplicitEuler()) === ExplicitEuler(; substeps = 1)
         sol = solve(
             PottsProblem(SolverPairYS(; name = :p), solver_op(), (0, 1)),
             SequentialCPM()
@@ -263,8 +263,8 @@ end
     :potts, :solvers,
 ] begin
     @testset "stable_substeps hand table and Fourier amplification/tightness oracle" begin
-        LP = Potts.LatticePDE
-        LFP = Potts.LatticeFields.Problems
+        LP = PottsDynamics.LatticePDE
+        LFP = PottsDynamics.LatticeFields.Problems
         t, Dt = FieldPDE.t, FieldPDE.Dt
         FieldPDE.@variables u1(..) u2(..) u3(..)
         FieldPDE.@parameters x y z Dp kp

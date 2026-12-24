@@ -11,8 +11,8 @@ You will learn:
 - the one-line library forms `Volume`, `Surface` and `Adhesion`, and per-kind targets.
 
 ```@example energies
-using Potts, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -218,7 +218,7 @@ To extend a term, use the written-out form.
 
 Inside `@potts_model`, `Volume` is always the Potts term. In the REPL, after
 `using CairoMakie`, `Volume` is Makie's plot type of the same name. For the help of the
-term, type `?Potts.Volume`.
+term, type `?PottsDynamics.Volume`.
 
 ## Per-kind parameters
 

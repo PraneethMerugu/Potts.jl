@@ -1,13 +1,13 @@
 # Authoring surface specification
 
-The user-facing language of the rewritten Potts. Principles:
+The user-facing language of the rewritten PottsDynamics. Principles:
 
 1. **Author the Hamiltonian.** Users write `H` as sums over domains; the compiler derives
    ΔH. Named terms (`Volume`, …) are one-line library functions, not special objects.
 2. **Coexist with ModelingToolkit.** A Potts model is an `AbstractSystem`; parameters,
    variables, equations, `Pre`, `Differential`, events, `compose`/`extend`, `@named`,
    `mtkcompile`, `remake`, SymbolicIndexingInterface and `EnsembleProblem` behave as in
-   MTK. PDEs and ODEs are MTK equations; Potts only adds lattice operators and scopes.
+   MTK. PDEs and ODEs are MTK equations; PottsDynamics only adds lattice operators and scopes.
 3. **Dimension-generic and neighborhood-generic.** 1D, 2D and 3D lattices, per-axis
    boundaries and spacing, and neighborhoods of any order, are first class.
 4. **Readable names.** Renames from the current packages are listed in §9.
@@ -17,7 +17,7 @@ The user-facing language of the rewritten Potts. Principles:
 ## 1. A complete model
 
 ```julia
-using Potts
+using PottsDynamics
 
 @potts_model Sorting begin
     @structural_parameters begin
@@ -61,7 +61,7 @@ inner System). Everything the macro does is also available as the plain construc
 | `@structural_parameters` | values baked into generated code (lattice size, orders) | same |
 | `@kinds` | cell kinds; the first is the medium (kind 0); `[frozen]` marks obstacles; `name = (kind, …)` declares a kind class (D-135) | — |
 | `@parameters` | numeric parameters, incl. kind-indexed arrays `J[kind, kind]` | same |
-| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(link)` (a link variable of the model's only relationship) or `e(rel)` (a link variable of `@relationship rel`) | `@variables`, scope is Potts |
+| `@variables` | state with a **scope** in the signature: `x(site)`, `x(cell)`, `x(model)`, `c(field)`, `e(link)` (a link variable of the model's only relationship) or `e(rel)` (a link variable of `@relationship rel`) | `@variables`, scope is PottsDynamics |
 | `@lattice` | `Lattice(dims; boundary, neighborhood, spacing)` | — |
 | `@energy` | Hamiltonian terms as `domain => expression` pairs | — |
 | `@drive` | non-energetic proposal biases (`copy => expr`) | — |
@@ -123,7 +123,7 @@ end
   after flattening), the medium as a member (write `kind[x] == medium || kind[x] ∈ g`), a
   member that is not a kind or an earlier class, a name used by another declaration (D-113:
   "kind class" is a category) or a reserved name.
-- Classes are stored on the `PottsSystem` (`kind_classes`, `Potts.KindClass`; not hashed,
+- Classes are stored on the `PottsSystem` (`kind_classes`, `PottsDynamics.KindClass`; not hashed,
   their effect is in the code). `@extend g = base = Base()` binds a base class like a kind;
   an extension may restate a base class with the same members in the same order and add new
   ones; restating it with other members, or in another order, is an error naming it.
@@ -313,7 +313,7 @@ Chemotaxis(c; strength = μ)                           # a @drive, see §5
      terms down to the empty state (and its cluster's terms, when no alive member is
      left), while `H(after)` no longer contains them. So the check is
      `ΔH == H(after) − H(before) + E_cell(o, empty) [+ E_cluster(empty)]`; the test
-     helpers add this credit with the internal `Potts._killing_credit(prob, u, prop, a)`.
+     helpers add this credit with the internal `PottsDynamics._killing_credit(prob, u, prop, a)`.
      Links carry no credit: the killing copy's ΔH removes o's links at their pre-copy
      energy (`link_delta`). A term with `E(empty) = 0` (e.g. `λ·volume²`) needs no credit.
 
@@ -496,7 +496,7 @@ end
   (`@link`/`@unlink`); then the lifecycle (division, removal, …) and the MCS boundary
   (integrals refreshed, `lag(x, k)` rings pushed). Each stage sees what the earlier ones
   wrote in the same MCS (the ODEs see the updated values, the ticks the stepped unknowns).
-- **Reserved suffixes (D-130).** Names ending in `__ode`, `__tick` or `__next` are Potts'
+- **Reserved suffixes (D-130).** Names ending in `__ode`, `__tick` or `__next` are PottsDynamics'
   internal state slots: any declared name with one is an `ArgumentError` naming the
   quantity and the suffix, at build or `mtkcompile`: variables and parameters (scalar or
   vector, `@variables v(cell)[1:2]`), `@observed` names, and a component's unknowns,
@@ -574,7 +574,7 @@ prob2 = remake(prob; field_solver = ExplicitEuler(substeps = 30, lower_bound = 0
   never a truncation (which grouped different solvers together). A closure or anonymous
   function (`isoutofdomain = (u, p, t) -> …`, `Rodas5P(step_limiter! = …)`) is accepted:
   its canonical string holds a compiler-generated name (`var"#…"`), so the fingerprint
-  also hashes a token drawn when Potts loads. Within a session the same closure, or one
+  also hashes a token drawn when PottsDynamics loads. Within a session the same closure, or one
   of the same type and captures, fingerprints alike and its checkpoints load; across
   sessions the fingerprint always differs, so its checkpoints are session-bound. Named
   functions, callable structs and stable wrappers (`Returns(false)`) load across sessions;
@@ -586,7 +586,7 @@ prob2 = remake(prob; field_solver = ExplicitEuler(substeps = 30, lower_bound = 0
 **Adaptive and stiff solvers (implemented).**
 `ode_solver = Adaptive(Rodas5P(); reltol = 1e-8)` (or a `solvers` entry) integrates cell
 and model ODEs on the host with any SciML ODE algorithm. The user loads OrdinaryDiffEq;
-Potts depends only on SciMLBase. An equation with `rand()` cannot be integrated
+PottsDynamics depends only on SciMLBase. An equation with `rand()` cannot be integrated
 adaptively (the solver re-evaluates the rate at trial steps). The integrator's parameter
 tuple is set to the current cell and MCS before each `reinit!` (P6.0c; before, the
 initial-step guess evaluated the rate with the previous cell's tuple, a stale host
@@ -621,7 +621,7 @@ prob = PottsProblem(sys, op, tspan; field_solver = ExplicitEuler(substeps = 4),
 
 The variable's scope decides what the equation is: a cell variable becomes a batched
 per-cell ODE, a model variable a scalar ODE. `D = Differential(t)` and `t` are MTK's. A
-field is not written here: its PDE is a PDESystem (`using Potts.Fields`), coupled into the
+field is not written here: its PDE is a PDESystem (`using PottsDynamics.Fields`), coupled into the
 model with `@fields` (§12.5). A field line in `@equations` is refused with that route
 (D-320). `MethodOfLines` remains available for PDEs that should not use the built-in
 stencils.
@@ -651,7 +651,7 @@ priority).
 (`@link tether when = …, every = 10`); a rule gets one cadence, and the default is `Every(1)`.
 A rule is checked at the MCS where `mcs % n == 0`, with MCS numbered from 0 as for updates.
 So `Every(2)` and `Every(3)` rules in one model fire at MCS 0, 2, 4, … and at MCS 0, 3, 6, ….
-The programmatic form is `Potts.divide(domain, Potts.Every(n); when = …)`. A model whose
+The programmatic form is `PottsDynamics.divide(domain, PottsDynamics.Every(n); when = …)`. A model whose
 rules all share one cadence pays nothing per MCS for it; the lifecycle pass is skipped
 outright on the other MCS. Under `@extend`, division rules accumulate. An extension's rule
 for kinds the base already divides at another cadence adds to the base's rule and does not
@@ -674,8 +674,8 @@ gives them to a cell, such as the neighbor of longest interface,
 `argmax(common_surface_area(id, n) for n in neighbors(id))`, #172). Both lower onto the
 core events (`EVENT_TRANSITION`,
 `EVENT_REMOVE`). For models built without the macro, the public functions
-`Potts.transition(cells(k) => t; when, every)`, `Potts.remove(cells(k); when, every)` and
-`Potts.divide(cells(k); when, along | normal, every)` make the rules; the target `t` is a
+`PottsDynamics.transition(cells(k) => t; when, every)`, `PottsDynamics.remove(cells(k); when, every)` and
+`PottsDynamics.divide(cells(k); when, along | normal, every)` make the rules; the target `t` is a
 kind number or a kind name (`:b`), resolved when the model compiles. A rule without `when` is
 an `ArgumentError`.
 - Order per cell: a matching `@remove` wins; then the first matching `@transition` (none
@@ -798,7 +798,7 @@ end
 - **Lifecycle.** Removed cells lose their links, daughters start unlinked, in every
   relationship.
 - **Host phases.** `@link`/`@unlink` rules run on the host as `CorePotts.HostPhase`s whose
-  `reads`/`writes` Potts fills in (D-092). On a device, each time the phase runs it copies
+  `reads`/`writes` PottsDynamics fills in (D-092). On a device, each time the phase runs it copies
   down σ (for `@link`), the cell columns the rule reads (centroid trackers, `volume`, the
   cell variables in `when`) and the relationship's adjacency and payload columns, and copies
   only the latter back. The domain mask comes down once per run (it never changes). A `when`
@@ -949,7 +949,7 @@ end
 
 ```julia
 @named clock = ODESystem([D(m) ~ 1 / τ], t; name = :clock)   # mitotic clock, MTK
-using Potts.Fields                                             # the field: a PDESystem
+using PottsDynamics.Fields                                     # the field: a PDESystem
 @variables c(..) = 0.0 src(..)::Bool [input = true]
 field = pdesystem([Differential(t)(c(t, x, y)) ~ Δ(c(t, x, y)) - 0.1c(t, x, y) + src(t, x, y)]; name = :field)
 
@@ -1329,14 +1329,14 @@ when a pair matches the filter in both orders.
 
 ### 12.5 Fields
 
-A model's fields are a plain MTK `PDESystem`, written with `using Potts.Fields` and coupled
-into the model with `@fields` (or `Potts.couple(model, pdesys; inputs)`); front end A's field
+A model's fields are a plain MTK `PDESystem`, written with `using PottsDynamics.Fields` and coupled
+into the model with `@fields` (or `PottsDynamics.couple(model, pdesys; inputs)`); front end A's field
 lines in `@equations`, `@boundary` and `@bcs` were removed in F4-B6 (D-320). The CPM enters
 through inputs (`[input = true]`) that the `@fields` line binds to model expressions; a kind
 table is the model's (`dk => δ[kind]`).
 
 ```julia
-using Potts.Fields
+using PottsDynamics.Fields
 @parameters Do = 10.0 k = 0.1 σ = 1.0
 @variables c(..) = 0.0 o(..) = 0.0 dk(..) [input = true] tumor(..)::Bool [input = true]
 C, O = c(t, x, y), o(t, x, y)
@@ -1379,17 +1379,17 @@ end; solver = Tsit5(), dt = 0.1, time_scale = 1.0
   RK4(substeps = n) | Adaptive(alg))`, or per variable with `solvers` (§6).
 
 **Discrete-time components: Boolean and discrete networks (P6.0k, D-065 Q9, implemented).**
-A Boolean or discrete network is a plain MTK discrete-time `System`; Potts has no network
+A Boolean or discrete network is a plain MTK discrete-time `System`; PottsDynamics has no network
 type and no truth-table helper.
 
 ```julia
-using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters, @named
-k = ShiftIndex(Potts.t, 0)            # one tick per MCS; ShiftIndex(Clock(n * mcs_duration)): every n MCS
-@variables A(Potts.t)::Bool = false B(Potts.t)::Bool = false C(Potts.t)::Bool = false
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters, @named
+k = ShiftIndex(PottsDynamics.t, 0)    # one tick per MCS; ShiftIndex(Clock(n * mcs_duration)): every n MCS
+@variables A(PottsDynamics.t)::Bool = false B(PottsDynamics.t)::Bool = false C(PottsDynamics.t)::Bool = false
 @parameters wnt::Bool = false
 @named grn = System([A(k) ~ wnt | (B(k - 1) & !C(k - 1)),     # x(k-1): the previous tick (synchronous)
                      B(k) ~ A(k - 1),
-                     C(k) ~ !(A(k) | B(k - 1))], Potts.t)       # x(k): A's new value (ordered by MTK)
+                     C(k) ~ !(A(k) | B(k - 1))], PottsDynamics.t)       # x(k): A's new value (ordered by MTK)
 
 @potts_model Tumour begin
     @kinds medium tumour
@@ -1446,7 +1446,7 @@ end
 - Random-order asynchronous updating is written in MTK form: a per-cell draw
   `@equations grn.u ~ rand()` and rules `A(k) ~ ifelse(u < 1/3, f_A, A(k - 1))`.
 - Components compile with ModelingToolkitBase's `mtkcompile`. Full `ModelingToolkit` (AGPL)
-  is not a dependency, and Potts has no extension for it (D-256).
+  is not a dependency, and PottsDynamics has no extension for it (D-256).
 
 **Randomness (implemented).**
 - `rand()` inside a model is a uniform draw in (0, 1), fresh every MCS for every cell or
@@ -1611,7 +1611,7 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
   - Coordinates are lattice indices, so layouts are N-D. On a hexagonal lattice they are
     axial, and a box is a rhombus.
   - **Adding a layout** (P6.1a6, D-091). Subtype `AbstractLayout` and add one method,
-    `Potts.paint!(op::Potts.LayoutState, l, lat)` (its return value is ignored). `op` is
+    `PottsDynamics.paint!(op::PottsDynamics.LayoutState, l, lat)` (its return value is ignored). `op` is
     opaque, used only through the accessors `new_cell!(op, kind) -> id` (the next id,
     `ncells(op) + 1`), `assign!(op, x, id) -> sites written` (a site tuple or a box of
     unit ranges), `owner(op, x)` (0 = medium), `kindof(op, id)`, `ncells(op)` and
@@ -1646,7 +1646,7 @@ PottsProblem(sys, [ownership => σ, kind => kinds, cluster => groups], tspan)
 | Division | parent side randomized by default; neighbours share a face (no corner-only contact) |
 | Morpheus yield | `offset = -yield` |
 
-**Pair-counting notes (topology audit §2.4, §7).** Potts counts each unordered
+**Pair-counting notes (topology audit §2.4, §7).** PottsDynamics counts each unordered
 unlike-owner pair once and applies no lattice factor, to contacts or to `surface`.
 - **CC3D, Artistoo, TST, Chaste** also count each pair once in contact ΔH, so their `J`
   maps 1:1 to `contacts => J` at the same neighborhood (CC3D `NeighborOrder(k)` ↔ ours).
@@ -1669,10 +1669,10 @@ unlike-owner pair once and applies no lattice factor, to contacts or to `surface
   surface target by it (and scale its λ) when porting. Its hex value, and whether
   CC3D applies a hex factor to contact energies too, are **unverified** (no CC3D source
   in the repo; `research/cc3d-connectivity-source-check.md` does not cover it).
-- `per_length = true` (§12.1) is the Potts form of the Morpheus normalization. Its
+- `per_length = true` (§12.1) is the PottsDynamics form of the Morpheus normalization. Its
   closed form is within 0.05 % of every entry of the three tables above (largest
   difference 0.042 %; `test/per_length_tests.jl`, issue #176). Morpheus also has a 1D table
-  (order `k` → `k`); Potts refuses `per_length` in 1D.
+  (order `k` → `k`); PottsDynamics refuses `per_length` in 1D.
 
 ### 12.10 Deliberately skipped
 

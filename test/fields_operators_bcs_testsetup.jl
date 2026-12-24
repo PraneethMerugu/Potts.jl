@@ -1,8 +1,8 @@
 @testsetup module FieldsOpBcsSetup
-using Potts, Test
+using PottsDynamics, Test
 
 module FpPDE
-    using Potts
+    using PottsDynamics
     include(joinpath(@__DIR__, "shared", "field_pde.jl"))
     using .FieldPDE
     @variables c(..) m(..) K(..) w(..) e(..) cfield(..) kA(..)::Bool [input = true]

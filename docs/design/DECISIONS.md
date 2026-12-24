@@ -7805,3 +7805,21 @@ Amended by D-410 (2026-12-24 in PR #352): the experimental MakiePotts render-fra
   2. The id window at 4·10⁹ and the exact inequality of check (c) call `CorePottsMakieExt._cell_color`. Those ids do not fit in the `Int32` of `ownership`, and a pixel has 8 bits per channel. A new check ties the function to the drawn pixels for the other ids.
   3. Check (b) no longer varies the MCS, because a `CPMState` holds none.
 - **Deferred to 0.6.** `potts-inspector` and the extra analysis recipes.
+
+## D-411 The root package is `PottsDynamics` and the repository is `PottsDynamics.jl` (2026-12-24; maintainer rulings of 2026-12-24 on the registered names, refs #256; amends D-394 (frozen files) and the package names of D-393 and #256)
+
+- **Status.** Proposed (rulings given 2026-12-24; the pull request waits for the maintainer's sign-off).
+- **The root package changes its name from `Potts` to `PottsDynamics`.** The UUID (`e4c62a4c-8889-4cc8-ad3a-75efc86c53b9`) and the version (`0.4.0-DEV`) stay. The extension `PottsAMDGPUExt` becomes `PottsDynamicsAMDGPUExt`. There is no `Potts` alias and no deprecation (D-254).
+  - Why: General's AutoMerge asks for an edit distance of at least 3 from every registered name. `Potts` is at distance 2 from Plots, Porta, Posets, Posits and Roots. `PottsDynamics` is at distance 3 from its nearest names, PowerDynamics and Photodynamics (local copy of General of 2026-12-24, 13,134 packages without the `_jll` ones).
+- **The repository changes its name from `Potts.jl` to `PottsDynamics.jl`.** The rename on GitHub follows the merge. GitHub redirects the old address, but the new one does not exist before the rename.
+- **`LatticePDE` keeps its name**, although it is at distance 1 from LatticeSPDE and 2 from Lattice2D. Its registration needs a manual merge.
+- **Also unchanged.** The packages `CorePotts`, `LatticeFields` and `PottsModels`. The DSL and the types: `@potts_model`, `@potts_system`, `PottsProblem`, `PottsIntegrator`, `PottsSolution`, `PottsFrames`, `PottsState`, `PottsCheckpoint`, `PottsSystem`, `PottsCompileError`, `PottsModelInfo`, `PottsPlot` and `PottsBoundaries`. The `POTTS_*` environment variables, `PottsTestRunner`, `PottsDynamicQuantitiesExt`, and the gate lane `GPU-Potts` with its group `GPU_potts`.
+- **Test groups.** `Potts` and `Potts_core`, `_fields`, `_symbolic`, `_qa` and `_gpu` become `PottsDynamics` and `PottsDynamics_*`, and so do the CI shards and the gate lane `Potts`.
+- **Strings that keep `Potts`, because stored results depend on them.**
+  - The random stream names `Potts.draw.<n>`, `Potts.init.<name>` and `Potts.convert.<name>`. `CorePotts.stream_id` hashes them, so a new prefix would change every trajectory with a random draw.
+  - The format tag `Potts.jl frames 1` of saved frames (D-300).
+  - The file names `Potts.jl_…csv` of `openvt_filename`, the naming scheme of the consortium's data.
+- **Fingerprints change.** The model fingerprint hashes the generated code, which names the package. A checkpoint from before the rename does not load after it.
+- **Locks.** `Pkg.resolve` finds the root package by its UUID and keeps the old name in an existing `Manifest.toml`; `using PottsDynamics` then fails in the test environments. `.github/ci/lock_rename.sh` renames the entry in a lock and changes no version. The workflows run it on each lock that they start from. A local checkout runs it once, then `Pkg.resolve()`. Delete it when every saved lock has the new name.
+- **Frozen files (exception to D-394, for this rename).** The reproduction pages, their tests, the acceptance tests and the lifecycle oracle change `Potts` to `PottsDynamics`, and `Potts.jl` to `PottsDynamics.jl`, in one separate commit. The commit changes no seed, target, tolerance, parameter, run length or record.
+- **History keeps the old name.** Past entries of this file, `docs/design/research/`, `docs/agent-memory/`, `ROADMAP.md`, `PROGRESS.md` and the recorded runs under `reproductions/data/` are not edited. The scripts there run at the commit that their provenance names.

@@ -1,9 +1,9 @@
 # Definitions of the Fortuna test files (fortuna_model_tests.jl, fortuna_field_tests.jl):
 # the copy-blocked twin of `FortunaMigration`, cached systems, hand states and Base-Julia
 # oracles that read σ alone.
-using Potts, PottsModels
-using Potts: CorePotts
-using Potts.Layouts: Fill, Group, Interior, Objects, Point, Sphere, layout, overlay
+using PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
+using PottsDynamics.Layouts: Fill, Group, Interior, Objects, Point, Sphere, layout, overlay
 
 const KINDS = (:medium, :substrate, :lid, :cytoplasm, :lamellipodium, :nucleus)
 const SUBSTRATE, LID, CYTOPLASM, LAMELLIPODIUM, NUCLEUS = 1, 2, 3, 4, 5   # kind codes
@@ -48,7 +48,7 @@ end
 # it rests on z = 2, with a 6³ nucleus box around (L ÷ 2 + 1, L ÷ 2 + 1, round(r₀ + 1)).
 # At R = 10, φ_l = 0.05 it has 57 cytoplasm sites at z = 2.
 function resting_op(sys, R, φ_l)
-    L, _, Lz = Potts.lattice(sys).dims
+    L, _, Lz = PottsDynamics.lattice(sys).dims
     r0 = cbrt(((1 - 0.15 - φ_l) * ball_volume(R) + 216) / (4π / 3))
     m = L ÷ 2 + 1
     a = (m, m, round(Int, r0 + 1))

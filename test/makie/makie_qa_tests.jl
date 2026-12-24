@@ -3,8 +3,8 @@
 # imports, ambiguities, methods on the stubs, and the load orders in fresh processes.
 
 @testsetup module MakieQA
-using Test, Potts, CairoMakie, SciMLBase
-using Potts: CorePotts, LatticeFields, LatticePDE
+using Test, PottsDynamics, CairoMakie, SciMLBase
+using PottsDynamics: CorePotts, LatticeFields, LatticePDE
 using CairoMakie: Makie
 # loaded here: `qa_explicit_imports` calls it from the world age of its caller
 using ExplicitImports: ExplicitImports
@@ -29,7 +29,7 @@ end
     MakieQA,
 ] tags = [:makie] begin
     using .MakieQA: EXTENSIONS, STUBS, extension, Makie
-    using Potts
+    using PottsDynamics
     for (parent, name) in EXTENSIONS
         @test extension(parent, name) isa Module
     end
@@ -38,7 +38,7 @@ end
         # a recipe whose name does not match the stub gives the stub no method
         @test (name, length(methods(f)) > 0) == (name, true)
         # the packages above export the same function
-        @test Base.isexported(Potts, name) && getglobal(Potts, name) === f
+        @test Base.isexported(PottsDynamics, name) && getglobal(PottsDynamics, name) === f
         # the documentation is the stub's: a recipe adds "No docstring defined." without one
         # (a comment between the docstring and `@recipe` detaches the docstring)
         text = string(Base.Docs.doc(Base.Docs.Binding(parent, name)))
@@ -155,7 +155,7 @@ end
     using .MakieQA: EXTENSIONS, STUBS
     # LatticeFields and LatticePDE are not direct dependencies of this environment
     load = Dict(
-        "CorePotts" => "using CorePotts", "Potts" => "using Potts",
+        "CorePotts" => "using CorePotts", "PottsDynamics" => "using PottsDynamics",
         "LatticeFields" => "const LatticeFields = Base.require(Base.PkgId(Base.UUID(\
             \"27141c10-c94d-4a11-8a68-94c33ddb5bc4\"), \"LatticeFields\"))",
         "LatticePDE" => "const LatticePDE = Base.require(Base.PkgId(Base.UUID(\
@@ -165,7 +165,7 @@ end
     lattice = ["pottsplot", "pottsboundaries", "contactmap"]
     cases = Dict(
         "CorePotts" => (lattice, [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
-        "Potts" => ([lattice; "fieldplot"], [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
+        "PottsDynamics" => ([lattice; "fieldplot"], [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
         "LatticeFields" => (["fieldplot"], [:LatticeFieldsMakieExt]),
         "LatticePDE" => (["fieldplot"], [:LatticeFieldsMakieExt]),
     )

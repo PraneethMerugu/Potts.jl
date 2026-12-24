@@ -56,7 +56,7 @@ the authors' metric code does.
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> AkeebInvasion(; name = :invasion, J = akeeb_contacts(10.0)) isa PottsSystem
 true
@@ -141,7 +141,7 @@ See also [`AkeebInvasion`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 akeeb_contacts(jlf) = [0.0 2.0 10.0; 2.0 16.0 jlf; 10.0 jlf 5.0]
 
@@ -194,7 +194,7 @@ that is not taller than the slab.
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 lattice = (500, 300)
 point, report = layout(akeeb_layout(; lattice), lattice; report = true)
 t = only(r for r in report if r.type === :InsertUntil)
@@ -246,7 +246,7 @@ growth rates and the cue.
 
 All draws use `StableRNG`, so the state is the same on every Julia version: the leaders
 use `StableRNG(seed)` (inside `InsertUntil`) and the clocks use
-`Potts.layer_rng(seed, :clock)`, a mixed sub-stream, so clocks at consecutive seeds are
+`PottsDynamics.layer_rng(seed, :clock)`, a mixed sub-stream, so clocks at consecutive seeds are
 uncorrelated. The clocks are drawn one cell at a time in cell-number order (a leader draws
 nothing).
 
@@ -266,7 +266,7 @@ Throws an `ArgumentError` for another `seeding`, a lattice that is not 2D (throu
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 prob = PottsProblem(AkeebInvasion(; name = :a), akeeb_state(; seed = 3), (0, 701);
     capacity = 4000)
 ```
@@ -289,7 +289,7 @@ function akeeb_state(;
     # the leader layer allows split followers: no warning
     point = layout(l, lattice)
     σ, kinds = point[1].second, point[2].second
-    rng = Potts.layer_rng(seed, :clock)
+    rng = PottsDynamics.layer_rng(seed, :clock)
     clocks = [
         k === :leader || rand(rng) > pp ? -1.0 : Float64(rand(rng, 0:74))
             for k in kinds
@@ -354,7 +354,7 @@ authors' code has no main tumor to measure then).
 
 # Examples
 ```julia
-using PottsModels, Potts
+using PottsModels, PottsDynamics
 prob = PottsProblem(AkeebInvasion(; name = :a), akeeb_state(), (0, 701); capacity = 4000)
 sol = solve(prob, SequentialCPM(; proposal = VonNeumann(1)); save_everystep = false)
 akeeb_observables(sol.u[end])    # the authors' "MCS 700"
@@ -364,7 +364,7 @@ See also [`akeeb_phenotype`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function akeeb_observables(σ::AbstractMatrix{<:Integer}, kinds::AbstractVector{Symbol})
     A = Analysis
@@ -468,7 +468,7 @@ See also [`akeeb_observables`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function akeeb_phenotype(obs)
     inv, inf = obs.invasive, obs.infiltrative

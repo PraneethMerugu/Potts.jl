@@ -189,12 +189,12 @@ Every lifecycle function runs in a kernel on every backend, the CPU included, wh
 algorithm: it takes plain data, constant globals, or `p`, and must not capture a host
 object or change host state.
 
-Potts generates one from `@divide` rules. Removal and kind transition need a lifecycle
+PottsDynamics generates one from `@divide` rules. Removal and kind transition need a lifecycle
 written by hand. Division requires the moment trackers (`init_moments`) and a `commit!`
 that keeps them current ([`commit_moments!`](@ref)). The lifecycle updates every built-in
 tracker incrementally and does not recount it from `σ`. A hand-written model whose
 `commit!` does not maintain a tracker that the state holds (the moments above all) uses
-stale values for the whole run: its division planes pass through stale centroids. Potts
+stale values for the whole run: its division planes pass through stale centroids. PottsDynamics
 adds `commit_moments!` whenever it adds the moment columns. The moment trackers stay exact
 only while every site of the cell lies within half a period of its anchor on each periodic
 axis. A cell that spreads further (for example a fragmented cell) corrupts its moments for
@@ -334,7 +334,7 @@ See also [`with_capacity`](@ref), [`rebuild_trackers!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct Lifecycle{TR, NO, CN, KI, DV, CD, TK, RU <: Val, BE, RL, OC, DK, TX, RE, CR}
     trigger::TR
@@ -582,7 +582,7 @@ See also [`SiteMin`](@ref), [`recompute_site_sum`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct SiteSum{S, V} end
 SiteSum(sum::Symbol, values::Symbol) = SiteSum{sum, values}()
@@ -605,7 +605,7 @@ See also [`SiteSum`](@ref), [`recompute_site_min!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct SiteMin{M, S, V} end
 SiteMin(min::Symbol, stale::Symbol, values::Symbol) = SiteMin{min, stale, values}()
@@ -747,7 +747,7 @@ See also [`AlongMajorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@re
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct AlongMinorAxis{T} end
 AlongMinorAxis() = AlongMinorAxis{Float64}()
@@ -768,7 +768,7 @@ See also [`AlongMinorAxis`](@ref), [`RandomPlane`](@ref), [`principal_axis`](@re
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct AlongMajorAxis{T} end
 AlongMajorAxis() = AlongMajorAxis{Float64}()
@@ -821,7 +821,7 @@ See also [`RandomSide`](@ref), [`SidedPlane`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct CanonicalSide end
 
@@ -837,7 +837,7 @@ See also [`SidedPlane`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct RandomSide end
 
@@ -861,7 +861,7 @@ lc = Lifecycle(divide_big; normal = SidedPlane(AlongMinorAxis(), RandomSide()))
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct SidedPlane{NO, S}
     normal::NO

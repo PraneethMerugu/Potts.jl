@@ -1,14 +1,14 @@
 # [Boundary lengths and annealed states](@id manual-analysis)
 
-Two measurements of a state sit next to `total_energy` in Potts: the boundary length split
+Two measurements of a state sit next to `total_energy` in PottsDynamics: the boundary length split
 by kind pair, and the annealed copy of a state. They are public but not exported, so call
-them as [`Potts.boundary_lengths`](@ref) and [`Potts.anneal`](@ref). Neither depends on a
+them as [`PottsDynamics.boundary_lengths`](@ref) and [`PottsDynamics.anneal`](@ref). Neither depends on a
 particular model. Graner and Glazier use both to quantify cell sorting: the share of the
 boundary that is heterotypic, measured on states annealed at ``T = 0``.
 
 ## Boundary lengths by kind pair
 
-`Potts.boundary_lengths(prob, u)` counts the bonds of state `u` whose two sites belong to
+`PottsDynamics.boundary_lengths(prob, u)` counts the bonds of state `u` whose two sites belong to
 different owners. A bond is an unordered pair of sites ``\{i, i + o\}``, where ``o`` is an
 offset of the problem's contact neighborhood (or of `neighborhood = …`, for example `VonNeumann(1)`).
 Periodic axes wrap; closed axes and the edge of a lattice domain do not. Each bond counts
@@ -20,12 +20,12 @@ kind. The result has a key `(a, b)` for every pair of kinds, with `a` declared n
 Two cells of one kind count under `(k, k)`.
 
 ```@example analysis
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 
 σ, kinds = graner_glazier_state()
 prob = PottsProblem(GranerGlazier(; name = :gg), [ownership => σ, kind => kinds], (0, 200); seed = 1)
 u = solve(prob, SequentialCPM(); save_everystep = false).u[end]
-L = Potts.boundary_lengths(prob, u)
+L = PottsDynamics.boundary_lengths(prob, u)
 ```
 
 The boundary fractions ``L_{ab} / \sum L`` are the shares of the boundary between each
@@ -33,7 +33,7 @@ pair of kinds. Sorting lowers the heterotypic share `(dark, light)`:
 
 ```@example analysis
 fractions(L) = Dict(k => v / sum(values(L)) for (k, v) in L)
-(start = fractions(Potts.boundary_lengths(prob))[(:dark, :light)], now = fractions(L)[(:dark, :light)])
+(start = fractions(PottsDynamics.boundary_lengths(prob))[(:dark, :light)], now = fractions(L)[(:dark, :light)])
 ```
 
 ## The annealed copy
@@ -44,7 +44,7 @@ annealed copy of each displayed state: the copy dynamics run at ``T = 0`` for a 
 which removes the roughness without moving cells past each other. The run itself continues
 from the unannealed state.
 
-`Potts.anneal(prob, u, mcs; seed = 0, alg = SequentialCPM())` returns that copy: `u` after
+`PottsDynamics.anneal(prob, u, mcs; seed = 0, alg = SequentialCPM())` returns that copy: `u` after
 `mcs` MCS of the problem's copy dynamics with the copy temperature 0 for every proposal,
 whatever the model's temperature expression (a parameter, `3θ`, a per-kind table). Everything
 else is the run's own: the parameters, the lattice and neighborhoods, the proposal, the
@@ -62,10 +62,10 @@ arguments give the same result. A non-finite ``\Delta H`` stops the dynamics, as
 and `anneal` then throws an error instead of returning a partial state.
 
 ```@example analysis
-annealed = [Potts.anneal(prob, u, 32; seed = s) for s in 1:4]
+annealed = [PottsDynamics.anneal(prob, u, 32; seed = s) for s in 1:4]
 (unannealed = sum(values(L)),
- annealed = [sum(values(Potts.boundary_lengths(prob, a))) for a in annealed],
- heterotypic = [fractions(Potts.boundary_lengths(prob, a))[(:dark, :light)] for a in annealed])
+ annealed = [sum(values(PottsDynamics.boundary_lengths(prob, a))) for a in annealed],
+ heterotypic = [fractions(PottsDynamics.boundary_lengths(prob, a))[(:dark, :light)] for a in annealed])
 ```
 
 For a model without drives and with acceptance offset 0, like `GranerGlazier`, an accepted
@@ -100,7 +100,7 @@ lab[3:9, 3:9] .= 1; lab[10:16, 3:9] .= 2; lab[6:14, 11:17] .= 3
 contact = PottsProblem(ContactOnly(; name = :c), [ownership => lab, kind => [:A, :B, :A]], (0, 10))
 J = Dict((:medium, :medium) => 0, (:medium, :A) => 16, (:medium, :B) => 16,
     (:A, :A) => 2, (:A, :B) => 11, (:B, :B) => 14)
-Lc = Potts.boundary_lengths(contact)
+Lc = PottsDynamics.boundary_lengths(contact)
 (ΣJL = sum(J[k] * v for (k, v) in Lc), H = total_energy(contact))
 ```
 

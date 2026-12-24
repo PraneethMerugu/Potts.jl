@@ -6,7 +6,7 @@
 # that other tasks allocate meanwhile (one `sleep` is 112 B). `call_allocated` records every
 # allocation (`Profile.Allocs`, `sample_rate = 1`) and keeps those whose stack has a frame
 # of the call or of our packages: `_measured_call`, the `@noinline` frame that calls `f`, or
-# a method of CorePotts, LatticeFields, LatticePDE, Potts or PottsModels (an inlined frame
+# a method of CorePotts, LatticeFields, LatticePDE, PottsDynamics or PottsModels (an inlined frame
 # carries no method: then a file under one of their `src` directories). The second rule
 # keeps the call's own work on other threads, which `_measured_call` is not on: the
 # chunks of a threaded host loop (LatticeFields' `_host_threaded!`, thread-team workers) and
@@ -33,7 +33,7 @@ using Profile: Profile
 end
 
 # our packages: an allocation with a frame of one of their methods is the measured call's
-const POTTS_PACKAGES = (:CorePotts, :LatticeFields, :LatticePDE, :Potts, :PottsModels)
+const POTTS_PACKAGES = (:CorePotts, :LatticeFields, :LatticePDE, :PottsDynamics, :PottsModels)
 
 # the module of the method that frame `fr` runs, or `nothing` (a C frame, top-level code).
 # An inlined frame may carry its `Method` rather than a method instance.

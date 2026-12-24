@@ -46,7 +46,7 @@ run:
   github:
     connection: praneethmerugu-github
     repositories:
-      - "PraneethMerugu/Potts.jl"
+      - "PraneethMerugu/PottsDynamics.jl"
     permissions:
       contents: read
       issues: write

@@ -1,7 +1,7 @@
 # The published models from lib/PottsModels: the generated code must reproduce the
 # hand-written CorePotts ports in `models.jl` exactly (same ΔH, commit and constraints on
 # every proposal; test/symbolic.jl).
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 isdefined(@__MODULE__, :SingleDivisionFixture) ||
     # test-only models (D-254)
     include(joinpath(@__DIR__, "..", "..", "lib", "PottsModels", "test", "fixtures.jl"))

@@ -114,6 +114,7 @@ runs:
         # Projects require, so a new release of a dependency cannot break a job by itself.
         if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then
           cp "$LOCK" Manifest.toml
+          bash .github/ci/lock_rename.sh Manifest.toml
           echo "Dependencies start from the lock $LOCK_KEY"
         elif [ "$UPDATE_DEPS" = "true" ]; then
           echo "::notice::update_deps: resolving the dependencies afresh"

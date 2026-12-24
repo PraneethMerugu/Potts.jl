@@ -7,17 +7,17 @@
 ] begin
     @testset "MTK-native: parameters are MTK parameters, kind tables array parameters" begin
         sys = MNModel(; name = :mn)
-        ps = Potts.declared_parameters(sys)
+        ps = PottsDynamics.declared_parameters(sys)
         @test all(MTKB.isparameter, ps)
         λ, J, Dk = named(ps, :λ), named(ps, :J), named(ps, :Dk)
         @test J isa Symbolics.Arr && size(J) == (3, 3) && size(Dk) == (3,)
         @test !(λ isa Symbolics.Arr)
-        @test Potts.info(J).role === :kindtable && Potts.info(λ).role === :param
+        @test PottsDynamics.info(J).role === :kindtable && PottsDynamics.info(λ).role === :param
         # negative control: a variable is not a parameter
-        q = named(Potts.declared_variables(sys), :q)
+        q = named(PottsDynamics.declared_variables(sys), :q)
         @test !MTKB.isparameter(q)
         # a scalar default fills the kinds-by-kinds table
-        Js = named(Potts.declared_parameters(MNScalarTable(; name = :m)), :J)
+        Js = named(PottsDynamics.declared_parameters(MNScalarTable(; name = :m)), :J)
         @test Js isa Symbolics.Arr && size(Js) == (2, 2)
     end
 end
@@ -29,31 +29,31 @@ end
 ] begin
     @testset "MTK-native: potts_entity metadata and input built-ins" begin
         sys = MNModel(; name = :mn)
-        q = named(Potts.declared_variables(sys), :q)
-        e = Potts.get_potts_entity(q)
-        @test e isa Potts.Entity && e.role === :cell && e.name === :q
+        q = named(PottsDynamics.declared_variables(sys), :q)
+        e = PottsDynamics.get_potts_entity(q)
+        @test e isa PottsDynamics.Entity && e.role === :cell && e.name === :q
         # one record: the metadata key is LatticePDE's
-        @test e === Potts.info(q)
+        @test e === PottsDynamics.info(q)
         for n in (:volume, :kind, :neighbor_kind, :source, :target, :id)
-            b = unwrap(getfield(Potts.B, n))
+            b = unwrap(getfield(PottsDynamics.B, n))
             # `volume(t)`
-            @test iscall(b) && isequal(only(arguments(b)), unwrap(Potts.t))
+            @test iscall(b) && isequal(only(arguments(b)), unwrap(PottsDynamics.t))
             @test nameof(operation(b)) === n
             @test MTKB.isinput(b)
-            @test Potts.get_potts_entity(b) == Potts.Builtin(n)
+            @test PottsDynamics.get_potts_entity(b) == PottsDynamics.Builtin(n)
         end
         # negative controls: parameters and declared variables are not inputs
-        @test !any(MTKB.isinput, Potts.declared_parameters(sys))
+        @test !any(MTKB.isinput, PottsDynamics.declared_parameters(sys))
         @test !MTKB.isinput(q)
-        @test Potts.get_potts_entity(Potts.t) === nothing
+        @test PottsDynamics.get_potts_entity(PottsDynamics.t) === nothing
         # a built-in has no previous value: `Pre(w[new])` keeps `Pre` on `w` only
-        w = only(MTKB.@variables w(Potts.t))
+        w = only(MTKB.@variables w(PottsDynamics.t))
         isPre(y) = iscall(y) && operation(y) isa MTKB.Pre
-        r = unwrap(Potts._pre(Potts.value_at(w, Potts.B.new)))
+        r = unwrap(PottsDynamics._pre(PottsDynamics.value_at(w, PottsDynamics.B.new)))
         @test operation(r) === LatticePDE.value_at && isPre(arguments(r)[1]) &&
-            isequal(arguments(r)[2], unwrap(Potts.B.new))
+            isequal(arguments(r)[2], unwrap(PottsDynamics.B.new))
         # negative control: MTK's own Pre
-        @test isPre(arguments(unwrap(MTKB.Pre(Potts.value_at(w, Potts.B.new))))[2])
+        @test isPre(arguments(unwrap(MTKB.Pre(PottsDynamics.value_at(w, PottsDynamics.B.new))))[2])
     end
 end
 
@@ -61,18 +61,18 @@ end
     :potts, :mtk_native,
 ] begin
     @testset "MTK-native: reads are LatticePDE's value_at" begin
-        @test Potts.value_at === LatticePDE.value_at
-        @test parentmodule(Potts.value_at) === LatticePDE
+        @test PottsDynamics.value_at === LatticePDE.value_at
+        @test parentmodule(PottsDynamics.value_at) === LatticePDE
         sys = MNModel(; name = :mn)
         ops = Any[]
         function walk(u)
             u = unwrap(u)
             return iscall(u) && (push!(ops, operation(u)); foreach(walk, arguments(u)))
         end
-        foreach(p -> walk(p.second), Potts.hamiltonian(sys))
+        foreach(p -> walk(p.second), PottsDynamics.hamiltonian(sys))
         @test LatticePDE.value_at in ops
         csys = mtkcompile(sys)
-        osys = Potts.ode_system(csys, :cell)
+        osys = PottsDynamics.ode_system(csys, :cell)
         @test length(MTKB.unknowns(osys)) == 1
         σ = zeros(Int32, 12, 12)
         σ[2:4, 2:4] .= 1
@@ -92,7 +92,7 @@ end
     @testset "MTK-native: a kind set in @equations is `ismember`, never `∈`" begin
         function eq_check(M, eq)
             return mn_error(
-                () -> Potts._potts_model(
+                () -> PottsDynamics._potts_model(
                     M, quote
                         @kinds medium tip stalk fluid endothelial = (tip, stalk)
                         @variables q(cell) = 0.0
@@ -156,9 +156,9 @@ end
     :potts, :mtk_native,
 ] begin
     @testset "MTK-native: descriptions and errors name built-ins as written" begin
-        @test Potts._describe(Potts.divide(Potts.cells(1); when = Potts.B.volume >= 4)) ==
+        @test PottsDynamics._describe(PottsDynamics.divide(PottsDynamics.cells(1); when = PottsDynamics.B.volume >= 4)) ==
             "@divide cells(1) when = volume >= 4"
-        @test Potts._builtin_text("neighbor_kind(t) == 0 and cluster_volume(t) and x(t)") ==
+        @test PottsDynamics._builtin_text("neighbor_kind(t) == 0 and cluster_volume(t) and x(t)") ==
             "neighbor_kind == 0 and cluster_volume and x(t)"
     end
 end
@@ -175,7 +175,7 @@ end
             [ownership => σ, kind => [1, 2]], (0, 2)
         )
         p = prob.p
-        @test p isa Potts.PottsParameters
+        @test p isa PottsDynamics.PottsParameters
         @test SS.isscimlstructure(p) && !SS.ismutablescimlstructure(p)
         @test SS.hasportion(SS.Tunable(), p) && SS.hasportion(SS.Constants(), p) &&
             !SS.hasportion(SS.Caches(), p)
@@ -203,12 +203,12 @@ end
         @test e isa ArgumentError
         @test SS.canonicalize(SS.Caches(), p) === (nothing, nothing, nothing)
         @test SS.canonicalize(SS.Discrete(), p) === (nothing, nothing, nothing)
-        r = Potts.SciMLBase.remake(prob; p = q)
+        r = PottsDynamics.SciMLBase.remake(prob; p = q)
         @test typeof(r.p) === typeof(p) && [getproperty(r.p, k) for k in scal] == w
         @test Symbol(solve(r, SequentialCPM()).retcode) === :Success
         asym = collect(Float64, c)
         asym[2] += 1.0
-        @test_throws ArgumentError Potts.SciMLBase.remake(prob; p = crepack(asym))
+        @test_throws ArgumentError PottsDynamics.SciMLBase.remake(prob; p = crepack(asym))
     end
 end
 
@@ -233,14 +233,14 @@ end
         @test p == q && hash(p) == hash(q)
         # property: a == b ⇒ hash(a) == hash(b), across number types
         for n in (0, 1, 7, 100, -3)
-            a = Potts.PottsParameters((; λ = Float64(n), k = n))
-            b = Potts.PottsParameters((; λ = n, k = Float32(n)))
+            a = PottsDynamics.PottsParameters((; λ = Float64(n), k = n))
+            b = PottsDynamics.PottsParameters((; λ = n, k = Float32(n)))
             @test a == b && isequal(a, b) && hash(a) == hash(b)
             @test length(Set([a, b])) == 1 && haskey(Dict(a => 1), b)
         end
         # `-0.0 == 0.0` but they are not `isequal` (and hash apart): isequal objects hash
         # equal
-        z, nz = Potts.PottsParameters((; λ = 0.0)), Potts.PottsParameters((; λ = -0.0))
+        z, nz = PottsDynamics.PottsParameters((; λ = 0.0)), PottsDynamics.PottsParameters((; λ = -0.0))
         @test z == nz && !isequal(z, nz) && length(Set([z, nz])) == 2
     end
 end
@@ -264,14 +264,14 @@ end
         q = repack([1.0, 3.0])
         @test q.λ == 3.0 && q.λ2 == 6.0
         @test SS.replace(SS.Tunable(), p, [1.0, 3.0]) == q
-        r = Potts.SciMLBase.remake(prob; p = q)
+        r = PottsDynamics.SciMLBase.remake(prob; p = q)
         @test r.p == q && typeof(r.p) === typeof(p)
-        ck = Potts.SciMLBase.remake(prob; p = [:λ => 3.0]).p
+        ck = PottsDynamics.SciMLBase.remake(prob; p = [:λ => 3.0]).p
         @test ck.λ == 3.0 && ck.λ2 == 6.0
-        @test Potts.SciMLBase.remake(prob; p = ck).p === ck
-        hand = Potts._with_values(ck, merge(NamedTuple(ck), (λ2 = 7.0,)))
-        @test Potts.SciMLBase.remake(prob; p = hand).p.λ2 == 6.0
-        @test_throws ArgumentError Potts.SciMLBase.remake(prob; p = [:λ => 3.0, :λ2 => 7.0])
+        @test PottsDynamics.SciMLBase.remake(prob; p = ck).p === ck
+        hand = PottsDynamics._with_values(ck, merge(NamedTuple(ck), (λ2 = 7.0,)))
+        @test PottsDynamics.SciMLBase.remake(prob; p = hand).p.λ2 == 6.0
+        @test_throws ArgumentError PottsDynamics.SciMLBase.remake(prob; p = [:λ => 3.0, :λ2 => 7.0])
         p32 = PottsProblem(
             ComputedParams(; name = :c), [ownership => σ, kind => [1]], (
                 0, 2,
@@ -280,9 +280,9 @@ end
         _, repack32, _ = SS.canonicalize(SS.Tunable(), p32.p)
         q1, q2 = repack32([1.0, 3.0]), repack32(Float32[1, 3])
         @test q1 == q2 && typeof(q1) === typeof(q2) === typeof(p32.p) && q1.λ2 === 6.0f0
-        @test Potts.SciMLBase.remake(p32; p = q).p == q1
-        @test Potts.SciMLBase.remake(p32; p = ck).p.λ2 === 6.0f0
-        pi_ = Potts.PottsParameters((n = 3, x = 1.0))
+        @test PottsDynamics.SciMLBase.remake(p32; p = q).p == q1
+        @test PottsDynamics.SciMLBase.remake(p32; p = ck).p.λ2 === 6.0f0
+        pi_ = PottsDynamics.PottsParameters((n = 3, x = 1.0))
         @test SS.canonicalize(SS.Tunable(), pi_)[1] == [1.0] &&
             SS.canonicalize(SS.Constants(), pi_)[1] == [3]
         e = try
@@ -300,9 +300,9 @@ end
         @test typeof(prob3.p) !== typeof(p)
         @test SS.canonicalize(SS.Tunable(), prob3.p)[2]([1.0, 3.0]).λ2 == 9.0
         @test SS.canonicalize(SS.Tunable(), p)[2]([1.0, 3.0]).λ2 == 6.0
-        rb = Potts.SciMLBase.remake(prob; p = prob3.p)
+        rb = PottsDynamics.SciMLBase.remake(prob; p = prob3.p)
         @test typeof(rb.p) === typeof(p) && rb.p.λ2 == 4.0 && prob3.p.λ2 == 6.0
-        stray = Potts.PottsParameters(
+        stray = PottsDynamics.PottsParameters(
             (T = 1.0, λ = 2.0, λ2 = 4.0), (
                 (:λ2,), UInt64(0x1234),
             )
@@ -319,25 +319,25 @@ end
                 [ownership => σ, kind => [1]], (0, 2)
             ).p
         ) === typeof(p)
-        ps3 = Potts._p(
+        ps3 = PottsDynamics._p(
             getfield(
-                Potts.ModelingToolkitBase.mtkcompile(ComputedParams3(; name = :c)),
+                PottsDynamics.ModelingToolkitBase.mtkcompile(ComputedParams3(; name = :c)),
                 :sys
             ),
             :parameters
         )
         e = try
-            Potts._register_derivation!(ps3, Float64, p)
+            PottsDynamics._register_derivation!(ps3, Float64, p)
         catch err
             err
         end
         @test e isa ArgumentError
-        N_ = Potts.Symbolics.Num
+        N_ = PottsDynamics.Symbolics.Num
         a13, f13 = [(:a, N_(1 // 3))], [(:a, N_(1 / 3))]
-        @test Potts._canon_default(a13[1][2]) == Potts._canon_default(f13[1][2])
-        @test !Potts._same_defaults(a13, f13)
-        @test Potts._same_defaults(a13, [(:a, N_(1 // 3))]) &&
-            Potts._same_defaults([(:a, N_(0))], [(:a, N_(0.0))])
+        @test PottsDynamics._canon_default(a13[1][2]) == PottsDynamics._canon_default(f13[1][2])
+        @test !PottsDynamics._same_defaults(a13, f13)
+        @test PottsDynamics._same_defaults(a13, [(:a, N_(1 // 3))]) &&
+            PottsDynamics._same_defaults([(:a, N_(0))], [(:a, N_(0.0))])
         pb = PottsProblem(SameNameB(; name = :c), [ownership => σ, kind => [1]], (0, 2))
         pa = try
             PottsProblem(SameNameA(; name = :c), [ownership => σ, kind => [1]], (0, 2))
@@ -346,7 +346,7 @@ end
         end
         rep(q) = SS.canonicalize(SS.Tunable(), q.p)[2]([1.0, 3.0]).λ2
         refused = pa isa ArgumentError
-        distinct = pa isa Potts.CorePotts.PottsProblem && typeof(pa.p) !== typeof(pb.p) &&
+        distinct = pa isa PottsDynamics.CorePotts.PottsProblem && typeof(pa.p) !== typeof(pb.p) &&
             rep(pa) == 6.0 && rep(pb) == 9.0
         @info "C9 A.f/B.f" refused distinct (
             pa isa Exception ? sprint(showerror, pa) :

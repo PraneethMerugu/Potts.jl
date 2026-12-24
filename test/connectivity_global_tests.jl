@@ -6,8 +6,8 @@
 # in-plane relations: a z offset would itself wrap onto the origin on the thin axis
 
 @testsetup module ConnectivityGlobalSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 const CG_INPLANE = :(Stencil([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]))
 
@@ -105,20 +105,20 @@ end
         ) isa
             PottsProblem
         # the one check, in CorePotts (also `recompute_euler`'s)
-        lat = Potts.CorePotts.Lattice(
+        lat = PottsDynamics.CorePotts.Lattice(
             (5, 5, 1);
             boundary = (
-                Potts.CorePotts.Closed(), Potts.CorePotts.Closed(),
-                Potts.CorePotts.Periodic(),
+                PottsDynamics.CorePotts.Closed(), PottsDynamics.CorePotts.Closed(),
+                PottsDynamics.CorePotts.Periodic(),
             )
         )
-        @test_throws ArgumentError Potts.CorePotts.check_shell_lattice(lat, "Global")
-        @test_throws ArgumentError Potts.CorePotts.recompute_euler(
+        @test_throws ArgumentError PottsDynamics.CorePotts.check_shell_lattice(lat, "Global")
+        @test_throws ArgumentError PottsDynamics.CorePotts.recompute_euler(
             cg_sigma((5, 5, 1)), lat,
             Val(:face), 1
         )
-        @test Potts.CorePotts.check_shell_lattice(
-            Potts.CorePotts.Lattice((5, 5, 1); boundary = Potts.CorePotts.Closed()),
+        @test PottsDynamics.CorePotts.check_shell_lattice(
+            PottsDynamics.CorePotts.Lattice((5, 5, 1); boundary = PottsDynamics.CorePotts.Closed()),
             "Global"
         ) === nothing
     end
@@ -146,7 +146,7 @@ end
         reinit!(integ)
         @test all(iszero, integ.cache.serial.deferred) &&
             all(iszero, integ.cache.serial.count) && all(iszero, integ.cache.serial.filled)
-        Potts.CorePotts.current_state(integ)
+        PottsDynamics.CorePotts.current_state(integ)
         @test integ.stats.connectivity_deferred == 0
         # and the new run counts from 0: the same as a fresh integrator with the same seed
         solve!(integ)
@@ -176,11 +176,11 @@ end
             ); seed = 4
         )
         function wide(f)
-            Potts.CorePotts._FORCE_WIDE_SITES[] = true
+            PottsDynamics.CorePotts._FORCE_WIDE_SITES[] = true
             return try
                 f()
             finally
-                Potts.CorePotts._FORCE_WIDE_SITES[] = false
+                PottsDynamics.CorePotts._FORCE_WIDE_SITES[] = false
             end
         end
         for alg in (SequentialCPM(), CheckerboardCPM())

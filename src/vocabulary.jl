@@ -19,7 +19,7 @@ See also [`get_potts_entity`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct PottsEntity end
 Symbolics.option_to_metadata_type(::Val{:potts_entity}) = PottsEntity
@@ -39,7 +39,7 @@ See also [`PottsEntity`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 get_potts_entity(x) = info(x)
 
@@ -1637,7 +1637,7 @@ See also [`PottsSystem`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 struct KindClass
     name::Symbol
@@ -2434,7 +2434,7 @@ long axis of cell `c` (`a` or `b`), measured from the centroid of `c`. See `inte
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 axis_distance(c, p) = throw(
     ArgumentError(
@@ -2591,7 +2591,7 @@ The cadence of an update or rule: `@before_mcs Every(n) …`, `@after_mcs Every(
 
 The rule runs at the MCS where `mcs % n == 0`, with MCS numbered from 0. So
 `@after_mcs Every(5)` runs after MCS 0, 5, 10, …, and its writes are seen at t = 1, 6, 11,
-…. The default is `Every(1)`, every MCS. [`Potts.updates`](@ref) reports each update's
+…. The default is `Every(1)`, every MCS. [`PottsDynamics.updates`](@ref) reports each update's
 cadence as an `Every`.
 
 # Arguments
@@ -2602,13 +2602,13 @@ cadence as an `Every`.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> Potts.Every(5).n
+julia> PottsDynamics.Every(5).n
 5
 ```
 
-See also [`Potts.updates`](@ref).
+See also [`PottsDynamics.updates`](@ref).
 """
 struct Every
     n::Int
@@ -2819,7 +2819,7 @@ function _rule_cadence(what, args, every)
 end
 
 """
-    Potts.divide(domain, [Every(n)], x => rule, …; when, along = minor_axis(),
+    PottsDynamics.divide(domain, [Every(n)], x => rule, …; when, along = minor_axis(),
         normal = nothing, side = RandomSide(), every = nothing)
 
 The division rule of `@divide`, for models built without the macro.
@@ -2840,11 +2840,11 @@ The division rule of `@divide`, for models built without the macro.
 # Returns
 - A `DivideRule`, for the `divisions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.transition`](@ref), [`Potts.remove`](@ref).
+See also [`PottsDynamics.transition`](@ref), [`PottsDynamics.remove`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function divide(
         d::Union{CellDomain, ClusterDomain}, args...;
@@ -3030,7 +3030,7 @@ end
 _retire_ref(r::RemoveRule) = !(r.to isa Integer && r.to == 0)
 
 """
-    Potts.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
+    PottsDynamics.transition(cells(kinds…) => kind, [Every(n)], x => value, …; when,
         every = nothing)
 
 The transition rule of `@transition`, for models built without the macro.
@@ -3045,11 +3045,11 @@ The transition rule of `@transition`, for models built without the macro.
 # Returns
 - A `TransitionRule`, for the `transitions` of a [`PottsSystem`](@ref).
 
-See also [`Potts.remove`](@ref), [`Potts.divide`](@ref).
+See also [`PottsDynamics.remove`](@ref), [`PottsDynamics.divide`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function transition(p::Pair, args...; when = nothing, every = nothing)
     when === nothing && throw(_missing_when("@transition", "cells(a) => b"))
@@ -3099,7 +3099,7 @@ function transition(d, args...; kw...)
 end
 
 """
-    Potts.remove(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
+    PottsDynamics.remove(cells(kinds…), [Every(n)], [sites => 0 | sites => ref];
         when, every = nothing, writes = [])
 
 The removal rule of `@remove`, for models built without the macro.
@@ -3116,11 +3116,11 @@ The removal rule of `@remove`, for models built without the macro.
 # Returns
 - A `RemoveRule`, for the `removals` of a [`PottsSystem`](@ref).
 
-See also [`Potts.transition`](@ref), [`Potts.divide`](@ref).
+See also [`PottsDynamics.transition`](@ref), [`PottsDynamics.divide`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function remove(d, args...; when = nothing, every = nothing, writes = Any[])
     when === nothing && throw(_missing_when("@remove", "cells(a)"))
@@ -3244,7 +3244,7 @@ function _create_ball(at)
 end
 
 """
-    Potts.create(kind, [Every(n)], x => value, …; when, at, frozen = :skip,
+    PottsDynamics.create(kind, [Every(n)], x => value, …; when, at, frozen = :skip,
         every = nothing)
 
 The creation rule of `@create`, for models built without the macro.
@@ -3262,11 +3262,11 @@ The creation rule of `@create`, for models built without the macro.
 # Returns
 - A `CreateRule`, for the `creates` of a [`PottsSystem`](@ref).
 
-See also [`Potts.remove`](@ref), [`Potts.transition`](@ref).
+See also [`PottsDynamics.remove`](@ref), [`PottsDynamics.transition`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function create(
         k, args...; when = nothing, at = nothing, frozen = :skip, every = nothing
@@ -3352,7 +3352,7 @@ The lattice of a model, and the lattice that a layout is painted on.
   `x -> …`), or `nothing`.
 - `geometry`: `Square()` or `Hexagonal()`.
 
-See also [`Potts.lattice`](@ref), [`core_lattice`](@ref).
+See also [`PottsDynamics.lattice`](@ref), [`core_lattice`](@ref).
 """
 struct LatticeSpec{N, B, S, R, D, G}
     dims::NTuple{N, Int}
@@ -3393,7 +3393,7 @@ See also [`LatticeSpec`](@ref), [`AbstractLayout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function core_lattice(l::LatticeSpec)
     return Lattice(l.dims; boundary = l.boundary, domain = l.domain, geometry = l.geometry)
@@ -3424,7 +3424,7 @@ user. One integrator is created on first use and re-initialized per cell and per
 or systemic models, at host speed (a GPU state is copied once per MCS). If an adaptive ODE
 substep does not reach a successful return code, the run stops and reports that integrator
 return code on the solution's `retcode`. It warns, unless `verbose = false`, and the
-warning tells an ODE `ReturnCode.MaxIters` apart from the MCS `maxiters` of Potts.
+warning tells an ODE `ReturnCode.MaxIters` apart from the MCS `maxiters` of PottsDynamics.
 
 Every keyword and algorithm field enters the problem fingerprint, so a checkpoint resumes
 only under an equal solver. Values must be at most 8 levels deep and not cyclic: deeper
@@ -3451,7 +3451,7 @@ using OrdinaryDiffEq: Rodas5P
 prob = PottsProblem(sys, op, (0, 100); ode_solver = Adaptive(Rodas5P(); reltol = 1e-6))
 ```
 
-See also [`Potts.RK4`](@ref).
+See also [`PottsDynamics.RK4`](@ref).
 """
 struct Adaptive{A, K}
     alg::A
@@ -3460,13 +3460,13 @@ end
 Adaptive(alg; kwargs...) = Adaptive(alg, NamedTuple(kwargs))
 
 """
-    Potts.RK4(; substeps = 1)
+    PottsDynamics.RK4(; substeps = 1)
 
 The classic fourth-order Runge–Kutta method for cell and model ODEs, with `substeps`
 steps per MCS.
 
 Use it as a `PottsProblem`'s `ode_solver`, or as a variable's entry in its `solvers` map.
-It is explicit and fourth order. `Potts.RK4` is not exported, because OrdinaryDiffEq
+It is explicit and fourth order. `PottsDynamics.RK4` is not exported, because OrdinaryDiffEq
 exports a different `RK4`.
 
 # Keywords
@@ -3474,7 +3474,7 @@ exports a different `RK4`.
 
 # Examples
 ```julia
-prob = PottsProblem(sys, op, (0, 100); ode_solver = Potts.RK4(; substeps = 4))
+prob = PottsProblem(sys, op, (0, 100); ode_solver = PottsDynamics.RK4(; substeps = 4))
 ```
 
 See also [`Adaptive`](@ref).
@@ -4502,7 +4502,7 @@ temperature) the name is refused (D-392). Between sweeps the bare name is refuse
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function common_surface_area(a, b)
     Threads.atomic_add!(_FOLDS_BUILT, 1)
@@ -4628,7 +4628,7 @@ nothing when `n = 0`): Σ x over the two cells is conserved.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function transfer(x, pair::Pair; per_site)
     i = info(x)

@@ -1,27 +1,27 @@
-# The Potts side of `field_report`: the report of a `PottsProblem`, a
+# The PottsDynamics side of `field_report`: the report of a `PottsProblem`, a
 # `PottsIntegrator` and a `PottsSolution` prints each field group of the model as
 # LatticeFields prints the groups of a LatticePDE problem (`Problems.group_report`, one
-# function re-exported by Potts): the algorithm, the window (the MCS), the substep count and
+# function re-exported by PottsDynamics): the algorithm, the window (the MCS), the substep count and
 # its cause, the bound, the number types, the implicit facts, the coupling rule's κ, and the
 # run's counters. Oracle: the report of the bare PDESystem
-# (`discretize(Potts.fields(model))` stepped by the owned integrator) prints the same group
+# (`discretize(PottsDynamics.fields(model))` stepped by the owned integrator) prints the same group
 # lines. The report reads what the objects hold: a warm `step!` still allocates nothing
-# after it. Negative control: at 5100e988 `field_report` is not defined in Potts (this file
+# after it. Negative control: at 5100e988 `field_report` is not defined in PottsDynamics (this file
 # fails at its first testset).
 
 @testsetup module FieldsReportSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts, Test
+using PottsDynamics, Test
 
 module FrPDE
-    using Potts: Potts
-    using Potts.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
-    const t = Potts.t
+    using PottsDynamics: PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    const t = PottsDynamics.t
     const Dt = Differential(t)
-    const laplacian = Potts.LatticePDE.laplacian
-    const lattice_domain = Potts.LatticePDE.lattice_domain
+    const laplacian = PottsDynamics.LatticePDE.laplacian
+    const lattice_domain = PottsDynamics.LatticePDE.lattice_domain
     @parameters x y Do = 50.0 sc = 0.01 ec = 0.05 Du = 0.2 ka = 0.3 kb = 0.2
     @variables c(..) = 0.0 u(..) = 0.0 endo(..)::Bool [input = true]
     const C, U, E = c(t, x, y), u(t, x, y), endo(t, x, y)
@@ -121,9 +121,9 @@ end
 ] begin
     @testset "field_report of a Merks-like model at Do = 50 shows the 223 substeps and \
         their cause" begin
-        @test isdefined(Potts, :field_report) && Base.isexported(Potts, :field_report)
-        @test Potts.field_report === Potts.LatticePDE.field_report ===
-            Potts.LatticeFields.Problems.field_report
+        @test isdefined(PottsDynamics, :field_report) && Base.isexported(PottsDynamics, :field_report)
+        @test PottsDynamics.field_report === PottsDynamics.LatticePDE.field_report ===
+            PottsDynamics.LatticeFields.Problems.field_report
         m = FrMerks(; name = :m)
         prob = fr_prob(m)
         rep = sprint(field_report, prob)
@@ -314,7 +314,7 @@ end
     :potts, :fields_report,
 ] begin
     @testset "a coupled model and its bare PDESystem print the same group lines" begin
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         cases = (
             (FrMerks(; name = :m), ExplicitEuler(), ExplicitEuler(), 1),
             (
@@ -335,8 +335,8 @@ end
         for (m, fs, own, ngroups) in cases
             integ = init(fr_prob(m; field_solver = fs), SequentialCPM())
             bare = LP.discretize(
-                Potts.fields(m), LP.LatticeDiscretization(LP.Grid((24, 20)); T = Float64);
-                inputs = collect(Potts.field_inputs(integ))
+                PottsDynamics.fields(m), LP.LatticeDiscretization(LP.Grid((24, 20)); T = Float64);
+                inputs = collect(PottsDynamics.field_inputs(integ))
             )
             oi = init(bare, own; dt = 1.0)
             step!(integ)
@@ -436,7 +436,7 @@ end
             remake(ln_prob; abstol = 1.0e-8, reltol = 1.0e-6), SequentialCPM();
             save_everystep = false
         )
-        @test sol.retcode == Potts.SciMLBase.ReturnCode.Success &&
+        @test sol.retcode == PottsDynamics.SciMLBase.ReturnCode.Success &&
             sol.stats.fields.newton_budget == 0
         # the problem's tolerances reach the at-init phases (checked at construction and in
         # `remake`)
@@ -459,7 +459,7 @@ end
     remake" setup = [FieldsReportSetup] tags = [:potts, :fields_report] begin
     @testset "a model's discretization with fuse = false splits every launch, also \
         after remake" begin
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         m = FrPair(; name = :m)
         function report(p)
             ig = init(p, SequentialCPM())

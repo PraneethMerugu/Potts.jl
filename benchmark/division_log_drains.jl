@@ -7,7 +7,7 @@
 # Columns: the case and algorithm, the MCS run, the drains between read points, the records
 # drained, the divisions, the events and the log's rows.
 include(joinpath(@__DIR__, "gate.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 function count_drains(make, alg, backend, nmcs)
     kw = backend === nothing ? (;) : (; backend)

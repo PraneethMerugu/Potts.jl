@@ -1,14 +1,14 @@
-# Potts.jl
+# PottsDynamics.jl
 
-Potts.jl simulates **cellular Potts models** (CPMs), also called Glazier–Graner–Hogeweg
+PottsDynamics.jl simulates **cellular Potts models** (CPMs), also called Glazier–Graner–Hogeweg
 models. You write a model as equations: the energy (the Hamiltonian) of a tissue, the
 fields and ODEs inside and around cells, and the rules for growth, division and links. The
 compiler derives everything else, including the energy change of every copy attempt, and
 generates fast code for the CPU or a GPU.
 
-Potts.jl follows the conventions of [SciML](https://sciml.ai) and
+PottsDynamics.jl follows the conventions of [SciML](https://sciml.ai) and
 [ModelingToolkit](https://docs.sciml.ai/ModelingToolkit/stable/). If you have used
-`ODEProblem` and `solve`, you already know the workflow. What Potts.jl takes from ModelingToolkit, and
+`ODEProblem` and `solve`, you already know the workflow. What PottsDynamics.jl takes from ModelingToolkit, and
 what it does itself, is set out in [Relation to ModelingToolkit](@ref modelingtoolkit).
 
 !!! note
@@ -18,7 +18,7 @@ what it does itself, is set out in [Relation to ModelingToolkit](@ref modelingto
 
 ## The workflow at a glance
 
-| Step | SciML / ModelingToolkit | Potts.jl |
+| Step | SciML / ModelingToolkit | PottsDynamics.jl |
 |---|---|---|
 | Write a model | `@mtkmodel`, `System` | [`@potts_model`](@ref) |
 | Give initial conditions | `[x => 1.0]` operating point | `[ownership => σ, kind => kinds]`, or a [layout](@ref tutorial-layouts) |
@@ -33,7 +33,7 @@ Time is counted in **Monte Carlo steps** (MCS): one MCS is one copy attempt per 
 
 ## Installation
 
-Potts.jl needs [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Make a folder for
+PottsDynamics.jl needs [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Make a folder for
 your work and start Julia in it from a terminal:
 
 ```
@@ -47,14 +47,14 @@ Start Julia this way each time you use them. In a session that is already open,
 
 ```
 using Pkg
-Pkg.add(["Potts", "PottsModels", "CairoMakie"])
+Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie"])
 ```
 
 The packages:
 
-- Potts is the modeling language.
+- PottsDynamics is the modeling language.
 - PottsModels holds the published models that the example below and Getting started use.
-- CairoMakie draws the figures. Potts.jl plots with [Makie](https://docs.makie.org), and
+- CairoMakie draws the figures. PottsDynamics.jl plots with [Makie](https://docs.makie.org), and
   CairoMakie is the Makie backend for files and notebooks.
 
 The [Fields](@ref fields-getting-started) section uses LatticePDE on its own. For it, also
@@ -68,11 +68,11 @@ the packages then took about 9 s. Both times date from when plotting was a separ
 package, and have not been measured again. The first problem that you build in a session
 takes about a minute to compile its model.
 
-Potts.jl is five packages:
+PottsDynamics.jl is five packages:
 
 | Package | What it is |
 |---|---|
-| **Potts** | The modeling language: `@potts_model`, `PottsProblem`, layouts, components. It re-exports CorePotts. |
+| **PottsDynamics** | The modeling language: `@potts_model`, `PottsProblem`, layouts, components. It re-exports CorePotts. |
 | **CorePotts** | The numerical layer: lattices, solvers, solutions, ensembles, callbacks, GPU kernels. |
 | **PottsModels** | Published models as ordinary `@potts_model` constructors. |
 | **LatticePDE** | Fields: a ModelingToolkit `PDESystem` discretized and solved on a lattice (see [Fields](@ref fields-getting-started)). |
@@ -89,7 +89,7 @@ out with the paper's parameters (it is the same model as the shipped constructor
 `GranerGlazier`), started from the paper's aggregate of 64 cells:
 
 ```@example home
-using Potts, PottsModels, CairoMakie
+using PottsDynamics, PottsModels, CairoMakie
 
 @potts_model CellSorting begin
     @kinds medium dark light
@@ -140,7 +140,7 @@ Main.paper_run("graner_glazier", "") # hide
 - **Looking something up?** The [Manual](@ref manual-models) has one page per part of the
   model language, and the [API](@ref api) lists every exported function.
 - **Using ModelingToolkit already?** [Relation to ModelingToolkit](@ref modelingtoolkit)
-  says which parts of a model are ModelingToolkit systems and which are Potts' own.
+  says which parts of a model are ModelingToolkit systems and which are PottsDynamics' own.
 - **Coming from CompuCell3D or Morpheus?** See the [translation tables](@ref coming-from).
 - **Want a published model?** The [Paper models](@ref paper-status) section has one page
   per paper: it builds the model, shows a video of a full paper-scale run and compares the
@@ -148,13 +148,13 @@ Main.paper_run("graner_glazier", "") # hide
 
 ## Citing
 
-A paper describing Potts.jl is in preparation. Until it is out, please cite the software:
+A paper describing PottsDynamics.jl is in preparation. Until it is out, please cite the software:
 
 ```
 @software{potts_jl,
   author = {Merugu, Praneeth},
-  title  = {Potts.jl: cellular Potts models as equations},
-  url    = {https://github.com/PraneethMerugu/Potts.jl},
+  title  = {PottsDynamics.jl: cellular Potts models as equations},
+  url    = {https://github.com/PraneethMerugu/PottsDynamics.jl},
   year   = {2026}
 }
 ```

@@ -9,7 +9,7 @@
 
 @testsetup module CallbackSetHeapSetup
 include(joinpath(@__DIR__, "shared", "common.jl"))
-using Potts, PottsModels, Test
+using PottsDynamics, PottsModels, Test
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
@@ -27,17 +27,17 @@ end
         ok = 0
         for i in 1:100
             snap = Ref((0, 0))
-            mark = Potts.DiscreteCallback(
+            mark = PottsDynamics.DiscreteCallback(
                 (u, t, integ) -> t == 100, integ -> (snap[] = (1, 2); nothing);
                 save_positions = (false, false)
             )
             sol = solve(
                 remake(prob; seed = 214_200_000 + i), alg; saveat = 0:1185,
-                callback = Potts.CorePotts.CallbackSet(mark, openvt_release(100))
+                callback = PottsDynamics.CorePotts.CallbackSet(mark, openvt_release(100))
             )
             ok += (
                 length(sol.u) == 1186 && snap[] == (1, 2) &&
-                    sol.retcode == Potts.CorePotts.SciMLBase.ReturnCode.Success
+                    sol.retcode == PottsDynamics.CorePotts.SciMLBase.ReturnCode.Success
             )
         end
         GC.gc(true)

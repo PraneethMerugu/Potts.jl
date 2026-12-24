@@ -2,12 +2,12 @@
     FieldsSetup, FieldsOpBcsSetup,
 ] tags = [:potts, :fields] begin
     @testset "operators and aux fields equal LatticePDE's own run, bitwise" begin
-        LP, MTKB = Potts.LatticePDE, Potts.ModelingToolkitBase
+        LP, MTKB = PottsDynamics.LatticePDE, PottsDynamics.ModelingToolkitBase
         tt, DD = MTKB.t_nounits, MTKB.D_nounits
         dims, k, n = (8, 6), 3, 4
         c0 = rand(StableRNG(3), dims...)
-        Potts.ModelingToolkitBase.@parameters x y K0 = 0.4 s = 0.01 ux = 0.3
-        Potts.ModelingToolkitBase.@variables c(..) K(..)
+        PottsDynamics.ModelingToolkitBase.@parameters x y K0 = 0.4 s = 0.01 ux = 0.3
+        PottsDynamics.ModelingToolkitBase.@variables c(..) K(..)
         ce, Ke = c(tt, x, y), K(tt, x, y)
         dom = [
             tt ∈ LP.Interval(0.0, Float64(k)),
@@ -104,7 +104,7 @@ end
         # M3: a module global `y` read in a body (here a binding of `@fields`) warns (base:
         # the coordinate replaced it silently); a declared `x` does not
         m = Module(:FpGlobals)
-        Core.eval(m, :(using Potts; const y = 3.0; const x = 1.0))
+        Core.eval(m, :(using PottsDynamics; const y = 3.0; const x = 1.0))
         P = FdPDE
         @test_logs (
             :warn,
@@ -182,7 +182,7 @@ end
     :potts, :fields,
 ] begin
     @testset "maps, one kind per model, coordinates" begin
-        LP = Potts.LatticePDE
+        LP = PottsDynamics.LatticePDE
         # a map steps once per MCS (`ExplicitMap()` by default): m₁ = x, m₂ = 0.5 m₁ + x, …
         integ = init(
             PottsProblem(FpMap(; name = :f), fd_empty((6, 4)), (0, 3)),
@@ -216,7 +216,7 @@ end
         # B steps the model's map the same way
         bm = LP.solve(
             LP.discretize(
-                Potts.fields(FpMap(; name = :f)),
+                PottsDynamics.fields(FpMap(; name = :f)),
                 LP.LatticeDiscretization(LP.Grid((6, 4)); T = Float64)
             ),
             ExplicitMap()
@@ -229,7 +229,7 @@ end
         err = something(
             fd_err(
                 () -> LP.discretize(
-                    Potts.fields(FpMixed(; name = :f)),
+                    PottsDynamics.fields(FpMixed(; name = :f)),
                     LP.LatticeDiscretization(LP.Grid((6, 4)); T = Float64)
                 )
             ), ""
@@ -383,8 +383,8 @@ end
     :potts, :fields,
 ] begin
     @testset "one substep policy, one warning set" begin
-        LP, LFP, MTKB = Potts.LatticePDE, Potts.LatticeFields.Problems,
-            Potts.ModelingToolkitBase
+        LP, LFP, MTKB = PottsDynamics.LatticePDE, PottsDynamics.LatticeFields.Problems,
+            PottsDynamics.ModelingToolkitBase
         function warns(logs)
             return count(
                 l -> l.level == Base.CoreLogging.Warn &&
@@ -421,8 +421,8 @@ end
         @test rule isa LFP.GroupSubsteps
         # B: the same term in a PDESystem, a sweep over `kw` warns once more (its own
         # program), in B's words
-        Potts.ModelingToolkitBase.@parameters x y Dc = 0.1 kw = 0.5
-        Potts.ModelingToolkitBase.@variables c(..)
+        PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.1 kw = 0.5
+        PottsDynamics.ModelingToolkitBase.@variables c(..)
         ce = c(MTKB.t_nounits, x, y)
         dom = [
             MTKB.t_nounits ∈ LP.Interval(0.0, 1.0),
@@ -464,7 +464,7 @@ end
         σ[2:3, 2:3] .= 1
         op = [ownership => σ, kind => [:A]]
         sys = FxLoop(; name = :x)
-        cv = only(filter(x -> string(x) in ("c", "c(t)"), Potts.declared_variables(sys)))
+        cv = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
         s = solve(
             PottsProblem(sys, op, (0, 3); field_solver = ExplicitEuler(substeps = 2)),
             SequentialCPM()
@@ -473,7 +473,7 @@ end
         for _ in 1:6
             w, c = w - 0.5 * c, c + 0.5 * w
         end
-        @test s.retcode == Potts.SciMLBase.ReturnCode.Success
+        @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.Success
         @test all(≈(w; rtol = 1.0e-14), s.u[end].site.w) &&
             all(≈(c; rtol = 1.0e-14), s.u[end].site.c)
         s2 = solve(

@@ -27,8 +27,8 @@ index. A field equation reads a pair table the same way, with two integer inputs
 indices.
 
 ```@example params
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Params begin
     @kinds medium dark light

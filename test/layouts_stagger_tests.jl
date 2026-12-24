@@ -2,8 +2,8 @@
 # x by `s`, `partial = :wrap` wraps the boxes around a periodic axis; a brick wall.
 
 @testsetup module StaggerSetup
-using Potts, Test
-using Potts.Layouts
+using PottsDynamics, Test
+using PottsDynamics.Layouts
 
 _op(op, key) = only(last(p) for p in op if isequal(first(p), key))
 _σ(l, lat) = _op(layout(l, lat), ownership)

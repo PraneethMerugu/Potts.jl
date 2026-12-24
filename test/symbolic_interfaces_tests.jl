@@ -3,8 +3,8 @@
 # `common_surface_area * J` equals the cell-cell part of `contacts => J`; the refusals.
 
 @testsetup module InterfacesSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 
 # a tiling of 6 × 3 rectangles in rows offset by half a cell, so every cell is elongated
 # and touches up to 6 cells
@@ -179,8 +179,8 @@ end
     InterfacesSetup,
     SymbolicSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: ΔH equals the change of the total energy" begin
         for geometry in (Square(), Hexagonal())
             p = PottsProblem(
@@ -242,8 +242,8 @@ end
     InterfacesSetup,
     SymbolicSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: common_surface_area * J equals the cell-cell contacts" begin
         pc = PottsProblem(ContactsJ(; name = :c), tiling_op(), (0, 10); seed = 1)
         pi = PottsProblem(InterfacesJ(; name = :i), tiling_op(), (0, 10); seed = 1)
@@ -273,8 +273,8 @@ end
 @testitem "interfaces: α = 0 runs the trajectory of the model without the term" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: α = 0 runs the trajectory of the model without the term" begin
         pz = PottsProblem(
             ZajacI(; name = :z), [tiling_op()..., :α => [0.0, 0.0]], (0, 20); seed = 9
@@ -292,8 +292,8 @@ end
 @testitem "interfaces: the store, its capacity and zero warm allocations" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: the store, its capacity and zero warm allocations" begin
         p = PottsProblem(ZajacI(; name = :z), tiling_op(), (0, 5); seed = 2)
         @test p.u0.cell.pair_cell isa Matrix{Int32} && size(p.u0.cell.pair_cell, 1) == 16
@@ -335,8 +335,8 @@ end
     InterfacesSetup,
     SymbolicSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     # At every committed copy, the ΔH that CheckerboardCPM commits against the brute-force
     # change of the total energy, which recomputes every pair from σ. The kernel logs each
     # committed copy and its ΔH (`CopyLog`, plain data, D-403); the host replays the copies
@@ -399,8 +399,8 @@ end
 @testitem "interfaces: the threaded checkerboard keeps the store and the energy" setup = [
     InterfacesSetup,
 ] tags = [:multithreaded] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     Threads.nthreads() >= 4 ||
         error("This testitem requires at least 4 Julia threads \
             (got $(Threads.nthreads())); run GROUP=Multithreaded with `julia -t 4`")
@@ -449,8 +449,8 @@ end
 @testitem "interfaces: the per-link reading (P-Z9) as a reference, end-on" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     using LinearAlgebra: Symmetric, eigen
     # D-386: the mean contact point is the default; the per-link reading (P-Z9) is a
     # reference only. Both readings by a whole-cell traversal of σ, independent of the
@@ -556,8 +556,8 @@ end
 @testitem "interfaces: a full row during a run and the symmetric fast path" setup = [
     InterfacesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: a full row during a run" begin
         # each cell of the tiling touches at most 6 cells, so the start state fits 6
         # slots; at a high temperature a cell soon touches a 7th within one MCS
@@ -575,7 +575,7 @@ end
         sol = @test_logs (:warn, r"max_neighbors") match_mode = :any solve(
             p, SequentialCPM(); save_everystep = false
         )
-        @test sol.retcode == Potts.SciMLBase.ReturnCode.Failure
+        @test sol.retcode == PottsDynamics.SciMLBase.ReturnCode.Failure
         # control: with room for every partner the same run succeeds
         @potts_model Roomy begin
             @kinds medium cell
@@ -589,7 +589,7 @@ end
         end
         p36 = PottsProblem(Roomy(; name = :r), tiling_op(), (0, 200); seed = 3)
         @test solve(p36, SequentialCPM(); save_everystep = false).retcode ==
-            Potts.SciMLBase.ReturnCode.Success
+            PottsDynamics.SciMLBase.ReturnCode.Success
     end
     @testset "interfaces: the symmetric term has no mean of two orders" begin
         # `(E(a, b) + E(b, a)) / 2`, the form of a term that is not symmetric
@@ -600,19 +600,19 @@ end
                     x.args[2].args[1] === :+
             ) || any(mean2, x.args)
         )
-        @test !mean2(Potts.generated_code(ZajacI(; name = :z)).delta_H)
+        @test !mean2(PottsDynamics.generated_code(ZajacI(; name = :z)).delta_H)
         # control: the term that is not symmetric has it
-        @test mean2(Potts.generated_code(AsymI(; name = :a)).delta_H)
+        @test mean2(PottsDynamics.generated_code(AsymI(; name = :a)).delta_H)
     end
 end
 
 @testitem "interfaces: refusals" setup = [InterfacesSetup] tags = [:potts, :symbolic] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     @testset "interfaces: refusals" begin
         op = tiling_op()
         build(M; kw...) = PottsProblem(M(; name = :m, kw...), op, (0, 2))
-        compile_error(f) = refusal(f) isa Potts.PottsCompileError
+        compile_error(f) = refusal(f) isa PottsDynamics.PottsCompileError
         # 3D
         @potts_model I3 begin
             @kinds medium cell
@@ -625,7 +625,7 @@ end
                 I3(; name = :m), [ownership => zeros(Int32, 8, 8, 8)], (0, 1)
             )
         )
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("2D lattices only", sprint(showerror, e))
         # the medium kind
         @potts_model IMed begin
@@ -694,7 +694,7 @@ end
             @sweep Metropolis(; temperature = 6.0)
         end
         e = refusal(() -> build(ILinks))
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         @test occursin("D-386", sprint(showerror, e)) &&
             occursin("interface_links", sprint(showerror, e))
         # names that would collide with the store
@@ -759,7 +759,7 @@ end
         end
         for M in (ILinksIdx, ILinksMul)
             e = refusal(() -> build(M))
-            @test e isa Potts.PottsCompileError && occursin("D-386", sprint(showerror, e))
+            @test e isa PottsDynamics.PottsCompileError && occursin("D-386", sprint(showerror, e))
         end
         # the pair's names outside an interfaces term
         @potts_model ICsaOut begin
@@ -817,7 +817,7 @@ end
                 (ICentOut, "interface_centroid"),
             )
             e = refusal(() -> build(M))
-            @test e isa Potts.PottsCompileError
+            @test e isa PottsDynamics.PottsCompileError
             @test occursin("`$n` is bound only in interfaces terms", sprint(showerror, e))
         end
         # between sweeps the name is the between-sweep `common_surface_area(a, b)` (#172,
@@ -841,7 +841,7 @@ end
         sol = solve(po, SequentialCPM())
         @test sol[obs.n][end][1] > 0 && sol[obs.n][end] == sol[obs.m][end]
         # `max_neighbors` below 1
-        @test refusal(() -> Potts.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
+        @test refusal(() -> PottsDynamics.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
         # control: the reference model builds
         @test refusal(() -> build(ZajacI)) === nothing
     end

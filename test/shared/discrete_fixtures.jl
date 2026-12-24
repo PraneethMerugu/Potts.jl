@@ -4,18 +4,18 @@
 # and out of `DiscreteHybrid`, `discrete_counter_model` and `_discrete_blocks`, and an
 # item's setup cannot see another setup's names (test/symbolic_tests.jl had them in Main
 # with the rest).
-using Potts
-using Potts.ModelingToolkitBase: ShiftIndex, Clock, System, @parameters, @named
+using PottsDynamics
+using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock, System, @parameters, @named
 
-isdefined(@__MODULE__, :_tc) || const _tc = Potts.t      # Potts.t: the model time variable
+isdefined(@__MODULE__, :_tc) || const _tc = PottsDynamics.t      # PottsDynamics.t: the model time variable
 
 # Discrete-time components (D-065): MTK clocked (`Shift`) systems lowered into one
 # per-cell tick phase per clock, after the ODEs. Oracles are hand-computed sequences.
-using Potts.ModelingToolkitBase: ShiftIndex, Clock
+using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock
 
 const _kd = ShiftIndex(_tc, 0)
 
-Potts.ModelingToolkitBase.@variables fz(_tc) = 1.0 dn(_tc) = 0.0 dA(_tc)::Bool = false dB(
+PottsDynamics.ModelingToolkitBase.@variables fz(_tc) = 1.0 dn(_tc) = 0.0 dA(_tc)::Bool = false dB(
     _tc
 )::Bool = false
 
@@ -32,11 +32,11 @@ counter(clock) = System([dn(clock) ~ dn(clock - 1) + dinc], _tc; name = :counter
 
 @named sampler = System([dB(_kd) ~ dsig], _tc)
 
-Potts.ModelingToolkitBase.@variables yx(_tc) = 1.0 xt(_tc) = 0.0
+PottsDynamics.ModelingToolkitBase.@variables yx(_tc) = 1.0 xt(_tc) = 0.0
 
 @parameters yr = 0.0
 
-@named relax = System([Potts.D(yx) ~ -yr * yx, Potts.D(xt) ~ 1.0], _tc)
+@named relax = System([PottsDynamics.D(yx) ~ -yr * yx, PottsDynamics.D(xt) ~ 1.0], _tc)
 
 # asynchronous-style updating in MTK form (gap G9): a per-cell draw decides whether A
 # updates
@@ -126,7 +126,7 @@ const _DISCRETE_ALGS = (
 
 # Several tick phases (cell and model scope, clocks that coincide) read only pre-tick
 # values: the result does not depend on declaration order.
-Potts.ModelingToolkitBase.@variables dX(_tc)::Bool = false dM(_tc) = 0.0 dZ(
+PottsDynamics.ModelingToolkitBase.@variables dX(_tc)::Bool = false dM(_tc) = 0.0 dZ(
     _tc
 )::Bool = false dY(_tc)::Bool = false
 

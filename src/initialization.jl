@@ -1,7 +1,7 @@
 # Entity-local initialization through ModelingToolkit (D-170). The
 # `@initialization_equations` of each scope (cell, model) are the `initialization_eqs` of
 # one MTK `System`, the template of one cell (or the model), built at `mtkcompile`
-# (`initialization_system`). When a problem is built, Potts builds MTK's
+# (`initialization_system`). When a problem is built, PottsDynamics builds MTK's
 # `InitializationProblem` of that scope once, with what is fixed for this problem (written
 # values, operating-point values, built-ins, model values) as its parameters, and solves it
 # for every cell on the host, before the first MCS: the model first, then the cells. The
@@ -10,7 +10,7 @@
 # Semantics are MTK's, made strict (`fully_determined`): a written value (`= 0.0` included)
 # or an operating-point value fixes a variable, a variable declared without one is solved
 # for when its scope's conditions name it. An operating-point value of an algebraic variable
-# (`y ~ expr` in `@equations`) is the condition `expr ~ value`. Potts checks the counts
+# (`y ~ expr` in `@equations`) is the condition `expr ~ value`. PottsDynamics checks the counts
 # itself (a matching of conditions to free variables), so the messages name the variables.
 # Every result is checked against the conditions themselves (`_InitCheck`: a residual small
 # against the size of the terms, and a Jacobian that is not singular), so a condition
@@ -19,7 +19,7 @@
 # link variables) are not supported yet.
 
 """
-    Potts.initialization_system(csys::CompiledPottsSystem, scope::Symbol)
+    PottsDynamics.initialization_system(csys::CompiledPottsSystem, scope::Symbol)
 
 Return the ModelingToolkit system of the cell or model initialization of a compiled
 model.
@@ -43,8 +43,8 @@ An equation that reads no cell quantity is in the model system. A system without
 an ordinary MTK system, which `ModelingToolkitBase.InitializationProblem` accepts.
 
 When a problem is built (and on `remake(prob; u0 = map)`, not on `remake(prob; p = …)`),
-Potts solves the model system once and then the cell system for every cell. The inputs are
-that cell's built-ins, its fixed values and the model's values. Potts checks each result
+PottsDynamics solves the model system once and then the cell system for every cell. The inputs are
+that cell's built-ins, its fixed values and the model's values. PottsDynamics checks each result
 against the equations: an equation set with no solution, or with no unique one (a singular
 Jacobian), throws an `ArgumentError` that names the cell and the variables. An
 operating-point value for an algebraic variable is a condition of that problem alone and
@@ -60,10 +60,10 @@ builds no system here.
 
 # Examples
 ```julia
-init = Potts.initialization_system(mtkcompile(sys), :cell)
+init = PottsDynamics.initialization_system(mtkcompile(sys), :cell)
 ```
 
-See also [`Potts.ode_system`](@ref).
+See also [`PottsDynamics.ode_system`](@ref).
 """
 function initialization_system(c::CompiledPottsSystem, scope::Symbol)
     scope in _ODE_SCOPES || throw(

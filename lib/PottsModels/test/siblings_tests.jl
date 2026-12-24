@@ -530,9 +530,9 @@ const SIBLINGS = Dict(
 struct SibSites <: AbstractLayout          # one cell of :dark on the given sites
     sites::Vector{NTuple{2, Int}}
 end
-function Potts.paint!(op::Potts.LayoutState, l::SibSites, lat)
-    id = Potts.new_cell!(op, :dark)
-    foreach(x -> Potts.assign!(op, x, id), l.sites)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::SibSites, lat)
+    id = PottsDynamics.new_cell!(op, :dark)
+    foreach(x -> PottsDynamics.assign!(op, x, id), l.sites)
     return nothing
 end
 # The connectivity vocabulary primitives outside their first model (Merks, Akeeb, WortelAct
@@ -767,7 +767,7 @@ end
             [ownership => σ, kind => [isodd(k) ? :dark : :light for k in 1:n]],
             (0, 30); seed = 3
         )
-        L = Potts.boundary_lengths(prob)
+        L = PottsDynamics.boundary_lengths(prob)
         @test Set(keys(L)) == Set(
             [
                 (:medium, :medium), (:medium, :dark), (:medium, :light),
@@ -778,24 +778,24 @@ end
             all(>(0), (L[k] for k in keys(L) if k != (:medium, :medium)))
         # Hex(2) bonds include second neighbours: more than the Hex(1) boundary of the same
         # state
-        L1 = Potts.boundary_lengths(prob; neighborhood = Hex(1))
+        L1 = PottsDynamics.boundary_lengths(prob; neighborhood = Hex(1))
         @test sum(values(L)) > sum(values(L1))
         # the 4×4 blocks are far from the T = 0 minimum (V₀ = 20, rough Hex(2) edges):
         # annealing lowers H
-        a = Potts.anneal(prob, 8; seed = 1)
+        a = PottsDynamics.anneal(prob, 8; seed = 1)
         @test total_energy(prob, a) < total_energy(prob)
-        @test a.ownership == Potts.anneal(prob, 8; seed = 1).ownership &&
+        @test a.ownership == PottsDynamics.anneal(prob, 8; seed = 1).ownership &&
             prob.u0.ownership == σ
         # negative control: no MCS, no change
-        @test total_energy(prob, Potts.anneal(prob, 0)) == total_energy(prob)
+        @test total_energy(prob, PottsDynamics.anneal(prob, 0)) == total_energy(prob)
         # no drive, offset 0: H never rises along the annealing (the same seed extends the
         # same path; a killing copy pays λ·V₀² > 0 more in ΔH than in H, so it also lowers
         # H)
-        Hs = [total_energy(prob, Potts.anneal(prob, m; seed = 4)) for m in (0, 1, 2, 4, 8)]
+        Hs = [total_energy(prob, PottsDynamics.anneal(prob, m; seed = 4)) for m in (0, 1, 2, 4, 8)]
         @test issorted(Hs; rev = true) && Hs[end] < Hs[1]
         # and from a state the run has moved (T = 4), H falls again
         u = solve(prob, SequentialCPM(; proposal = Moore(1))).u[end]
-        @test total_energy(prob, Potts.anneal(prob, u, 8; seed = 2)) < total_energy(prob, u)
+        @test total_energy(prob, PottsDynamics.anneal(prob, u, 8; seed = 2)) < total_energy(prob, u)
     end
 end
 
@@ -868,7 +868,7 @@ end
     @testset "Eden and Splits on the periodic hexagonal sorting sibling" begin
         sys = HexSorting(; name = :he)
         seeds = RandomPoints(60; replace = true, seed = 2)
-        distinct = length(unique(Potts.points(seeds, sys)))
+        distinct = length(unique(PottsDynamics.points(seeds, sys)))
         # this seed draws a coinciding pair
         @test distinct < 60
         function denovo(sf)
@@ -891,7 +891,7 @@ end
             Tuple(Int.(o))
                 for o in CorePotts.relation(
                     Hex(2),
-                    Potts.core_lattice(Potts._layout_spec(sys))
+                    PottsDynamics.core_lattice(PottsDynamics._layout_spec(sys))
                 ).offsets
         ]
         nb(q, o) = CartesianIndex(mod1(q[1] + o[1], 30), mod1(q[2] + o[2], 30))

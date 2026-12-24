@@ -217,7 +217,7 @@ end
             )
             @test_throws ArgumentError akeeb_state(; seeding = :other)
         end
-        @test Potts.lattice(
+        @test PottsDynamics.lattice(
             GranerGlazier(; name = :big, lattice = (144, 144), T = 5.0)
         ).dims ==
             (144, 144)

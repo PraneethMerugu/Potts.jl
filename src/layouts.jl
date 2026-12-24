@@ -18,7 +18,7 @@ The supertype of a layer of an initial condition.
 
 Turn a layout into an operating point with [`layout`](@ref), and compose layouts with
 [`overlay`](@ref). A new layout is a subtype with one method,
-`Potts.paint!(op::Potts.LayoutState, l, lat)` (the return value is ignored). `op` is
+`PottsDynamics.paint!(op::PottsDynamics.LayoutState, l, lat)` (the return value is ignored). `op` is
 opaque: the method reads and writes it only through [`new_cell!`](@ref),
 [`assign!`](@ref), [`owner`](@ref), [`kindof`](@ref), [`ncells`](@ref),
 [`record!`](@ref) and [`set_column!`](@ref). It reads the lattice only through
@@ -36,14 +36,14 @@ struct Column <: AbstractLayout
     x::Int
     kind::Symbol
 end
-function Potts.paint!(op::Potts.LayoutState, l::Column, lat)
-    id = Potts.new_cell!(op, l.kind)
-    Potts.assign!(op, (l.x:l.x, 1:size(lat)[2]), id)
-    Potts.record!(op; requested = 1, painted = 1)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Column, lat)
+    id = PottsDynamics.new_cell!(op, l.kind)
+    PottsDynamics.assign!(op, (l.x:l.x, 1:size(lat)[2]), id)
+    PottsDynamics.record!(op; requested = 1, painted = 1)
 end
 ```
 
-See also [`layout`](@ref), [`Potts.paint!`](@ref), [`LayoutState`](@ref).
+See also [`layout`](@ref), [`PottsDynamics.paint!`](@ref), [`LayoutState`](@ref).
 """
 abstract type AbstractLayout end
 
@@ -68,7 +68,7 @@ end
 """
     LayoutState
 
-The paint so far, handed to `Potts.paint!(op::LayoutState, l, lat)`.
+The paint so far, handed to `PottsDynamics.paint!(op::LayoutState, l, lat)`.
 
 `LayoutState` is opaque. A layer reads and writes it only through [`new_cell!`](@ref),
 [`assign!`](@ref), [`owner`](@ref), [`kindof`](@ref), [`ncells`](@ref),
@@ -79,7 +79,7 @@ See also [`AbstractLayout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 mutable struct LayoutState{N}
     const ownership::Array{Int32, N}
@@ -129,7 +129,7 @@ See also [`assign!`](@ref), [`ncells`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function new_cell!(op::LayoutState, kind)
     push!(op.kinds, kind)
@@ -158,7 +158,7 @@ See also [`new_cell!`](@ref), [`owner`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function assign!(op::LayoutState{N}, x::NTuple{N, Integer}, id::Integer) where {N}
     _assign_site!(op, CartesianIndex(x), _cell_id(op, id))
@@ -237,7 +237,7 @@ See also [`kindof`](@ref), [`assign!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 owner(op::LayoutState{N}, x::NTuple{N, Integer}) where {N} = op.ownership[x...]
 owner(op::LayoutState{N}, x::CartesianIndex{N}) where {N} = op.ownership[x]
@@ -258,7 +258,7 @@ See also [`owner`](@ref), [`ncells`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 kindof(op::LayoutState, id::Integer) = op.kinds[id]
 
@@ -279,7 +279,7 @@ See also [`new_cell!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 ncells(op::LayoutState) = length(op.kinds)
 
@@ -311,7 +311,7 @@ See also [`layout`](@ref), [`AbstractLayout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function record!(
         op::LayoutState; requested::Integer, painted::Integer, misses::Integer = 0,
@@ -319,7 +319,7 @@ function record!(
     )
     op.layer == 0 &&
         throw(ArgumentError("record!: called outside a layer's paint!; invoke only inside \
-            `Potts.paint!`"))
+            `PottsDynamics.paint!`"))
     r = op.rows[op.layer]
     r.requested, r.painted, r.misses, r.counted, r.clipped, r.recorded = requested,
         painted, misses, counted, clipped, true
@@ -358,12 +358,12 @@ See also [`Group`](@ref), [`layout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function set_column!(op::LayoutState, name::Symbol, id::Integer, value)
     op.layer == 0 &&
         throw(ArgumentError("set_column!: called outside a layer's paint!; invoke only \
-            inside `Potts.paint!`"))
+            inside `PottsDynamics.paint!`"))
     name in (:ownership, :kind) &&
         throw(ArgumentError("set_column!: `$name` is not a column a layer sets (use \
             new_cell! and assign!)"))
@@ -412,12 +412,12 @@ See also [`Chains`](@ref), [`Rod`](@ref), [`set_column!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function link!(op::LayoutState, name::Symbol, a::Integer, b::Integer)
     op.layer == 0 &&
         throw(ArgumentError("link!: called outside a layer's paint!; invoke only inside \
-            `Potts.paint!`"))
+            `PottsDynamics.paint!`"))
     (1 <= a <= ncells(op) && 1 <= b <= ncells(op) && a != b) ||
         throw(ArgumentError("link!: cells $a and $b must be distinct allocated cells \
             (ncells = $(ncells(op))); use new_cell!"))
@@ -459,7 +459,7 @@ See also [`indomain`](@ref), [`AbstractLayout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 isperiodic(lat::LatticeSpec, d::Integer) = _periodic(lat)[d]
 
@@ -482,7 +482,7 @@ See also [`isperiodic`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function indomain(lat::LatticeSpec{N}, x::NTuple{N, Integer}) where {N}
     return indomain(lat, CartesianIndex(x))
@@ -579,7 +579,7 @@ closer than `spacing` to the first box through the wrap are skipped, so the spac
 holds across the boundary. `layout` throws an `ArgumentError` when no box fits the region.
 
 `jitter = j` moves each box by an integer offset drawn uniformly from `-j:j` along each
-axis, with `Potts.layer_rng(seed)`, in placement order. A box is then pushed back toward
+axis, with `PottsDynamics.layer_rng(seed)`, in placement order. A box is then pushed back toward
 its grid position just enough to stay inside the region (and, under `partial = :skip`,
 whole). Each box moves at most `j` sites, so with `2j ≤ spacing` along every axis no two
 boxes overlap: neighbors keep at least `spacing - 2j` medium sites between them. A jittered
@@ -621,9 +621,9 @@ boxes are numbered in column-major order of their grid indices.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> op = Potts.layout(Potts.Tiling((2, 2); spacing = 1, kinds = [:a, :b]), (5, 5));
+julia> op = PottsDynamics.layout(PottsDynamics.Tiling((2, 2); spacing = 1, kinds = [:a, :b]), (5, 5));
 
 julia> last(op[1])
 5×5 Matrix{Int32}:
@@ -636,13 +636,13 @@ julia> last(op[1])
 
 A brick wall: the odd rows along y are shifted by 1 along the periodic x axis.
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> lat = Potts.Lattice((8, 4); boundary = (Potts.Periodic(), Potts.Closed()));
+julia> lat = PottsDynamics.Lattice((8, 4); boundary = (PottsDynamics.Periodic(), PottsDynamics.Closed()));
 
-julia> l = Potts.Tiling((2, 2); stagger = (1, 0), partial = :wrap, kinds = [:a]);
+julia> l = PottsDynamics.Tiling((2, 2); stagger = (1, 0), partial = :wrap, kinds = [:a]);
 
-julia> last(Potts.layout(l, lat)[1])
+julia> last(PottsDynamics.layout(l, lat)[1])
 8×4 Matrix{Int32}:
  1  1  8  8
  1  1  5  5
@@ -738,7 +738,7 @@ end
 _splits(l::Tiling) = l.splits
 
 """
-    Potts.paint!(op::LayoutState, l::AbstractLayout, lat)
+    PottsDynamics.paint!(op::LayoutState, l::AbstractLayout, lat)
 
 Paint layer `l` into the layout state `op` on lattice `lat`: the one method that a new
 layout defines (see [`AbstractLayout`](@ref)).
@@ -761,7 +761,7 @@ See also [`AbstractLayout`](@ref), [`layout`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function paint! end
 
@@ -1525,14 +1525,14 @@ explicit `Point`.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> Potts.points(Potts.Center(), (40, 42))
+julia> PottsDynamics.points(PottsDynamics.Center(), (40, 42))
 1-element Vector{GeometryBasics.Point{2, Float64}}:
  [20.5, 21.5]
 ```
 
-See also [`RandomPoints`](@ref), [`Potts.points`](@ref).
+See also [`RandomPoints`](@ref), [`PottsDynamics.points`](@ref).
 """
 struct Center end
 
@@ -1543,7 +1543,7 @@ A point pattern: `n` lattice sites of `region` that lie in the lattice's domain,
 uniformly.
 
 Take the region's in-domain sites in column-major order s₁…sₘ and
-`rng = Potts.layer_rng(seed)`. Each point draws `i = rand(rng, 1:m)`:
+`rng = PottsDynamics.layer_rng(seed)`. Each point draws `i = rand(rng, 1:m)`:
 
 - `replace = false`: the points are distinct. A draw is repeated while sᵢ is already
   taken, and `n > m` throws.
@@ -1551,7 +1551,7 @@ Take the region's in-domain sites in column-major order s₁…sₘ and
   allowed (TST-style seeding: coinciding seeds merge in [`Eden`](@ref)). The two rules
   draw the same stream, so they agree up to the first repeated site.
 
-The points are in draw order, each a Cartesian `Point` (see [`Potts.points`](@ref)). On a
+The points are in draw order, each a Cartesian `Point` (see [`PottsDynamics.points`](@ref)). On a
 lattice, throws an `ArgumentError` for `n > m` without replacement, or `n > 0` with
 `m = 0`. `remake(p; seed)` redraws, and `remake(p; replace = true)` switches the rule.
 
@@ -1660,7 +1660,7 @@ function _index_points(v::AbstractVector, lat::LatticeSpec{N}, what) where {N}
 end
 
 """
-    Potts.points(pattern, x) -> Vector{Point{N, Float64}}
+    PottsDynamics.points(pattern, x) -> Vector{Point{N, Float64}}
 
 Return the Cartesian points of a point pattern on `x`.
 
@@ -1676,9 +1676,9 @@ A given `Point` is returned as it is.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> Potts.points([Potts.Center()], (10, 10))
+julia> PottsDynamics.points([PottsDynamics.Center()], (10, 10))
 1-element Vector{GeometryBasics.Point{2, Float64}}:
  [5.5, 5.5]
 ```
@@ -1687,7 +1687,7 @@ See also [`RandomPoints`](@ref), [`Center`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function points(pattern, x)
     lat = _layout_spec(x)
@@ -2038,7 +2038,7 @@ rounds of synchronous random (Eden) growth into the medium.
   order. Take a site with a neighbor (under `neighborhood`) that a cell of this layer owns
   at the start of the round. The site draws one neighbor uniformly, `j = rand(rng, 1:K)`
   over the `K` offsets of `CorePotts.relation`, with one
-  `rng = Potts.layer_rng(seed, :eden)` for the whole layer. If that neighbor is a cell of
+  `rng = PottsDynamics.layer_rng(seed, :eden)` for the whole layer. If that neighbor is a cell of
   this layer at the start of the round, the site joins it at the end of the round. This is
   TST's law: every medium site draws one of its neighbors and copies it only from a growing
   cell. Sites with no growing neighbor cannot change, so they draw nothing. TST grows with
@@ -2515,11 +2515,11 @@ row of the layout report.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> l = Potts.overlay(Potts.Fill(:a), Potts.Fill(:b; region = (1:2, 1:4)));
+julia> l = PottsDynamics.overlay(PottsDynamics.Fill(:a), PottsDynamics.Fill(:b; region = (1:2, 1:4)));
 
-julia> last(Potts.layout(l, (4, 4))[1])
+julia> last(PottsDynamics.layout(l, (4, 4))[1])
 4×4 Matrix{Int32}:
  2  2  2  2
  2  2  2  2
@@ -2600,9 +2600,9 @@ dimension than the lattice. `remake(f; region = …)` works.
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> last(Potts.layout(Potts.Fill(:a; region = (2:3, 2:3)), (4, 4))[1])
+julia> last(PottsDynamics.layout(PottsDynamics.Fill(:a; region = (2:3, 2:3)), (4, 4))[1])
 4×4 Matrix{Int32}:
  0  0  0  0
  0  1  1  0
@@ -2755,14 +2755,14 @@ The `layers`, painted in order exactly as by [`overlay`](@ref), with every cell 
 in one cluster: a compartment cell.
 
 Each layer is a row of the layout report, and cell numbers follow paint order.
-[`layout`](@ref) then also returns `cluster => ids` (see [`Potts.set_column!`](@ref)),
+[`layout`](@ref) then also returns `cluster => ids` (see [`PottsDynamics.set_column!`](@ref)),
 which `PottsProblem` takes for a model with compartments. Many compartment cells are one
 `Group` per cell, `overlay((Group(…) for c in centers)...)`.
 
 A `Group` is the top-level layout or a member of a top-level `overlay`. It throws an
 `ArgumentError` inside another `Group` (directly or through an `overlay`), as the layer of
 a `Splits`, or when a custom layer's `paint!` paints it. A custom layer groups its cells
-with `Potts.set_column!(op, :cluster, id, key)` instead. `remake` does not apply to it.
+with `PottsDynamics.set_column!(op, :cluster, id, key)` instead. `remake` does not apply to it.
 
 # Arguments
 - `layers::AbstractLayout...`: the layers of the compartment cell (at least one; throws an
@@ -2775,7 +2775,7 @@ cyto = Objects(Interior(Circle(Point(5.0, 5.0), 3.0)); kinds = [:cyto])
 overlay(Group(cyto, Fill(:nuc; region = (5:6, 5:6))), Fill(:obstacle; region = (1:10, 1:1)))
 ```
 
-See also [`overlay`](@ref), [`Potts.set_column!`](@ref).
+See also [`overlay`](@ref), [`PottsDynamics.set_column!`](@ref).
 """
 struct Group <: AbstractLayout
     layers::Vector{AbstractLayout}
@@ -2796,7 +2796,7 @@ Group(layers::AbstractLayout...) = Group(AbstractLayout[layers...])
             "Group: a Group is the top-level layout or a member of a top-level overlay; " *
                 "it cannot be inside another Group, the layer of a Splits or painted by " *
                 "a custom layer's paint! (a custom layer groups its cells with \
-                    Potts.set_column!(op, :cluster, label))"
+                    PottsDynamics.set_column!(op, :cluster, label))"
         )
     )
 end
@@ -2990,9 +2990,9 @@ With `report = true`, `layout` also returns one row per leaf layer, in paint ord
 
 # Examples
 ```jldoctest
-julia> using Potts
+julia> using PottsDynamics
 
-julia> op = Potts.layout(Potts.Tiling((2, 2); spacing = 1, kinds = [:a, :b]), (5, 5));
+julia> op = PottsDynamics.layout(PottsDynamics.Tiling((2, 2); spacing = 1, kinds = [:a, :b]), (5, 5));
 
 julia> last(op[2])
 4-element Vector{Symbol}:

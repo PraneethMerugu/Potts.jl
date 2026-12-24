@@ -62,7 +62,7 @@ rules, `@before_mcs`/`@after_mcs` updates, cell ODEs, `@observed` quantities) do
 count, whatever its radius. A `region` you pass that is too small for the model is an
 error.
 
-On a GPU, a phase with fewer than 256 blocks leaves the device mostly idle, and Potts
+On a GPU, a phase with fewer than 256 blocks leaves the device mostly idle, and PottsDynamics
 warns once; such a lattice runs as fast or faster on the CPU. When a lattice has at most
 640 blocks and they fit in one workgroup of the compiled sweep kernel (its largest
 workgroup: 1024 on ROCm, and it can be lower on Metal or CUDA for a kernel that uses many
@@ -169,8 +169,8 @@ A few cells on a mostly-medium lattice, run with and without the option. The att
 agree exactly; the accepted counts are random, with the same expected value.
 
 ```@example boundary
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Dilute begin
     @kinds medium cell
@@ -264,8 +264,8 @@ Metropolis is 0.33 (uniform law) and 0.20 (`UnlikeNeighbor`) from the Boltzmann 
 total variation, and the corrected chains match it.
 
 ```@example laws
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Unlike begin
     @kinds medium cell

@@ -54,7 +54,7 @@ end
     generated_code(sys; T = Float64, field_solver = nothing, ode_solver = ExplicitEuler(),
         solvers = (), discretization = nothing)
 
-Return the code that Potts generates for model `sys`, as expressions.
+Return the code that PottsDynamics generates for model `sys`, as expressions.
 
 Each function is an expression `(args…) -> body` that can be `eval`'d into a plain
 function (for example for JET).
@@ -88,7 +88,7 @@ See also [`CompiledPottsSystem`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function generated_code(
         sys; T::Type = Float64, field_solver = nothing,
@@ -150,7 +150,7 @@ at the declared default. `T` is the scalar type of the generated code and state:
 `LatticeFields.Exec.default_float`; pass the same backend to `init`/`solve`). A field
 declared `@variables c(..) = 0.5 [lattice_storage = S]` in its PDESystem (`Float16`,
 `Float32` or `Float64`) is stored in `S` and computed in its field solver's `compute_type`
-(default `T`). The generated code is `Potts.generated_code(sys; T)`.
+(default `T`). The generated code is `PottsDynamics.generated_code(sys; T)`.
 
 `initializealg` is SciML's initialization algorithm, used here when the problem is built
 (the state is initialized then; `init` and `solve` accept only the problem's own or
@@ -183,7 +183,7 @@ How fields and ODEs are integrated is part of the problem, compiled into its cod
   others. A negative diffusion coefficient, or a coefficient that is not finite at a kind
   table entry, is an `ArgumentError`;
 - `ode_solver` integrates the cell and model ODEs (`D(x) ~ …`, components): `ExplicitEuler(;
-  substeps)` (the default, one step per MCS), `Potts.RK4(; substeps)` or `Adaptive(alg;
+  substeps)` (the default, one step per MCS), `PottsDynamics.RK4(; substeps)` or `Adaptive(alg;
   reltol, …)`;
 - `solvers = [x => solver, …]`, keyed by integrated variables (or a component: all its
   unknowns), overrides them for those variables only (a stiff ODE under
@@ -193,10 +193,10 @@ How fields and ODEs are integrated is part of the problem, compiled into its cod
   out, or a `LatticeDiscretization(Grid(dims))` of the model's lattice, the fields are the
   fused lattice fields described above (`LatticeDiscretization(Grid(dims); fuse = false)`
   runs one launch per kernel, with the same results). Any other discretization steps the
-  problem `discretize(Potts.fields(model), discretization; inputs)` over each MCS window,
+  problem `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS window,
   solved with `field_solver` (required: a SciML algorithm such as `Tsit5()`), on the CPU.
   Each window starts from the fields' current values and the CPM inputs at that MCS
-  ([`Potts.field_inputs`](@ref) names them). The discretization must take
+  ([`PottsDynamics.field_inputs`](@ref) names them). The discretization must take
   `inputs = [name => array, …]` and give an integrator that reads and writes each field by
   name (`getu`, `setu`) as a vector of the lattice's sites in column-major order, and sets
   each input and parameter by name (`setp`). `PottsProblem` and `remake` check this and
@@ -268,7 +268,7 @@ function CorePotts.PottsProblem(
     _check_parameter_tables(c, p)
     expression isa Val{true} && throw(
         ArgumentError(
-            "`expression = Val(true)` is not supported; use `Potts.generated_code(sys; \
+            "`expression = Val(true)` is not supported; use `PottsDynamics.generated_code(sys; \
                 T)` to inspect the code"
         )
     )
@@ -575,7 +575,7 @@ Base.@nospecializeinfer function _given_names(
             ]
         )
         key = k isa Symbol ? k : _unwrap(k)
-        i = key isa Symbol ? nothing : Potts.info(key)
+        i = key isa Symbol ? nothing : PottsDynamics.info(key)
         out[i === nothing ? key : i.name] = v
     end
     return out
@@ -1321,9 +1321,9 @@ function _default_text(d::AbstractArray)
         "]"
 end
 # (as written: no package prefixes, a discrete Bool read `!comp₊s`, not
-# `!Potts._nonzero(comp₊s)`)
+# `!PottsDynamics._nonzero(comp₊s)`)
 function _default_text(d)
-    return replace(string(d), "LatticePDE." => "", r"Potts\._nonzero\(([^()]*)\)" => s"\1")
+    return replace(string(d), "LatticePDE." => "", r"PottsDynamics\._nonzero\(([^()]*)\)" => s"\1")
 end
 # the computed parameter that `x` names in model `c`, or `nothing`
 function _computed_entity(ps, x)
@@ -1966,7 +1966,7 @@ function _position_column(c::CompiledPottsSystem, i, lat, pvals)
     f = _host_default(c, :position, i.name) do
         env = LowerEnv(
             Float64, :site,
-            Dict{Symbol, Any}(:position => :(Potts._position(Float64, ctx, s))),
+            Dict{Symbol, Any}(:position => :(PottsDynamics._position(Float64, ctx, s))),
             getfield(c, :gather_names)
         )
         _host_rgf(
@@ -2339,7 +2339,7 @@ prob = PottsProblem(sys, op, (0, 100); seed = 1)
 total_energy(prob)
 ```
 
-See also [`energy_change`](@ref), [`Potts.hamiltonian`](@ref).
+See also [`energy_change`](@ref), [`PottsDynamics.hamiltonian`](@ref).
 """
 function total_energy(prob::CorePotts.PottsProblem, u = prob.u0)
     info = prob.f.sys
@@ -2389,7 +2389,7 @@ Base.@nospecializeinfer function _set_parameter_map(
     )
     names = Dict{Any, Entity}()
     for x in _p(getfield(info.csys, :sys), :parameters)
-        i = Potts.info(x)
+        i = PottsDynamics.info(x)
         names[_unwrap(x)] = i
         names[i.name] = i
     end
@@ -2550,14 +2550,14 @@ end
 # `setp`/`integ.ps[x] = v` on an integrator: the same conversion, derivation and checks
 # (A-53)
 function CorePotts.set_parameter(info::PottsModelInfo, p::PottsParameters, v, i::Symbol)
-    x = findfirst(x -> Potts.info(x).name === i, _p(getfield(info.csys, :sys), :parameters))
+    x = findfirst(x -> PottsDynamics.info(x).name === i, _p(getfield(info.csys, :sys), :parameters))
     x === nothing && throw(
         ArgumentError(
             "`$i` is not a parameter of $(nameof(info.csys))" *
                 _names_text(i, _parameter_names(getfield(info.csys, :sys)))
         )
     )
-    e = Potts.info(_p(getfield(info.csys, :sys), :parameters)[x])
+    e = PottsDynamics.info(_p(getfield(info.csys, :sys), :parameters)[x])
     _is_symbolic(e.default) &&
         throw(
         ArgumentError(
@@ -2606,14 +2606,14 @@ function CorePotts.set_parameters(info::PottsModelInfo, p::PottsParameters, vals
     params = _p(getfield(info.csys, :sys), :parameters)
     new = Dict{Symbol, Any}()
     for (v, i) in zip(vals, names)
-        x = findfirst(x -> Potts.info(x).name === i, params)
+        x = findfirst(x -> PottsDynamics.info(x).name === i, params)
         x === nothing && throw(
             ArgumentError(
                 "`$i` is not a parameter of $(nameof(info.csys))" *
                     _names_text(i, _parameter_names(getfield(info.csys, :sys)))
             )
         )
-        e = Potts.info(params[x])
+        e = PottsDynamics.info(params[x])
         _is_symbolic(e.default) && throw(ArgumentError(_computed_message(params, e)))
         v = _table_change(getfield(info.csys, :sys), e, v, getproperty(p, i))
         new[i] = _param_value(info.T, v, e)

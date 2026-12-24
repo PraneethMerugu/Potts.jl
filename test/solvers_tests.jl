@@ -14,7 +14,7 @@
             prob = PottsProblem(
                 sys, solver_op(), (0, n); solvers = [
                     solver_var(sys, :s) =>
-                        Potts.RK4(),
+                        PottsDynamics.RK4(),
                 ]
             )
             # two groups: scratch
@@ -45,7 +45,7 @@
             sys, solver_op(),
             (0, 3);
             solvers = [
-                v(:s) => Potts.RK4(), v(:h) => Potts.RK4(),
+                v(:s) => PottsDynamics.RK4(), v(:h) => PottsDynamics.RK4(),
                 v(:w) => Adaptive(Tsit5(); reltol = 1.0e-12, abstol = 1.0e-14),
             ]
         )
@@ -79,7 +79,7 @@ end
         v(n) = solver_var(sys, n)
         prob = PottsProblem(
             sys, solver_op(), (0, 100); solvers = [
-                v(:s) => Potts.RK4(), v(:h) => Potts.RK4(),
+                v(:s) => PottsDynamics.RK4(), v(:h) => PottsDynamics.RK4(),
             ]
         )
         for alg in (SequentialCPM(), CheckerboardCPM())
@@ -91,10 +91,10 @@ end
         # one group → two groups → one group: the state gains and loses its scratch, values
         # kept
         base = PottsProblem(sys, solver_op(), (0, 3))
-        split = remake(base; solvers = [v(:s) => Potts.RK4()])
+        split = remake(base; solvers = [v(:s) => PottsDynamics.RK4()])
         @test haskey(split.u0.cell, :s__ode) && !haskey(split.u0.model, :g__ode)
         @test split.u0.cell.s == base.u0.cell.s
-        direct = PottsProblem(sys, solver_op(), (0, 3); solvers = [v(:s) => Potts.RK4()])
+        direct = PottsProblem(sys, solver_op(), (0, 3); solvers = [v(:s) => PottsDynamics.RK4()])
         @test split.f.fingerprint == direct.f.fingerprint
         @test solve(split, SequentialCPM()).u[end].cell ==
             solve(direct, SequentialCPM()).u[end].cell
@@ -103,7 +103,7 @@ end
             back.f.fingerprint == base.f.fingerprint
         # remake with u0 and solvers together lays out the new state for the new solvers
         both = remake(
-            base; solvers = [v(:s) => Potts.RK4()],
+            base; solvers = [v(:s) => PottsDynamics.RK4()],
             u0 = [ownership => solver_sigma(), kind => [:A], :y => 2.0]
         )
         @test haskey(both.u0.cell, :s__ode) && both.u0.cell.y[1] == 2.0
@@ -115,11 +115,11 @@ end
 ] tags = [:potts, :solvers] begin
     @testset "solvers keys: names, fields, components; errors" begin
         sys = SolverPairYS(; name = :p)
-        bysym = PottsProblem(sys, solver_op(), (0, 2); solvers = [:s => Potts.RK4()])
+        bysym = PottsProblem(sys, solver_op(), (0, 2); solvers = [:s => PottsDynamics.RK4()])
         byvar = PottsProblem(
             sys, solver_op(), (0, 2); solvers = [
                 solver_var(sys, :s) =>
-                    Potts.RK4(),
+                    PottsDynamics.RK4(),
             ]
         )
         @test bysym.f.fingerprint == byvar.f.fingerprint
@@ -127,13 +127,13 @@ end
             () -> PottsProblem(
                 sys, solver_op(), (0, 2); solvers = [
                     :nope =>
-                        Potts.RK4(),
+                        PottsDynamics.RK4(),
                 ]
             )
         ) isa ArgumentError
         @test solver_err(
             () -> PottsProblem(
-                sys, solver_op(), (0, 2); solvers = [:s => Potts.RK4(), :s => Potts.RK4()]
+                sys, solver_op(), (0, 2); solvers = [:s => PottsDynamics.RK4(), :s => PottsDynamics.RK4()]
             )
         ) isa
             ArgumentError
@@ -146,7 +146,7 @@ end
         e = solver_err(
             () -> PottsProblem(
                 fs, op, (0, 2); field_solver = ExplicitEuler(),
-                solvers = [:c => Potts.RK4()]
+                solvers = [:c => PottsDynamics.RK4()]
             )
         )
         @test e isa ArgumentError
@@ -179,39 +179,39 @@ end
             kind => [:A, :B],
         ]
         fp(kw) = PottsProblem(cs, cop, (0, 2); solvers = kw).f.fingerprint
-        @test fp([decay => Potts.RK4()]) == fp([decay.y_c => Potts.RK4()]) ==
-            fp([Symbol("decay₊y_c") => Potts.RK4()])
-        @test fp([clock => Potts.RK4()]) == fp([clock.m_c => Potts.RK4()]) !=
-            fp([decay => Potts.RK4()])
-        @test fp([decay => Potts.RK4()]) != PottsProblem(cs, cop, (0, 2)).f.fingerprint
-        @named lonely = System([Potts.D(y_c) ~ -y_c], _tc)
+        @test fp([decay => PottsDynamics.RK4()]) == fp([decay.y_c => PottsDynamics.RK4()]) ==
+            fp([Symbol("decay₊y_c") => PottsDynamics.RK4()])
+        @test fp([clock => PottsDynamics.RK4()]) == fp([clock.m_c => PottsDynamics.RK4()]) !=
+            fp([decay => PottsDynamics.RK4()])
+        @test fp([decay => PottsDynamics.RK4()]) != PottsProblem(cs, cop, (0, 2)).f.fingerprint
+        @named lonely = System([PottsDynamics.D(y_c) ~ -y_c], _tc)
         e = solver_err(
             () -> PottsProblem(
                 cs, cop, (0, 2); solvers = [
                     lonely =>
-                        Potts.RK4(),
+                        PottsDynamics.RK4(),
                 ]
             )
         )
         @test e isa ArgumentError
         # a PottsSystem is an AbstractSystem too (D-137), never a component key
-        e = solver_err(() -> PottsProblem(cs, cop, (0, 2); solvers = [cs => Potts.RK4()]))
+        e = solver_err(() -> PottsProblem(cs, cop, (0, 2); solvers = [cs => PottsDynamics.RK4()]))
         @test e isa ArgumentError
         # unknown keywords: `@sweep`, `remake`; `f` together with a solver keyword
         @test solver_err(
-            () -> Potts.sweep_spec(:metropolis; temperature = 1.0, substeps = 2)
+            () -> PottsDynamics.sweep_spec(:metropolis; temperature = 1.0, substeps = 2)
         ) isa
             ArgumentError
         e = solver_err(
-            () -> Potts.sweep_spec(
+            () -> PottsDynamics.sweep_spec(
                 :metropolis; temperature = 1.0,
-                ode_solver = Potts.RK4()
+                ode_solver = PottsDynamics.RK4()
             )
         )
         @test e isa ArgumentError
         e = solver_err(() -> remake(bysym; nope = 1))
         @test e isa ArgumentError
-        @test solver_err(() -> remake(bysym; f = byvar.f, ode_solver = Potts.RK4())) isa
+        @test solver_err(() -> remake(bysym; f = byvar.f, ode_solver = PottsDynamics.RK4())) isa
             ArgumentError
     end
 end
@@ -223,7 +223,7 @@ end
 ] begin
     @testset "states given as such are laid out for the scratch (remake, reinit!)" begin
         sys = SolverPairYS(; name = :p)
-        multi = PottsProblem(sys, solver_op(), (0, 4); solvers = [:s => Potts.RK4()])
+        multi = PottsProblem(sys, solver_op(), (0, 4); solvers = [:s => PottsDynamics.RK4()])
         single = PottsProblem(sys, solver_op(), (0, 4))
         # a state without scratch
         plain = solve(single, SequentialCPM()).u[end]
@@ -239,7 +239,7 @@ end
         @test current_state(integ).cell.y == plain.cell.y &&
             haskey(current_state(integ).cell, :s__ode)
         # R3: a solver remake together with a state
-        r3 = remake(single; solvers = [:s => Potts.RK4()], u0 = plain)
+        r3 = remake(single; solvers = [:s => PottsDynamics.RK4()], u0 = plain)
         @test haskey(r3.u0.cell, :s__ode) && r3.f.fingerprint == multi.f.fingerprint
         @test solve(r3, SequentialCPM()).u[end].cell.s ==
             solve(remake(multi; u0 = plain), SequentialCPM()).u[end].cell.s
@@ -252,7 +252,7 @@ end
         e = solver_err(
             () -> reinit!(
                 init(single, SequentialCPM()),
-                Potts.CorePotts.with_capacity(plain, 9)
+                PottsDynamics.CorePotts.with_capacity(plain, 9)
             )
         )
         @test e isa ArgumentError
@@ -275,11 +275,11 @@ end
             )
             own = PottsProblem(
                 OwnUnknownIndex(; name = :o), op([1.0, 2.0]), (0, 2);
-                ode_solver = Potts.RK4()
+                ode_solver = PottsDynamics.RK4()
             )
             plain = PottsProblem(
                 OwnUnknownPlain(; name = :o), op([1.0, 2.0]), (0, 2);
-                ode_solver = Potts.RK4()
+                ode_solver = PottsDynamics.RK4()
             )
             # an own read needs no scratch
             @test !haskey(own.u0.cell, :y__ode)
@@ -294,9 +294,9 @@ end
             @test traj == [[1.0, 2.0], [2.0, 1.0], [1.0, 2.0], [2.0, 1.0]]
         end
         # the detector: a hoisted fold or reads of non-ODE cell variables need no scratch
-        @test !Potts._ode_reads_other_cells(mtkcompile(SolverPairYS(; name = :p)))
-        @test Potts._ode_reads_other_cells(mtkcompile(JacobiGather(; name = :g)))
-        @test !Potts._ode_reads_other_cells(mtkcompile(OwnUnknownIndex(; name = :o)))
+        @test !PottsDynamics._ode_reads_other_cells(mtkcompile(SolverPairYS(; name = :p)))
+        @test PottsDynamics._ode_reads_other_cells(mtkcompile(JacobiGather(; name = :g)))
+        @test !PottsDynamics._ode_reads_other_cells(mtkcompile(OwnUnknownIndex(; name = :o)))
     end
 end
 
@@ -313,7 +313,7 @@ end
             ode_solver = ExplicitEuler(substeps = 4)
         )
         @test !haskey(prob.u0.cell, :y__ode)
-        @test !Potts._ode_reads_other_cells(mtkcompile(IndexLocal(; name = :d)))
+        @test !PottsDynamics._ode_reads_other_cells(mtkcompile(IndexLocal(; name = :d)))
         for alg in (
                 SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(;
                     proposal = Moore(1)
@@ -339,9 +339,9 @@ end
         )
         f = prob.f
         @test f.footprint.read == 1
-        @test Potts.CorePotts.radius(prob.relations.far) == 2
+        @test PottsDynamics.CorePotts.radius(prob.relations.far) == 2
         # read only after the MCS
-        @test !(:far in Potts.CorePotts.copy_step_relations(f.sys, f))
+        @test !(:far in PottsDynamics.CorePotts.copy_step_relations(f.sys, f))
         @test Symbol(solve(prob, CheckerboardCPM()).retcode) === :Success
         # the checkerboard's spacing with two parts: the gap between two blocks' active
         # sub-regions
@@ -352,34 +352,34 @@ end
         # `far` is not a copy-step read
         @test spacing(prob) == 1
         # `anneal` (zero temperature around the generated one) keeps the generated reads
-        @test Potts.anneal(prob, 2; alg = CheckerboardCPM()) isa Potts.CorePotts.CPMState
+        @test PottsDynamics.anneal(prob, 2; alg = CheckerboardCPM()) isa PottsDynamics.CorePotts.CPMState
         # a bias reading `far` (reach 2) against footprint 1: the spacing widens to cover it
         # (D-271)
         farbias = (st, p, prop, ctx) -> length(ctx.far) < 0
-        biased = Potts.CorePotts.CPMFunction(
+        biased = PottsDynamics.CorePotts.CPMFunction(
             f.delta_H; f.commit!, f.constraint, f.temperature,
             bias = farbias, f.phases, f.lifecycle, f.acceptance, f.footprint,
             f.fingerprint, f.sys, f.track, f.connectivity
         )
-        @test Potts.CorePotts.copy_step_relations(f.sys, biased) === nothing
+        @test PottsDynamics.CorePotts.copy_step_relations(f.sys, biased) === nothing
         @test spacing(remake(prob; f = biased)) >= 2
         @test Symbol(solve(remake(prob; f = biased), CheckerboardCPM()).retcode) ===
             :Success
         @test Symbol(solve(remake(prob; f = biased), SequentialCPM()).retcode) === :Success
         # a swapped ΔH (or temperature) likewise
         dH = (st, p, prop, ctx) -> f.delta_H(st, p, prop, ctx) + 0.0 * length(ctx.far)
-        swapped = Potts.CorePotts.CPMFunction(
+        swapped = PottsDynamics.CorePotts.CPMFunction(
             dH; f.commit!, f.constraint, f.temperature,
             f.phases, f.lifecycle, f.acceptance, f.footprint,
             f.fingerprint, f.sys, f.track, f.connectivity
         )
         @test spacing(remake(prob; f = swapped)) >= 2
-        Tswap = Potts.CorePotts.CPMFunction(
+        Tswap = PottsDynamics.CorePotts.CPMFunction(
             f.delta_H; f.commit!, f.constraint,
             temperature = (st, p, prop, ctx) -> 2.0, f.phases, f.lifecycle, f.acceptance,
             f.footprint,
             f.fingerprint, f.sys, f.track, f.connectivity
         )
-        @test Potts.CorePotts.copy_step_relations(f.sys, Tswap) === nothing
+        @test PottsDynamics.CorePotts.copy_step_relations(f.sys, Tswap) === nothing
     end
 end

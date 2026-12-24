@@ -1,8 +1,8 @@
 # Quality checks of PottsModels: Aqua, ExplicitImports, API docs, the error-message rules,
 # JET and allocations.
 @testsetup module QualitySetup
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using AllocCheck: AllocCheck
 using JET: @test_opt
 include(joinpath(@__DIR__, "..", "..", "..", "test", "shared", "qa_common.jl"))
@@ -45,7 +45,7 @@ end
                 save_everystep = false
             )
             step!(integ)
-            @test_opt target_modules = (PottsModels, Potts, CorePotts) step!(integ)
+            @test_opt target_modules = (PottsModels, PottsDynamics, CorePotts) step!(integ)
             # at the lanes' threads (CI: -t 4); a host-only step, so `@allocated` (D-404)
             @test (@allocated step!(integ)) == 0
             # AllocCheck static verification on pure scalar helper / warm integrator

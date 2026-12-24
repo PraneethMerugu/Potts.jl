@@ -38,7 +38,7 @@ _unwrap(x) = Symbolics.unwrap(x)
 # ---------------------------------------------------------------------------------------
 # Canonical order (D-107). Symbolics stores a sum or product as a dictionary and hands its
 # operands out in the order of their hashes, which involve function identities (a
-# Potts-registered operator's hash changes with each package build). Everything that
+# PottsDynamics-registered operator's hash changes with each package build). Everything that
 # reaches generated code is therefore put in an order read from the model alone: `lower`
 # emits the operands of a commutative `+`/`*` sorted by their code (`_code_key`), and the
 # names and slots numbered while compiling (hoisted folds, gather relations,
@@ -154,23 +154,23 @@ function lower(x, env::LowerEnv)
     op === laplacian && throw(
         PottsCompileError(
             "`laplacian` is a field operator: the field compiler lowers it in a field's " *
-                "PDESystem (`@fields`, `Potts.couple`); it is not available \
+                "PDESystem (`@fields`, `PottsDynamics.couple`); it is not available \
                     in $(_MODE_NAMES[env.mode])"
         )
     )
     # cell references (R6, D-066 item 5): liveness, sources, the enclosing cell of a fold
     op === cell_alive && return :(
-        Potts._alive_slot(
+        PottsDynamics._alive_slot(
             $(_ref_ctx()), $(_refst(env)).cell.volume, $(lower(args[1], env))
         )
     )
     if op === cluster_sibling
         cl, k = lower(args[1], env), lower(args[2], env)
         ctr = _ref_counter(_SIBLING_LABEL)
-        ctr === nothing && return :(Potts._sibling(st.cell, $cl, Int32($k)))
-        return :(Potts._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
+        ctr === nothing && return :(PottsDynamics._sibling(st.cell, $cl, Int32($k)))
+        return :(PottsDynamics._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
     end
-    op === as_ref && return :(Potts._as_slot($(lower(args[1], env))))
+    op === as_ref && return :(PottsDynamics._as_slot($(lower(args[1], env))))
     op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
     if op === outer_value
         haskey(env.bind, :__outer) ||
@@ -200,7 +200,7 @@ function lower(x, env::LowerEnv)
                 division conditions or observed quantities"))
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[1])))
         return :(
-            Potts._centroid_axis(
+            PottsDynamics._centroid_axis(
                 $(env.T), st.cell, ctx.lattice, $(env.bind[:__cell]), $k
             )
         )
@@ -211,7 +211,7 @@ function lower(x, env::LowerEnv)
                 on-copy updates"))
         k = Int(SymbolicUtils.unwrap_const(_unwrap(args[2])))
         return :(
-            Potts._displacement_axis(
+            PottsDynamics._displacement_axis(
                 $(env.T), st.cell, ctx.lattice, prop, $(lower(args[1], env)), $k
             )
         )
@@ -234,7 +234,7 @@ function lower(x, env::LowerEnv)
         )
         y = _unwrap(args[1])
         return :(
-            Potts._over_cluster(
+            PottsDynamics._over_cluster(
                 st.cell, st.cell.$(_integral_name(arguments(y)[1])),
                 $(env.bind[:__cell])
             )
@@ -258,12 +258,12 @@ function lower(x, env::LowerEnv)
         k = _literal_axis(op === ref_centroid ? "centroid" : "separation", args[end])
         op === ref_centroid &&
             return :(
-            Potts._ref_centroid_axis(
+            PottsDynamics._ref_centroid_axis(
                 $(env.T), st.cell, ctx, $(lower(args[1], env)), $k
             )
         )
         return :(
-            Potts._separation_axis(
+            PottsDynamics._separation_axis(
                 $(env.T), st.cell, ctx,
                 $(lower(args[1], env)), $(lower(args[2], env)), $k
             )
@@ -273,7 +273,7 @@ function lower(x, env::LowerEnv)
         k = _literal_axis("minimum_image", args[2])
         _PIECES_HEX[] && throw(PottsCompileError(_HEX_MINIMUM_IMAGE))
         return :(
-            Potts._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
+            PottsDynamics._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
         )
     end
     if _is_history_op(op)
@@ -288,7 +288,7 @@ function lower(x, env::LowerEnv)
         # stays a Dual; a `Bool` sums in `Int`)
         acc, j = gensym(:window), gensym(:lag)
         return quote
-            $acc = Potts._window_start($(_retarget_history(x, mcs, 1, names)))
+            $acc = PottsDynamics._window_start($(_retarget_history(x, mcs, 1, names)))
             for $j in 2:$k
                 $acc += $(_retarget_history(x, mcs, j, names))
             end
@@ -315,6 +315,9 @@ function lower(x, env::LowerEnv)
                 )
             )
         end
+        # The prefix `Potts.` of the stream names (`Potts.draw.`, `Potts.init.`,
+        # `Potts.convert.`) is hashed into every draw: it stays as it is although the
+        # package is now PottsDynamics (D-411), or each trajectory and record changes.
         stream = CorePotts.stream_id("Potts.draw.$n")
         return :(
             CorePotts.uniform($(env.T), CorePotts.draw($key, $mcs, $entity, $stream)[1])
@@ -335,15 +338,15 @@ function lower(x, env::LowerEnv)
             # ROCm's `pow` compute in Float64; a negative power of an integer is in the
             # model's float type
             x = lower(args[1], env)
-            e < 0 && (x = :(Potts._tofloat($(env.T), $x)))
-            return :(Potts.LatticeFields.Compile.powi($x, $(Int(e))))
+            e < 0 && (x = :(PottsDynamics._tofloat($(env.T), $x)))
+            return :(PottsDynamics.LatticeFields.Compile.powi($x, $(Int(e))))
         end
     end
     # float-valued functions compute in the model's scalar type (no Float64 from Int args)
     if op in _FLOAT_OPS || op === (^)
         return Expr(
             :call, op,
-            map(a -> :(Potts._tofloat($(env.T), $(lower(a, env)))), args)...
+            map(a -> :(PottsDynamics._tofloat($(env.T), $(lower(a, env)))), args)...
         )
     end
     # `+`/`*` as left-associated binary calls: varargs calls above 32 arguments allocate
@@ -380,7 +383,7 @@ function _site_read(i::Entity, j)
     else
         :(
             @inbounds st.site.$(i.name)[
-                Potts._coarse_site($j, size(st.ownership), $(trailing_zeros(L.k))),
+                PottsDynamics._coarse_site($j, size(st.ownership), $(trailing_zeros(L.k))),
             ]
         )
     end
@@ -518,7 +521,7 @@ function _retarget_history(ex, mcs, k, names)
             ring = _cell_ring(name, names)
             ring === nothing || return _cell_lag_view(ring, name, mcs, k)
         elseif (ex.args[1] == :(st.site) || ex.args[1] == :(st.model)) && name in names
-            return :(Potts._LagView($(Expr(:., :(st.history), QuoteNode(name))), $mcs, $k))
+            return :(PottsDynamics._LagView($(Expr(:., :(st.history), QuoteNode(name))), $mcs, $k))
         end
     end
     # a moment descriptor `CorePotts.n(T, st.cell, lattice, c)`: of the lagged moments
@@ -548,7 +551,7 @@ end
 function _cell_lag_view(ring, name, mcs, k)
     h(n) = Expr(:., :(st.history), QuoteNode(n))
     return :(
-        Potts._CellLagView(
+        PottsDynamics._CellLagView(
             $(h(ring)), $(h(_history_filled(ring))), st.cell.generation, st.cell.$name,
             $mcs, $k
         )
@@ -1000,8 +1003,8 @@ end
 
 # The reads of cell values and kinds in code lowered with `env`: without a branch in code
 # for a contact pair (`_slotval`)
-_cellread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotval) : :(Potts._cellval)
-_kindread(env::LowerEnv) = env.mode === :contact ? :(Potts._slotkind) : :(Potts._cellkind)
+_cellread(env::LowerEnv) = env.mode === :contact ? :(PottsDynamics._slotval) : :(PottsDynamics._cellval)
+_kindread(env::LowerEnv) = env.mode === :contact ? :(PottsDynamics._slotkind) : :(PottsDynamics._cellkind)
 
 # ---------------------------------------------------------------------------------------
 # Cell references (R6; D-066 item 5, D-231)
@@ -1180,10 +1183,10 @@ function _lower_deref(i::Entity, ref, env)
     # tracked: a dereference of a dead referent (nonzero, not alive) is counted for its term
     rc = _ref_ctx()
     ctr === nothing ||
-        (r = :(Potts._count_dead($rc, $(ctr[1]), $(ctr[2]), $rs.cell.volume, $r)))
+        (r = :(PottsDynamics._count_dead($rc, $(ctr[1]), $(ctr[2]), $rs.cell.volume, $r)))
     if i.role === :cell
         return :(
-            Potts._deref(
+            PottsDynamics._deref(
                 $rc, $rs.cell.$(i.name), $rs.cell.volume, $r, $(_ref_default(i, env))
             )
         )
@@ -1192,13 +1195,13 @@ function _lower_deref(i::Entity, ref, env)
             cell); a site variable is read at a site"))
     elseif i.role === :builtin
         n = i.name
-        n === :kind && return :(Potts._deref_kind($rc, $rs.cell, $r))
-        n === :volume && return :($(env.T)(Potts._deref_volume($rc, $rs.cell.volume, $r)))
-        n === :birth && return :(Potts._deref_birth($rc, $rs.cell, $r))
-        n === :cluster && return :(Potts._deref_cluster($rc, $rs.cell, $r))
+        n === :kind && return :(PottsDynamics._deref_kind($rc, $rs.cell, $r))
+        n === :volume && return :($(env.T)(PottsDynamics._deref_volume($rc, $rs.cell.volume, $r)))
+        n === :birth && return :(PottsDynamics._deref_birth($rc, $rs.cell, $r))
+        n === :cluster && return :(PottsDynamics._deref_cluster($rc, $rs.cell, $r))
         n in (:surface, :generation) &&
             return :(
-            Potts._deref(
+            PottsDynamics._deref(
                 $rc, $rs.cell.$n, $rs.cell.volume, $r, zero(eltype($rs.cell.$n))
             )
         )
@@ -1206,7 +1209,7 @@ function _lower_deref(i::Entity, ref, env)
             col = n in _PIECES_NAMES ? _pieces_column(n) : _euler_column(n)
             return :(
                 $(env.T)(
-                    Potts._deref(
+                    PottsDynamics._deref(
                         $rc, $rs.cell.$col, $rs.cell.volume, $r,
                         zero(eltype($rs.cell.$col))
                     )
@@ -1230,12 +1233,12 @@ end
 function _lower_slot(i::Entity, ref, env)
     r = lower(ref, env)
     rc, cell = _ref_ctx(), :($(_refst(env)).cell)
-    i.role === :cell && return :(Potts._slot_read($rc, $cell.$(i.name), $r))
+    i.role === :cell && return :(PottsDynamics._slot_read($rc, $cell.$(i.name), $r))
     n = i.name
-    n === :birth && return :(Potts._slot_birth($rc, $cell, $r))
+    n === :birth && return :(PottsDynamics._slot_birth($rc, $cell, $r))
     col = n in _PIECES_NAMES ? _pieces_column(n) :
         n in (:euler, :euler_full) ? _euler_column(n) : n
-    v = :(Potts._slot_read($rc, $cell.$col, $r))
+    v = :(PottsDynamics._slot_read($rc, $cell.$col, $r))
     return n in (:surface, :generation, :cluster) ? v : :($(env.T)($v))
 end
 
@@ -1428,11 +1431,11 @@ end
 # checks the relationship exists and, but for `linked`, is ordered
 function _lower_relationship_query(q::RelationshipQuery, args, env)
     store = :((; links = $(_refst(env)).cell.$(CorePotts.adjacency_name(q.relationship))))
-    c = map(a -> :(Potts._as_slot($(lower(a, env)))), args)
+    c = map(a -> :(PottsDynamics._as_slot($(lower(a, env)))), args)
     q.what === :prev && return :(CorePotts.chain_prev($store, $(c[1])))
     q.what === :next && return :(CorePotts.chain_next($store, $(c[1])))
     q.what === :rank && return :(CorePotts.chain_rank($store, $(c[1])))
-    q.what === :linked && return :(Potts._linked_slot($store, $(c[1]), $(c[2])))
+    q.what === :linked && return :(PottsDynamics._linked_slot($store, $(c[1]), $(c[2])))
     throw(PottsCompileError("cannot lower `$q`"))
 end
 # `linked` of two cell ids (0 or out of range: false)
@@ -1455,7 +1458,7 @@ function _is_bool_node_read(x)
 end
 
 # A field operator read in a model statement (`laplacian(c)[target]` under `using
-# Potts.Fields`): an operator is a term of the fields' PDESystem; the model reads its value
+# PottsDynamics.Fields`): an operator is a term of the fields' PDESystem; the model reads its value
 # through an aux field
 function _operator_read_text(x)
     o = _unwrap(arguments(x)[end])
@@ -1479,12 +1482,12 @@ function _lower_at(args, env)
     iscall(x) && operation(x) isa ModelingToolkitBase.Pre && (x = _unwrap(arguments(x)[1]))
     # a Bool node of a discrete component (`grn.A[new]`): its slot there, read as a Bool
     iscall(x) && operation(x) === _nonzero &&
-        return :(Potts._nonzero($(_lower_at(Any[arguments(x)[1], args[2:end]...], env))))
+        return :(PottsDynamics._nonzero($(_lower_at(Any[arguments(x)[1], args[2:end]...], env))))
     # `position[s][k]`: component `k` of site `s`'s position
     if _is_site_position(x)
         length(args) == 2 || throw(PottsCompileError("`position[s][k]` takes one axis"))
         return :(
-            Potts._position(
+            PottsDynamics._position(
                 $(env.T), ctx,
                 $(lower(arguments(x)[2], env))
             )[$(lower(args[2], env))]
@@ -1573,7 +1576,7 @@ function _lower_at(args, env)
             s === :site &&
                 throw(PottsCompileError("`birth[…]` needs a cell (`old`, `new`, a \
                     reference), not a site"))
-            return :(Potts._birth_at(st.cell, $j))
+            return :(PottsDynamics._birth_at(st.cell, $j))
         end
         if i.name in (:euler, :euler_full)
             s === :site &&
@@ -1591,7 +1594,7 @@ function _lower_at(args, env)
             s === :site &&
                 throw(PottsCompileError("`cluster[…]` needs a cell; write \
                     `cluster[owner[s]]`"))
-            env.mode === :contact && return :(Potts._slotval(st.cell.cluster, $j))
+            env.mode === :contact && return :(PottsDynamics._slotval(st.cell.cluster, $j))
             return :(CorePotts.cluster_of(st.cell, $j))
         end
         if i.name in _SHAPE_NAMES
@@ -1690,11 +1693,11 @@ function _lower_population(args, env)
             bind, Dict{Symbol, Any}(
                 :volume => :($T(@inbounds st.cell.volume[$nsym])),
                 :surface => :(@inbounds st.cell.surface[$nsym]), :kind =>
-                    :(Potts._cellkind(st, $nsym)),
+                    :(PottsDynamics._cellkind(st, $nsym)),
                 :id => nsym, :generation => :(@inbounds st.cell.generation[$nsym]),
                 :__cell =>
                     nsym,
-                :birth => :(Potts._birth(st.cell, $nsym)),
+                :birth => :(PottsDynamics._birth(st.cell, $nsym)),
                 (n => _shape_call(n, T, nsym) for n in _SHAPE_NAMES)...,
                 :euler => :($T(@inbounds st.cell.euler[$nsym])),
                 :euler_full =>
@@ -1707,7 +1710,7 @@ function _lower_population(args, env)
                 :cluster_volume =>
                     :(
                     $T(
-                        Potts._cellval(
+                        PottsDynamics._cellval(
                             st.cell.cluster_volume,
                             CorePotts.cluster_of(st.cell, $nsym)
                         )
@@ -1715,7 +1718,7 @@ function _lower_population(args, env)
                 ),
                 :cluster_surface =>
                     :(
-                    Potts._cellval(
+                    PottsDynamics._cellval(
                         st.cell.cluster_surface,
                         CorePotts.cluster_of(st.cell, $nsym)
                     )
@@ -1725,14 +1728,14 @@ function _lower_population(args, env)
         range = :(1:length(st.cell.kind))
         skip = :(
             (@inbounds st.cell.volume[$nsym]) > 0 &&
-                $(_kindtest(:(Potts._cellkind(st, $nsym)), ni.options.kinds))
+                $(_kindtest(:(PottsDynamics._cellkind(st, $nsym)), ni.options.kinds))
         )
     else
         merge!(
             bind, Dict{Symbol, Any}(
                 :owner => :(@inbounds st.ownership[$nsym]), :kind =>
                     :(CorePotts.owner_kind(st, $nsym)),
-                :__site => nsym, :position => :(Potts._position($T, ctx, $nsym)), :site =>
+                :__site => nsym, :position => :(PottsDynamics._position($T, ctx, $nsym)), :site =>
                     nsym
             )
         )

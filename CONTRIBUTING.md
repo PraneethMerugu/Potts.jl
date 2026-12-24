@@ -1,6 +1,6 @@
-# Contributing to Potts.jl
+# Contributing to PottsDynamics.jl
 
-Potts.jl is a single Julia workspace (`Project.toml` `[workspace]`) that requires Julia 1.12 or 1.13.
+PottsDynamics.jl is a single Julia workspace (`Project.toml` `[workspace]`) that requires Julia 1.12 or 1.13.
 The workspace keeps one gitignored `Manifest.toml` at the repository root. Never commit a `Manifest.toml` or a nested `[workspace]`.
 
 ## Use the development version
@@ -8,23 +8,23 @@ The workspace keeps one gitignored `Manifest.toml` at the repository root. Never
 The user docs install the registered packages by name. To work on the code, or to use a version that is not registered yet, develop the packages from a clone instead. In a terminal, in a folder for your work:
 
 ```sh
-git clone https://github.com/PraneethMerugu/Potts.jl
+git clone https://github.com/PraneethMerugu/PottsDynamics.jl
 julia --project=.
 ```
 
-Stay in the folder that holds the clone: in `Potts.jl` itself, `--project=.` would activate the workspace's Potts project, and the paths below would not resolve.
+Stay in the folder that holds the clone: in `PottsDynamics.jl` itself, `--project=.` would activate the workspace's PottsDynamics project, and the paths below would not resolve.
 
 Then, in that Julia session:
 
 ```julia
 using Pkg
-Pkg.develop([PackageSpec(path = "Potts.jl/lib/CorePotts"), PackageSpec(path = "Potts.jl"),
-             PackageSpec(path = "Potts.jl/lib/PottsModels"), PackageSpec(path = "Potts.jl/lib/LatticePDE")])
+Pkg.develop([PackageSpec(path = "PottsDynamics.jl/lib/CorePotts"), PackageSpec(path = "PottsDynamics.jl"),
+             PackageSpec(path = "PottsDynamics.jl/lib/PottsModels"), PackageSpec(path = "PottsDynamics.jl/lib/LatticePDE")])
 Pkg.add(["CairoMakie", "ModelingToolkitBase"])
 Pkg.precompile()
 ```
 
-LatticeFields comes with CorePotts and LatticePDE through their `[sources]`. Leave out the paths that you do not use. `Pkg.precompile()` compiles the packages, for several minutes. Without it, the first `using Potts` compiles them. To work inside the workspace itself (tests, docs), use the projects of the repository instead, as in the sections below.
+LatticeFields comes with CorePotts and LatticePDE through their `[sources]`. Leave out the paths that you do not use. `Pkg.precompile()` compiles the packages, for several minutes. Without it, the first `using PottsDynamics` compiles them. To work inside the workspace itself (tests, docs), use the projects of the repository instead, as in the sections below.
 
 ## Test suites and `test_groups.toml`
 
@@ -32,19 +32,19 @@ Every package runs its tests with one runner, `test/runner/PottsTestRunner.jl`. 
 Environment variables choose what runs, with the same names in every package; an unknown `GROUP` throws an `ArgumentError`.
 
 ```sh
-GROUP=Potts julia --project=test test/runtests.jl
-POTTS_TEST_NAME="coarse field" GROUP=Potts julia --project=test test/runtests.jl
+GROUP=PottsDynamics julia --project=test test/runtests.jl
+POTTS_TEST_NAME="coarse field" GROUP=PottsDynamics julia --project=test test/runtests.jl
 ```
 
 | `GROUP` | Scope |
 |---|---|
-| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `Potts`, `Makie`, `PottsModels` |
-| `Potts` | Every item of `test/`, without the plots |
+| `All` (default) | `LatticeFields`, `LatticePDE`, `CorePotts`, `PottsDynamics`, `Makie`, `PottsModels` |
+| `PottsDynamics` | Every item of `test/`, without the plots |
 | `Makie` | The plots: the items of `test/makie/`, with their QA |
 | `CorePotts`, `LatticeFields`, `LatticePDE`, `PottsModels` | The `All` group of that package |
 | `<Package>_<group>` | One group of `lib/<Package>/test` (for example `CorePotts_qa`, `LatticeFields_solvers`, `PottsModels_acceptance`) |
-| `Potts_core`, `Potts_fields`, `Potts_symbolic`, `Potts_qa`, `Potts_gpu` | Parts of `Potts` |
-| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `Potts_gpu` on one device (`POTTS_GPU=metal\|rocm`); `PottsModels_gpu` is opt-in |
+| `PottsDynamics_core`, `PottsDynamics_fields`, `PottsDynamics_symbolic`, `PottsDynamics_qa`, `PottsDynamics_gpu` | Parts of `PottsDynamics` |
+| `GPU` | `LatticeFields_gpu`, `LatticePDE_gpu`, `CorePotts_gpu` and `PottsDynamics_gpu` on one device (`POTTS_GPU=metal\|rocm`); `PottsModels_gpu` is opt-in |
 | `Multithreaded` | 4-thread checkerboard and `cell_sums` invariants (`julia -t 4`) |
 
 The other variables are `POTTS_TEST_NAME`, `POTTS_TEST_TAGS`, `POTTS_TEST_QA`, `POTTS_TEST_WORKERS`, `POTTS_TEST_SHARD` and `POTTS_GPU`. [test/README.md](test/README.md) describes them, the groups of each package, and the `test_groups.toml` schema.
@@ -91,7 +91,7 @@ GROUP=Multithreaded julia -t 4 --project=test test/runtests.jl
 Run the QA group of any package you touch:
 
 ```sh
-GROUP=Potts_qa julia --project=test test/runtests.jl
+GROUP=PottsDynamics_qa julia --project=test test/runtests.jl
 GROUP=CorePotts_qa julia --project=test test/runtests.jl
 GROUP=LatticeFields_qa julia --project=test test/runtests.jl
 GROUP=LatticePDE_qa julia --project=test test/runtests.jl
@@ -134,4 +134,4 @@ Follow [docs/design/STYLE.md](docs/design/STYLE.md) for prose, docstrings, and t
 - `.github/workflows/ci-cpu.yml` ("CI (CPU)"): runs the same 21 jobs with coverage on `ubuntu-latest` on pushes to `main` that can affect a test, and on manual dispatch. It is the authority for the CPU suites of `main`.
 - `.github/workflows/ci.yml` ("CI"): runs on pushes to `main` (ignoring `docs/design/**` and `docs/agent-memory/**`) on the self-hosted ROCm runner: the ROCm `GPU` group (`GROUP=Gate 'GPU'`) and the benchmark tooling tests. A second job on `ubuntu-latest` saves the dependency lock when this run and the CI (CPU) run of the commit passed with the same `Manifest.toml`.
 - `.github/workflows/docs.yml`: builds documentation and runs doctests (`doctest = true`) on pushes to `main` in its own concurrency group so docs failures never mask test failures.
-- `.github/workflows/compat-1.12.yml`: runs `GROUP=Potts` and `GROUP=PottsModels` on Julia 1.12 on a weekly schedule and manual dispatch. Julia 1.10 LTS is out of range because `Project.toml` sets `compat julia = "1.12 - 1.13"`.
+- `.github/workflows/compat-1.12.yml`: runs `GROUP=PottsDynamics` and `GROUP=PottsModels` on Julia 1.12 on a weekly schedule and manual dispatch. Julia 1.10 LTS is out of range because `Project.toml` sets `compat julia = "1.12 - 1.13"`.

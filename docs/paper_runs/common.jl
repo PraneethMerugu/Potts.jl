@@ -1,7 +1,7 @@
 # Shared helpers for the paper-run scripts (included by each `docs/paper_runs/<model>.jl`).
 # Not part of the docs build: these scripts are run offline and their outputs committed.
-using Potts, CorePotts, PottsModels, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CorePotts, PottsModels, CairoMakie
+using PottsDynamics.Layouts
 using Dates: now
 import TOML
 

@@ -6,7 +6,7 @@
     :potts, :system_container,
 ] begin
     @testset "system container: read access" begin
-        W, I, R = W_all, Potts.inner(W_all), complete(inner_all)
+        W, I, R = W_all, PottsDynamics.inner(W_all), complete(inner_all)
         # complete, as its inner
         @test W isa WL_MTKB.AbstractSystem && iscomplete(I) && iscomplete(W)
         @test isequal(equations(W), equations(I))                                # A1
@@ -39,7 +39,7 @@ end
     :potts, :system_container,
 ] begin
     @testset "system container: sys.x" begin
-        W, I = W_all, Potts.inner(W_all)
+        W, I = W_all, PottsDynamics.inner(W_all)
         # C1, C2
         @test isequal(W.xv, xv) && isequal(W.a, a)
         # C3
@@ -51,7 +51,7 @@ end
         # C6
         @test_throws ArgumentError W.nope
         # C7
-        @test isequal(W.t, Potts.t)
+        @test isequal(W.t, PottsDynamics.t)
     end
 end
 
@@ -61,7 +61,7 @@ end
     :potts, :system_container,
 ] begin
     @testset "system container: SymbolicIndexingInterface" begin
-        W, I = W_all, Potts.inner(W_all)
+        W, I = W_all, PottsDynamics.inner(W_all)
         uks, pps = unknowns(I), parameters(I)
         prob = WL_MTKB.ODEProblem(
             mtkcompile(I; inputs = [volume]), [volume => 1.0], (
@@ -71,7 +71,7 @@ end
         # D1
         @test WL_SII.is_time_dependent(W) === true
         # D2
-        @test isequal(WL_SII.independent_variable_symbols(W), [unwrap(Potts.t)])
+        @test isequal(WL_SII.independent_variable_symbols(W), [unwrap(PottsDynamics.t)])
         @test all(u -> container_agree(s -> WL_SII.is_variable(s, u), W, I), uks) &&
             all(u -> WL_SII.is_variable(W, u), uks)   # D3
         # D4
@@ -93,7 +93,7 @@ end
         # D12
         @test WL_SII.is_variable(W, W.decay.yd)
         # D13
-        @test WL_SII.is_independent_variable(W, Potts.t)
+        @test WL_SII.is_independent_variable(W, PottsDynamics.t)
         # D14
         @test prob[W.xv] == 2.0 && prob.ps[W.a] == 0.1
         # D15
@@ -145,7 +145,7 @@ end
     :potts, :system_container,
 ] begin
     @testset "system container: template compile on the inner" begin
-        I = Potts.inner(W_all)
+        I = PottsDynamics.inner(W_all)
         function du_of(sys)
             p = WL_MTKB.ODEProblem(sys, [volume => 1.0], (0.0, 1.0))
             d = similar(p.u0)
@@ -198,7 +198,7 @@ end
             @test all(l -> Dict(m)[l] === :LOUD, setdiff(WL_LOUD_REQUIRED, built))
             @test RefusalMatrix.tally(m) ==
                 Dict(:REFUSED => 80, :LOUD => 19 - length(built), :BUILT => length(built))
-            @test_throws Potts.PottsCompileError mtkcompile(W)
+            @test_throws PottsDynamics.PottsCompileError mtkcompile(W)
         end
     end
 end
@@ -288,7 +288,7 @@ end
 ] begin
     @testset "system container: the owned methods, piracy" begin
         # G1
-        @test isempty(Aqua.Piracy.hunt(Potts))
+        @test isempty(Aqua.Piracy.hunt(PottsDynamics))
         T = PottsSystem
         owned = Method[]
         for m in methodswith(T; supertypes = false)
@@ -298,7 +298,7 @@ end
                 m.sig.parameters[1]
             end
             home = f <: Type ? nothing : parentmodule(f.instance)
-            (m.module === Potts && home !== Potts && home !== nothing) && push!(owned, m)
+            (m.module === PottsDynamics && home !== PottsDynamics && home !== nothing) && push!(owned, m)
         end
         names = sort(
             [
@@ -309,7 +309,7 @@ end
                 ) for m in owned
             ]
         )
-        plain(s) = replace(s, "Potts." => "")
+        plain(s) = replace(s, "PottsDynamics." => "")
         @test plain.(names) == sort(
             [
                 "Base.convert(PottsSystem)", "Base.getproperty(Symbol)",
@@ -371,15 +371,15 @@ end
         scanned = [
             m for f in fs
                 for m in methods(f)
-                if m.module === Potts &&
+                if m.module === PottsDynamics &&
                 any(==(PottsSystem), Base.unwrap_unionall(m.sig).parameters)
         ]
         @test length(scanned) == 28 && all(m -> m in owned || m.name === :extend, scanned)
         @test length(RefusalMatrix.refusal_methods()) == 58
         @test isempty(
             filter(
-                ((a, b),) -> a.module === Potts || b.module === Potts,
-                Test.detect_ambiguities(Potts; recursive = true)
+                ((a, b),) -> a.module === PottsDynamics || b.module === PottsDynamics,
+                Test.detect_ambiguities(PottsDynamics; recursive = true)
             )
         )
     end
@@ -392,7 +392,7 @@ end
     @testset "system container: internal access uses getfield (shadowed inner/part/fields \
         properties)" begin
         base = ContainerShadow(; name = :sh)
-        comp = Potts.component(:fields, ComposeSys.decay(; name = :fields), base)
+        comp = PottsDynamics.component(:fields, ComposeSys.decay(; name = :fields), base)
         W = compose(base, comp)
         # User properties resolve to the model's quantity / parameter / subsystem, not
         # PottsSystem fields
@@ -400,9 +400,9 @@ end
         @test isequal(unwrap(W.part), unwrap(base.part))
         @test W.fields isa WL_MTKB.AbstractSystem &&
             any(isequal(unwrap(W.fields.yd)), unknowns(W))
-        @test Potts.inner(W) isa WL_MTKB.System && !(W.inner isa WL_MTKB.System)
-        @test Potts.part(W) isa Potts.PottsPart && !(W.part isa Potts.PottsPart)
-        @test Potts.fields(W) isa WL_MTKB.PDESystem && !(W.fields isa WL_MTKB.PDESystem)
+        @test PottsDynamics.inner(W) isa WL_MTKB.System && !(W.inner isa WL_MTKB.System)
+        @test PottsDynamics.part(W) isa PottsDynamics.PottsPart && !(W.part isa PottsDynamics.PottsPart)
+        @test PottsDynamics.fields(W) isa WL_MTKB.PDESystem && !(W.fields isa WL_MTKB.PDESystem)
         # compose, wrap, show, compile and solve keep working when those names exist as
         # properties
         cw = mtkcompile(W)
@@ -410,7 +410,7 @@ end
         σ = zeros(Int32, 8, 8)
         σ[3:5, 3:5] .= 1
         prob = PottsProblem(
-            cw, [ownership => σ, kind => [1]], (0, 2); ode_solver = Potts.RK4(substeps = 4),
+            cw, [ownership => σ, kind => [1]], (0, 2); ode_solver = PottsDynamics.RK4(substeps = 4),
             field_solver = ExplicitEuler()
         )
         @test :inner in propertynames(prob.u0.model) &&

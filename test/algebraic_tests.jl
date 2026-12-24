@@ -1,27 +1,27 @@
-# Algebraic equations in `@equations` and the ODE templates (`Potts.ode_system`), beside
+# Algebraic equations in `@equations` and the ODE templates (`PottsDynamics.ode_system`), beside
 # the acceptance file lib/PottsModels/test/acceptance/ode_mtkcompile_tests.jl: reads across
 # scopes, components beside algebraic variables, `@observed` over them, and the rejections
 # the acceptance file leaves to the implementer (indexed and lagged reads, `rand()`,
 # division rules, couplings).
 
 @testsetup module AlgebraicSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-const ALG_M = Potts.ModelingToolkitBase
+const ALG_M = PottsDynamics.ModelingToolkitBase
 
 alg_sigma() = (s = zeros(Int32, 12, 8); s[3:6, 3:6] .= 1; s[7:10, 3:6] .= 2; s)
 
 alg_op(extra...) = Any[ownership => alg_sigma(), kind => [1, 1], extra...]
 
-alg_names(xs) = Set{Symbol}(Potts.SymbolicIndexingInterface.getname(x) for x in xs)
+alg_names(xs) = Set{Symbol}(PottsDynamics.SymbolicIndexingInterface.getname(x) for x in xs)
 
 function alg_error(f, words...)
     return try
         f()
         false
     catch err
-        err isa Union{ArgumentError, Potts.PottsCompileError}
+        err isa Union{ArgumentError, PottsDynamics.PottsCompileError}
     end
 end
 
@@ -69,12 +69,12 @@ end
 end
 
 # components beside algebraic variables; a coupling reading one
-using Potts.ModelingToolkitBase: System as AlgSystem
+using PottsDynamics.ModelingToolkitBase: System as AlgSystem
 
-let t = Potts.t
+let t = PottsDynamics.t
     ALG_M.@variables drug(t) = 0.0
     ALG_M.@parameters dose = 0.0 clearance = 0.2
-    global ALG_PK = AlgSystem([Potts.D(drug) ~ dose - clearance * drug], t; name = :pk)
+    global ALG_PK = AlgSystem([PottsDynamics.D(drug) ~ dose - clearance * drug], t; name = :pk)
 end
 
 @potts_model AlgComponent begin
@@ -149,8 +149,8 @@ end
 ] begin
     @testset "algebraic equations: reads across scopes, updates and @observed" begin
         c = mtkcompile(AlgCross(; name = :a))
-        cell = Potts.ode_system(c, :cell)
-        model = Potts.ode_system(c, :model)
+        cell = PottsDynamics.ode_system(c, :cell)
+        model = PottsDynamics.ode_system(c, :model)
         @test alg_names(ALG_M.unknowns(cell)) == Set([:x]) &&
             :drive in alg_names(o.lhs for o in ALG_M.observed(cell))
         @test alg_names(ALG_M.unknowns(model)) == Set([:m]) &&
@@ -159,7 +159,7 @@ end
         # the model's variable is an input of the cell's
         @test :half in alg_names(ALG_M.parameters(cell))
         @test :volume in alg_names(ALG_M.parameters(cell))
-        for solver in (ExplicitEuler(), Potts.RK4(substeps = 2))
+        for solver in (ExplicitEuler(), PottsDynamics.RK4(substeps = 2))
             s = solve(
                 PottsProblem(
                     AlgCross(; name = :a), alg_op(), (0, 6); seed = 3, ode_solver = solver
@@ -192,9 +192,9 @@ end
     @testset "algebraic equations beside components" begin
         c = mtkcompile(AlgComponent(; name = :a))
         # the component is its own system
-        @test alg_names(ALG_M.unknowns(Potts.ode_system(c, :cell))) == Set([:w])
-        @test Potts.ode_system(c, :model) !== nothing
-        @test isempty(ALG_M.unknowns(Potts.ode_system(c, :model)))
+        @test alg_names(ALG_M.unknowns(PottsDynamics.ode_system(c, :cell))) == Set([:w])
+        @test PottsDynamics.ode_system(c, :model) !== nothing
+        @test isempty(ALG_M.unknowns(PottsDynamics.ode_system(c, :model)))
         s = solve(
             PottsProblem(AlgComponent(; name = :a), alg_op(), (0, 5); seed = 2),
             SequentialCPM(); saveat = 1
@@ -342,7 +342,7 @@ end
                 e
             end
             # (not "algebraic" alone: the source location is this file)
-            @test err isa Union{ArgumentError, Potts.PottsCompileError}
+            @test err isa Union{ArgumentError, PottsDynamics.PottsCompileError}
         end
         # every definition is checked where it is evaluated, even if nothing reads it
         @test alg_error(
@@ -368,7 +368,7 @@ end
         @test alg_error(() -> mtkcompile(AlgDefault(; name = :d)), "`y`", "initial value")
         # input names: a built-in keeps its name; a compound input never takes a declared
         # name
-        let s = Potts.ode_system(
+        let s = PottsDynamics.ode_system(
                 mtkcompile(
                     alg_model(
                         quote
@@ -403,7 +403,7 @@ end
                 end
             )
         )
-        @test Potts.ode_system(c, :cell) === nothing &&
-            Potts.ode_system(c, :model) === nothing
+        @test PottsDynamics.ode_system(c, :cell) === nothing &&
+            PottsDynamics.ode_system(c, :model) === nothing
     end
 end

@@ -1,6 +1,6 @@
 # [Symbolic indexing](@id manual-indexing)
 
-Potts implements [SymbolicIndexingInterface](https://docs.sciml.ai/SymbolicIndexingInterface/stable/),
+PottsDynamics implements [SymbolicIndexingInterface](https://docs.sciml.ai/SymbolicIndexingInterface/stable/),
 as ModelingToolkit does: any quantity of a model can be read by name from a solution, a
 problem or an integrator.
 
@@ -35,8 +35,8 @@ Names that work: declared variables (`:age`, `:c`), component variables (`:clock
 model uses, such as `:surface`). Built-ins and observed quantities are read-only.
 
 ```@example indexing
-using Potts
-using Potts.Layouts
+using PottsDynamics
+using PottsDynamics.Layouts
 
 @potts_model Indexed begin
     @kinds medium cell

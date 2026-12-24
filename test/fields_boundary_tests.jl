@@ -8,10 +8,10 @@
 # refused there too.
 
 @testsetup module FieldsBoundarySetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts, Test
+using PottsDynamics, Test
 
 # Models couple their fields with `@fields`
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
@@ -170,7 +170,7 @@ function fb_run(M, k, fs; p = [])
 end
 
 # LatticePDE's own run of `sys` over `k` MCS (one window of length 1 each), parameters `p`
-const LP = Potts.LatticePDE
+const LP = PottsDynamics.LatticePDE
 
 function fb_own(sys, dims, k, fs; p = [])
     prob = LP.remake(
@@ -285,7 +285,7 @@ end
     :potts, :fields_boundary,
 ] begin
     @testset "a Robin coefficient of parameters" begin
-        SII = Potts.SymbolicIndexingInterface
+        SII = PottsDynamics.SymbolicIndexingInterface
         function slotv(M, s; p = [])
             pr = PottsProblem(M(; name = :m), fb_op((12, 10), p), (0, 1))
             return SII.getp(pr, s)(pr)
@@ -371,7 +371,7 @@ end
     :potts, :fields_boundary,
 ] begin
     @testset "one slot convention; the refusal names the read" begin
-        SII = Potts.SymbolicIndexingInterface
+        SII = PottsDynamics.SymbolicIndexingInterface
         function slotv(M)
             pr = PottsProblem(M(; name = :m), fb_op((12, 10)), (0, 1))
             return SII.getp(pr, :c_x_low_β)(pr)

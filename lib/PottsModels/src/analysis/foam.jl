@@ -35,7 +35,7 @@ included. Weights of a `Weighted` neighborhood are ignored.
 
 # Examples
 ```jldoctest
-julia> using PottsModels.Analysis, Potts
+julia> using PottsModels.Analysis, PottsDynamics
 
 julia> σ = repeat([1 1 2 2], 4); lattice = Lattice((4, 4); boundary = Closed());
 
@@ -47,7 +47,7 @@ See also [`side_counts`](@ref), [`topology_moments`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function stored_energy(
         σ::AbstractArray{<:Integer, N}, lat::Lattice{N}; neighborhood = NeighborOrder(4),
@@ -146,7 +146,7 @@ default; `Moore(1)` also counts corner-only contacts, which inflates `n`. Contac
 
 # Examples
 ```jldoctest
-julia> using PottsModels.Analysis, Potts
+julia> using PottsModels.Analysis, PottsDynamics
 
 julia> σ = repeat([1 1 2 2], 4); lattice = Lattice((4, 4); boundary = Closed());
 
@@ -160,7 +160,7 @@ See also [`topology_distribution`](@ref), [`topology_moments`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function side_counts(σ::AbstractArray, lat::Lattice; neighborhood = VonNeumann(1))
     return length.(cell_graph(σ, lat; neighborhood))
@@ -198,7 +198,7 @@ See also [`central_moment`](@ref), [`topology_moments`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function topology_distribution(n::AbstractVector{<:Integer})
     isempty(n) && throw(ArgumentError("topology_distribution: no bubbles"))
@@ -248,7 +248,7 @@ See also [`topology_moments`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function central_moment(x::AbstractVector{<:Real}, m::Integer = 2)
     isempty(x) && throw(ArgumentError("central_moment: no values"))
@@ -282,7 +282,7 @@ in sites; any rescaling of μ2(a) is a calibration). The moments are
 
 # Examples
 ```jldoctest
-julia> using PottsModels.Analysis, Potts
+julia> using PottsModels.Analysis, PottsDynamics
 
 julia> σ = repeat([1 1 2 2], 4); lattice = Lattice((4, 4); boundary = Closed());
 
@@ -294,7 +294,7 @@ See also [`side_counts`](@ref), [`central_moment`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function topology_moments(
         σ::AbstractArray{<:Integer}, lat::Lattice;
@@ -349,7 +349,7 @@ See also [`t1_events`](@ref), [`cell_graph`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function contact_changes(prev::AbstractVector, next::AbstractVector)
     lost = Tuple{Int, Int}[]
@@ -405,7 +405,7 @@ See also [`contact_changes`](@ref), [`mean_t1`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function t1_events(prev::AbstractVector, next::AbstractVector; unit::Symbol = :t1)
     unit in (:t1, :pairs, :bubbles) ||
@@ -514,7 +514,7 @@ See also [`spectral_exponent`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function power_spectrum(x::AbstractVector{<:Real}; dt::Real = 1)
     L = length(x)
@@ -563,7 +563,7 @@ See also [`power_spectrum`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function spectral_exponent(f::AbstractVector{<:Real}, S::AbstractVector{<:Real}, range)
     length(f) == length(S) ||
@@ -630,7 +630,7 @@ See also [`t1_events`](@ref), [`yield_strain`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function mean_t1(N::AbstractVector{<:Real}, bubbles::Real, strain::Real)
     bubbles > 0 || throw(ArgumentError("mean_t1: bubbles must be positive, got $bubbles"))
@@ -674,7 +674,7 @@ See also [`mean_t1`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function yield_strain(
         strain::AbstractVector{<:Real}, N::AbstractVector{<:Real}; threshold::Real = 1,

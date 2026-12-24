@@ -22,7 +22,7 @@ The operators, conditions, reads and variable options a `PDESystem` is written i
 checks of a system against them.
 
 ```@autodocs
-Modules = [Potts.LatticePDE]
+Modules = [PottsDynamics.LatticePDE]
 Private = false
 Filter = t -> Main.latticepde_section(t) === :vocabulary
 ```
@@ -35,7 +35,7 @@ LatticePDE.HEX
 ```
 
 ```@autodocs
-Modules = [Potts.LatticePDE]
+Modules = [PottsDynamics.LatticePDE]
 Private = false
 Filter = t -> Main.latticepde_section(t) === :discretization
 ```
@@ -80,7 +80,7 @@ LatticePDE.field_series
 ```
 
 ```@autodocs
-Modules = [Potts.LatticePDE]
+Modules = [PottsDynamics.LatticePDE]
 Private = false
 Filter = t -> Main.latticepde_section(t) === :reports
 ```

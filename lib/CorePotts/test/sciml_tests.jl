@@ -489,7 +489,7 @@ end
     end
 end
 
-# `derivative_discontinuity!` is Potts' method (SciMLBase forwards the deprecated
+# `derivative_discontinuity!` is PottsDynamics' method (SciMLBase forwards the deprecated
 # `u_modified!` to it); `check_error` is `Success` while the run is healthy, and a
 # non-finite energy change ends the run with `Unstable`
 @testitem "derivative_discontinuity!, check_error while healthy, Unstable on a non-finite \

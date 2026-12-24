@@ -1,6 +1,6 @@
 # `PottsProblem(…; discretization)`: the fields of a model under any SciML discretization.
 # A `LatticeDiscretization` of the model's lattice is the fused lattice path itself (the run
-# equals the default); any other steps `discretize(Potts.fields(model), d; inputs)` over
+# equals the default); any other steps `discretize(PottsDynamics.fields(model), d; inputs)` over
 # each MCS window. Oracle: a reference finite-difference discretizer written here
 # (five-point Laplacian, zero flux at the closed edges, as the lattice fields), solved by
 # Tsit5, gives the same field statistics as the default run by a paired TOST over seeds. The
@@ -8,9 +8,9 @@
 # solvers' rounding differs.
 
 @testsetup module RefFDSetup
-using Potts: Potts
+using PottsDynamics: PottsDynamics
 using SciMLBase: SciMLBase
-const SII = Potts.SymbolicIndexingInterface
+const SII = PottsDynamics.SymbolicIndexingInterface
 
 # A reference discretization of `Dt(c) ~ Dc Δc + s (kind == 1) − kd c` on an `n × m` lattice
 # with unit spacing; the CPM input is `kind`
@@ -63,7 +63,7 @@ function rhs!(du, u, p::RefParams, t)
     return nothing
 end
 
-function SciMLBase.discretize(::Potts.ModelingToolkitBase.PDESystem, d::RefFD; inputs)
+function SciMLBase.discretize(::PottsDynamics.ModelingToolkitBase.PDESystem, d::RefFD; inputs)
     kind = Int32.(Dict(inputs)[:kind])
     size(kind) == d.dims ||
         throw(DimensionMismatch("the input `kind` is $(size(kind)), the grid $(d.dims)"))
@@ -106,7 +106,7 @@ end
             (
                 LP.LatticeDiscretization(
                     LP.Grid((24, 20));
-                    backend = Potts.KernelAbstractions.CPU()
+                    backend = PottsDynamics.KernelAbstractions.CPU()
                 ),
                 "backend",
             ),
@@ -209,27 +209,27 @@ end
 # a discretizer without `inputs`, one whose field `c` is one value (not the lattice's
 # sites), one without the field by name
 @testsetup module BadFDSetup
-using Potts: Potts
+using PottsDynamics: PottsDynamics
 using SciMLBase: SciMLBase
 export NoInputs, WrongLength, NoField, KwFails
 struct NoInputs <: SciMLBase.AbstractDiscretization end
 struct WrongLength <: SciMLBase.AbstractDiscretization end
 struct NoField <: SciMLBase.AbstractDiscretization end
 struct KwFails <: SciMLBase.AbstractDiscretization end
-SciMLBase.discretize(::Potts.ModelingToolkitBase.PDESystem, ::NoInputs) = nothing
+SciMLBase.discretize(::PottsDynamics.ModelingToolkitBase.PDESystem, ::NoInputs) = nothing
 # takes any keyword (as MethodOfLines), then fails with its own error
 function SciMLBase.discretize(
-        ::Potts.ModelingToolkitBase.PDESystem, ::KwFails;
+        ::PottsDynamics.ModelingToolkitBase.PDESystem, ::KwFails;
         kwargs...
     )
     error("KwFails cannot build this system")
 end
 function SciMLBase.discretize(
-        ::Potts.ModelingToolkitBase.PDESystem, d::Union{
+        ::PottsDynamics.ModelingToolkitBase.PDESystem, d::Union{
             WrongLength, NoField,
         }; inputs
     )
-    ix = Potts.SymbolicIndexingInterface.SymbolCache(
+    ix = PottsDynamics.SymbolicIndexingInterface.SymbolCache(
         d isa NoField ? [:u] : [:c], [
             :Dc, :s, :kd, :kind, :χ,
         ], :t
@@ -252,7 +252,7 @@ end
         @schedule repeat(2, sweep(fraction = 1 // 2), fields)
         @sweep Metropolis(; temperature = 4.0)
     end
-    struct DiscGPU <: Potts.KernelAbstractions.Backend end
+    struct DiscGPU <: PottsDynamics.KernelAbstractions.Backend end
     m = CpSame(; name = :m)
     d = RefFD((24, 20))
     build(model, op = cp_op(); kw...) = PottsProblem(model, op, (0, 1); kw...)
@@ -324,7 +324,7 @@ end
     @test occursin("masked conditions", cp_msg(() -> remake(pm; discretization = fd8)))
     @test occursin(
         "masked conditions on `c`",
-        cp_msg(() -> Potts.generated_code(mm; discretization = fd8, field_solver = Tsit5()))
+        cp_msg(() -> PottsDynamics.generated_code(mm; discretization = fd8, field_solver = Tsit5()))
     )
     # control: a `LatticeDiscretization` of the model's own lattice is the fused lattice
     # fields, so the masked model builds, with the clamped initial state

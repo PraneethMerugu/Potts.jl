@@ -1,39 +1,39 @@
 # Shared setup for the system container, delegation, refusal matrix and composition tests.
 
 @testsetup module SystemContainerSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using Aqua, PottsModels
 
 using InteractiveUtils: methodswith
 
-using Potts.LatticePDE: masked
+using PottsDynamics.LatticePDE: masked
 
-using Potts.ModelingToolkitBase: ModelingToolkitBase, System, PDESystem, @variables,
+using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase, System, PDESystem, @variables,
     @parameters, compose, complete,
     mtkcompile, equations, unknowns, parameters, observed,
     initial_conditions, bindings, iscomplete
 
-using Potts.Symbolics: unwrap
+using PottsDynamics.Symbolics: unwrap
 
 const WL_MTKB = ModelingToolkitBase
 
-const WL_SII = Potts.SymbolicIndexingInterface
+const WL_SII = PottsDynamics.SymbolicIndexingInterface
 
-const WL_SB = Potts.SciMLBase
+const WL_SB = PottsDynamics.SciMLBase
 
 isdefined(@__MODULE__, :RefusalMatrix) ||
     include(joinpath(@__DIR__, "shared", "refusal_matrix.jl"))
 
 # --- the models: composed `decay`, input `volume`, a PDESystem; and an empty one
 module ContainerModels
-    using Potts
-    using Potts.ModelingToolkitBase: System, PDESystem, @variables, @parameters, compose,
+    using PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: System, PDESystem, @variables, @parameters, compose,
         complete
-    const Interval = Potts.ModelingToolkitBase.DomainSets.Interval
-    const t = Potts.t
-    const D = Potts.ModelingToolkitBase.D_nounits
+    const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
+    const t = PottsDynamics.t
+    const D = PottsDynamics.ModelingToolkitBase.D_nounits
     @variables xv(t) = 2.0 m(t) = 0.0 excess(t) volume(t) [input = true]
     @parameters a = 0.1 V0 = 1.0
     @variables yd(t) = 1.0
@@ -47,11 +47,11 @@ module ContainerModels
         name = :allparts
     )
     const inner_all = compose(inner_top, [decay])
-    const inner_empty = System(Potts.Equation[], t, [volume], [V0]; name = :gg)
+    const inner_empty = System(PottsDynamics.Equation[], t, [volume], [V0]; name = :gg)
     @parameters x y Dc = 1.0e-3
     @variables c(..) kindₛ(..)::Int32 [input = true]
-    const Dx, Dy = Potts.ModelingToolkitBase.Differential(x),
-        Potts.ModelingToolkitBase.Differential(y)
+    const Dx, Dy = PottsDynamics.ModelingToolkitBase.Differential(x),
+        PottsDynamics.ModelingToolkitBase.Differential(y)
     function pde(name)
         return PDESystem(
             [D(c(t, x, y)) ~ Dc * (Dx(Dx(c(t, x, y))) + Dy(Dy(c(t, x, y))))], [
@@ -66,20 +66,20 @@ module ContainerModels
         )
     end
     function part(; kw...)
-        return Potts.PottsPart(;
-            kinds = [:medium, :cell], lattice = Potts.lattice_spec((8, 8)),
-            sweep = Potts.sweep_spec(:metropolis; temperature = 1.0), kw...
+        return PottsDynamics.PottsPart(;
+            kinds = [:medium, :cell], lattice = PottsDynamics.lattice_spec((8, 8)),
+            sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0), kw...
         )
     end
 end
 
 using .ContainerModels: xv, a, excess, volume, decay, inner_all, inner_empty
 
-const W_all = Potts.wrap_system(
+const W_all = PottsDynamics.wrap_system(
     :allparts, complete(inner_all), ContainerModels.pde(:allparts), ContainerModels.part()
 )
 
-const W_empty = Potts.wrap_system(
+const W_empty = PottsDynamics.wrap_system(
     :gg, complete(inner_empty), nothing,
     ContainerModels.part()
 )
@@ -132,10 +132,10 @@ const WL_PUBLISHED = (
 
 # WL2: compose-then-wrap, `compose` via `get_parent`, nested, S-2 bindings
 module ContainerCompose
-    using Potts
-    using Potts.ModelingToolkitBase: System, @variables, @parameters
-    const t = Potts.t
-    const D = Potts.ModelingToolkitBase.D_nounits
+    using PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
+    const t = PottsDynamics.t
+    const D = PottsDynamics.ModelingToolkitBase.D_nounits
     @variables xc(t) = 0.4 cbar(t) [input = true] vol(t) [input = true] w(t) = 0.0 z(
         t
     ) = 1.0
@@ -148,7 +148,7 @@ end
 # A condition of a coupled PDESystem (prior legacy condition form, then checked bitwise
 # against a `@boundary` site mask): stored, printed and lowered; the masked sites hold 5.0
 module ContainerPDE
-    using Potts.Fields
+    using PottsDynamics.Fields
     @parameters Dc = 1.0
     @variables c(..) = 0.0 border(..)::Bool [input = true]
     function sys()
@@ -173,10 +173,10 @@ end
 
 # C9: components rebuilt from `compose`.
 module ComposeSys
-    using Potts
-    using Potts.ModelingToolkitBase: System, @variables, @parameters
-    const t = Potts.t
-    const D = Potts.ModelingToolkitBase.D_nounits
+    using PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
+    const t = PottsDynamics.t
+    const D = PottsDynamics.ModelingToolkitBase.D_nounits
     @variables yd(t) = 2.0
     @parameters kd = 0.3
     decay(; name = :decay) = System([D(yd) ~ -kd * yd], t; name)
@@ -195,17 +195,17 @@ end
 
 # What a composed component cannot carry is refused by name, never dropped
 module ComposeNeg
-    using Potts
-    using Potts.ModelingToolkitBase: System, @variables, @parameters, @poissonians
-    const t = Potts.t
-    const D = Potts.ModelingToolkitBase.D_nounits
+    using PottsDynamics
+    using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters, @poissonians
+    const t = PottsDynamics.t
+    const D = PottsDynamics.ModelingToolkitBase.D_nounits
     @variables cy(t) = 1.0
     @parameters ck = 0.5
     clock() = System([D(cy) ~ -ck * cy], t; name = :clock)
     # named like the host's `x`
     xsys() = System([D(cy) ~ -ck * cy], t; name = :x)
     # reads `volume` (an input)
-    vsys() = System([D(cy) ~ -ck * cy * Potts.B.volume], t; name = :vv)
+    vsys() = System([D(cy) ~ -ck * cy * PottsDynamics.B.volume], t; name = :vv)
     @variables hy(t) = 1.0
     @parameters hk = 0.1
     function noisy(name; kw...)
@@ -286,7 +286,7 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-# `Potts.component`
+# `PottsDynamics.component`
 @potts_model DecayWithEnergy begin
     @kinds medium cell
     @parameters λ = 2.0

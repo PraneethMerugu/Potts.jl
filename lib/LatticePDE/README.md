@@ -7,7 +7,7 @@
 LatticePDE puts a ModelingToolkit `PDESystem` on a lattice and solves it with SciML's
 `solve`. `discretize` returns an ordinary `ODEProblem` (rates) or `DiscreteProblem` (maps).
 The lattice's own field algorithms step it, and so does any OrdinaryDiffEq solver, on the
-CPU or a GPU. Potts.jl uses it for the fields of a cellular Potts model.
+CPU or a GPU. PottsDynamics.jl uses it for the fields of a cellular Potts model.
 
 ```julia
 using ModelingToolkitBase, LatticePDE
@@ -25,7 +25,7 @@ sol = solve(prob, ExplicitEuler(); dt = 1.0, saveat = 1.0)
 sum(sol[c][end])   # 8.3327...
 ```
 
-Documentation: the "Fields (LatticePDE)" section of the Potts.jl docs, starting at its
+Documentation: the "Fields (LatticePDE)" section of the PottsDynamics.jl docs, starting at its
 "Getting started" page. The docs are not hosted yet: build them with
 `julia --project=docs docs/make.jl` from the repository root, then open
 `docs/build/index.html`.

@@ -115,9 +115,9 @@ end
 end
 
 # Standalone LatticePDE: a parameter's declared `bounds` (MTK metadata) holds at every
-# write, refused at the write as in coupled Potts: `setp`, `integ.ps`, owned `remake`,
+# write, refused at the write as in coupled PottsDynamics: `setp`, `integ.ps`, owned `remake`,
 # `discretize(…; p)`, ODE `remake` and the ODE integrator's `setp` (nothing changes). The
-# bound prints as Potts prints it. Before the fix the metadata was ignored (a write of 3
+# bound prints as PottsDynamics prints it. Before the fix the metadata was ignored (a write of 3
 # ran), and `remake` and the ODE paths took the value and refused it only at
 # `init`/`solve`/`step!`.
 @testitem "a parameter's declared bounds hold in B" setup = [LP_integ_ps] tags = [

@@ -14,8 +14,8 @@
 # dead cell's bond; `act` (cleared on an ownership change) is reset at the converted sites.
 
 @testsetup module ConvertSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 @potts_model CVDevice begin
     @kinds medium cytoplasm lamellipodium doomed
@@ -393,20 +393,20 @@ end
         @test cv_write_error(:ok_to) === nothing                               # controls
         @test cv_write_error(:ok_read_to) === nothing
         e = cv_write_error(:bad_owner)
-        @test e isa Potts.PottsCompileError
+        @test e isa PottsDynamics.PottsCompileError
         for w in (:bad_read_written_cell, :bad_read_written_model, :bad_transfer_per_site)
             e = cv_write_error(w)
-            @test e isa Potts.PottsCompileError
+            @test e isa PottsDynamics.PottsCompileError
         end
     end
 end
 
 @testitem "@convert_sites: the old section name @convert is refused with the new name \
     (D-395)" tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     function build_err(sec)
         mod = Module(:ConvertRename)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model CvRn begin
                 @kinds medium cytoplasm lamellipodium

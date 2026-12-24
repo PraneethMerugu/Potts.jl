@@ -26,7 +26,7 @@ env:
 
 jobs:
   compat-1-12:
-    name: Potts and PottsModels on Julia 1.12
+    name: PottsDynamics and PottsModels on Julia 1.12
     runs-on: [self-hosted, Linux, X64, rocm]
     timeout-minutes: 240
     steps:
@@ -48,6 +48,7 @@ jobs:
           julia "$JULIA_112_FLAG" --version
           LOCK="$HOME/potts-ci/Manifest-1.12.toml"
           if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
+          bash .github/ci/lock_rename.sh Manifest.toml
           $PIN julia "$JULIA_112_FLAG" --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
           if [ -f "$LOCK" ]; then
             echo "Dependency changes against the last green 1.12 run:"
@@ -56,8 +57,8 @@ jobs:
           for p in test lib/PottsModels/test; do
             $PIN julia "$JULIA_112_FLAG" --project=$p -e 'using Pkg; Pkg.precompile()'
           done
-      - name: Potts suite on Julia 1.12
-        run: GROUP=Potts $PIN julia "$JULIA_112_FLAG" --project=test test/runtests.jl
+      - name: PottsDynamics suite on Julia 1.12
+        run: GROUP=PottsDynamics $PIN julia "$JULIA_112_FLAG" --project=test test/runtests.jl
       - name: PottsModels suite on Julia 1.12 (3 shards)
         env:
           LOGS: ${{ runner.temp }}/potts-1.12-logs

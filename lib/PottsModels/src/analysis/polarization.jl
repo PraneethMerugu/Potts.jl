@@ -37,7 +37,7 @@ See also [`optimal_interval`](@ref), [`max_slope_interval`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function furth_exponent(Δτ::Real, S::Real)
     Δτ > 0 || throw(ArgumentError("furth_exponent: Δτ must be positive, got $Δτ"))
@@ -85,7 +85,7 @@ See also [`furth_exponent`](@ref), [`furth_fit`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function optimal_interval(S::Real)
     0 < S < 1 || throw(ArgumentError("optimal_interval: S must satisfy 0 < S < 1, got $S"))
@@ -147,7 +147,7 @@ See also [`optimal_interval`](@ref), [`mean_squared_displacement`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function max_slope_interval(Δt, m)
     t, y = collect(Float64, Δt), collect(Float64, m)
@@ -212,7 +212,7 @@ See also [`polarization_statistics`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function mean_velocity(track, lag::Integer; dt::Real = 1.0)
     x = _points2(track, "mean_velocity")
@@ -278,7 +278,7 @@ See also [`mean_velocity`](@ref), [`optimal_interval`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 function polarization_statistics(
         Π, tracks, lag::Integer; dt::Real = 1.0, unit::Bool = false

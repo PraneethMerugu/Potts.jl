@@ -6,8 +6,8 @@
 # (`LinkExactSetup`).
 
 @testsetup module PopulationReadsSetup
-using Potts, Test
-using Potts: Symbolics
+using PottsDynamics, Test
+using PottsDynamics: Symbolics
 const FOLD = :(mean(volume for c in cells))
 # a product whose other factor is a fold, a difference of folds, a lag, both, and their
 # difference (the checks replace folds and lags in two passes: the symbols of the two
@@ -175,7 +175,7 @@ end
             w = withvolume(u)
             a = withvolume(after(prob, w, prop))
             dH = energy_change(prob, w, prop)
-            credit = Potts._killing_credit(prob, w, prop, a)
+            credit = PottsDynamics._killing_credit(prob, w, prop, a)
             abs(dH - (total_energy(prob, a) - total_energy(prob, w) + credit))
         end
         @test worst > 1.0
@@ -187,7 +187,7 @@ end
 @testitem "an observed product with a fold keeps its scope (#297)" setup = [
     LagEnergySetup, PopulationReadsSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts: B
+    using PottsDynamics: B
     using Statistics: mean
     sys = lag_model(:(begin end); extra = (:(@observed m ~ $FOLD),))
     sol, us = late_states(lag_problem(sys))
@@ -211,7 +211,7 @@ end
     sys3 = lag_model(
         :(begin end); extra = (:(@observed m ~ $FOLD), :(@observed i1(cell) ~ integral(s)))
     )
-    scope(x) = Potts._observed_scope(Potts._expand_observed(mtkcompile(sys3), x))
+    scope(x) = PottsDynamics._observed_scope(PottsDynamics._expand_observed(mtkcompile(sys3), x))
     @test scope(sys3.s) === scope(sys3.s * (sys3.m - sys3.i1)) === :site
     @test scope(sys3.m - sys3.i1) === :cell && scope(sys3.m) === :model
 end
@@ -233,11 +233,11 @@ end
     )
     @test says(celleq(:(s * ($FOLD - integral(s)))), "`s` bare")
     @test celleq(:(u * ($FOLD - integral(s)))) === nothing
-    outside(x) = Potts._bare_vars(Potts._outside_folds(x))
+    outside(x) = PottsDynamics._bare_vars(PottsDynamics._outside_folds(x))
     sys = lag_model(
         :(begin end); extra = (:(@observed m ~ $FOLD), :(@observed i1(cell) ~ integral(s)))
     )
-    x = Potts._expand_observed(mtkcompile(sys), sys.u * (sys.m - sys.i1))
-    @test any(v -> Potts.info(v).name === :u, outside(x))
+    x = PottsDynamics._expand_observed(mtkcompile(sys), sys.u * (sys.m - sys.i1))
+    @test any(v -> PottsDynamics.info(v).name === :u, outside(x))
     @test alg(:(λ * $FOLD)) === nothing
 end

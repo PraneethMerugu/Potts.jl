@@ -4,8 +4,8 @@
 # lib/CorePotts/test/proposal_laws_tests.jl.
 
 @testsetup module LawsSetup
-using Potts, Test
-using Potts.Layouts
+using PottsDynamics, Test
+using PottsDynamics.Layouts
 using SciMLBase: ReturnCode
 
 @potts_model LawsUnlike begin
@@ -82,14 +82,14 @@ end
 ] tags = [
     :potts, :solvers,
 ] begin
-    spec(; kw...) = Potts.sweep_spec(:metropolis; temperature = 1.0, kw...)
+    spec(; kw...) = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0, kw...)
     @test spec().attempts == 1
     @test spec(attempts = 4).attempts == 4
     @test spec(attempts = Int32(2)).attempts === 2
     for bad in (0, -1, 1.5, 2.0, true, :a, "2", nothing)
         @test_throws ArgumentError spec(attempts = bad)
-        @test_throws ArgumentError Potts.SweepSpec(:metropolis, 1.0, min, 0.0, 1.0, bad)
+        @test_throws ArgumentError PottsDynamics.SweepSpec(:metropolis, 1.0, min, 0.0, 1.0, bad)
     end
-    @test_throws ArgumentError Potts.sweep_spec(:metropolis_hastings; temperature = 1.0)
+    @test_throws ArgumentError PottsDynamics.sweep_spec(:metropolis_hastings; temperature = 1.0)
     @test_throws ArgumentError UnlikeNeighbor(:moore)
 end

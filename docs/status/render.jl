@@ -217,7 +217,7 @@ const BUILD_ORDER = [
 const STATUS_HEADER = """
 # [Paper models: status](@id paper-status)
 
-One row per model of the Potts.jl paper: the 12 reference models and the OpenVT monolayer
+One row per model of the PottsDynamics.jl paper: the 12 reference models and the OpenVT monolayer
 benchmark. The PASS, FAIL and PARKED counts are computed from the committed verdict tables
 of the full reproduction runs (`lib/PottsModels/reproductions/data/<NN>/`) each time these
 docs are built, so they always match the records. The status and the open deviations are

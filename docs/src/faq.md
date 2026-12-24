@@ -5,7 +5,7 @@
 **Why is the first run of a session slow?**
 Julia compiles code the first time it runs. An install or an update of the packages
 compiles them, which takes several minutes. If that step was interrupted, the next
-`using Potts` does the rest of it. `PottsProblem` also generates and compiles code for your
+`using PottsDynamics` does the rest of it. `PottsProblem` also generates and compiles code for your
 model. The first problem of a fresh session takes about a minute. Later problems of the
 same model, `remake`, and new solves take a fraction of a second. Keep one Julia session
 open while you work (the REPL, a notebook, or VS Code).
@@ -48,7 +48,7 @@ For example, set ``J(\text{medium}, \text{obstacle}) = 0`` and set
 ``J(\text{cell}, \text{obstacle})`` above ``J(\text{cell}, \text{medium})``.
 
 **Why is `sol[:surface]` (or another built-in) an error?**
-Potts tracks only the quantities that the model uses. Do one of these:
+PottsDynamics tracks only the quantities that the model uses. Do one of these:
 
 - Add a term that uses the quantity. Its strength can be a parameter set to 0.
 - Compute the quantity from the saved states.
@@ -59,7 +59,7 @@ DataFrames.jl, or write them to a file with DelimitedFiles.
 
 **Can I use units?**
 Yes. Declare them as metadata (`λ = 1.0, [unit = u"J"]`) and load DynamicQuantities.
-Potts.jl then checks the model for dimensional consistency when it compiles the model.
+PottsDynamics.jl then checks the model for dimensional consistency when it compiles the model.
 
 ## Common errors
 

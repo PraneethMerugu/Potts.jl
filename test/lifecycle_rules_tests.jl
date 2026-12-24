@@ -4,7 +4,7 @@
 @testitem "@transition: the kind changes, the cell and its state stay" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = lr_blocks(3)
     prob = PottsProblem(
         LRSwitch(; name = :sw), [ownership => σ, kind => fill(:A, 3)], (0, 8)
@@ -37,7 +37,7 @@ end
 @testitem "@remove: the sites go to the medium and the trackers to zero" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = lr_blocks(4)
     prob = PottsProblem(
         LRRetire(; name = :rt), [ownership => σ, kind => [:A, :A, :A, :B]], (0, 6)
@@ -64,7 +64,7 @@ end
 @testitem "@transition with @divide: the cell transitions first, both get it" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     σ = lr_blocks(3)
     prob = PottsProblem(
         LRBoth(; name = :bo), [ownership => σ, kind => fill(:A, 3)], (0, 4); capacity = 8
@@ -90,7 +90,7 @@ end
 @testitem "@transition: a kind-scoped component rests outside its kinds" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # cells 1 and 2 are B from MCS 3 to MCS 5 and return at MCS 6 (cell 2 with its clock
     # reset); cell 3 stays A; cell 4 is B throughout (the negative control)
     σ = lr_blocks(4)
@@ -117,7 +117,7 @@ end
 @testitem "@transition: a value that draws, and a kind name as the target" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     prob = PottsProblem(
         LRDraw(; name = :dr), [ownership => lr_blocks(6), kind => fill(:A, 6)], (0, 3);
         seed = 7
@@ -148,7 +148,7 @@ end
 @testitem "@remove with a cadence: the rule runs at multiples of `n`" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     sys = LRCadence(; name = :cd)
     @test occursin("remove  cells(A) Every(3) when", sprint(show, MIME"text/plain"(), sys))
     prob = PottsProblem(sys, [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6))
@@ -171,13 +171,13 @@ end
 @testitem "@transition and @remove: moment trackers only with divisions" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # a model with removals and transitions alone keeps no moments, and runs
     prob = PottsProblem(
         LRCadence(; name = :cd), [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6)
     )
     @test !haskey(prob.u0.cell, :m1)
-    @test lr_solve(prob, SequentialCPM()).retcode == Potts.SciMLBase.ReturnCode.Success
+    @test lr_solve(prob, SequentialCPM()).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
     # a model with a division keeps them
     rt = PottsProblem(
         LRRetire(; name = :rt), [ownership => lr_blocks(4), kind => [:A, :A, :A, :B]],
@@ -189,7 +189,7 @@ end
 @testitem "@transition and @remove: cadence, printing and composition" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     sys = LRSwitch(; name = :sw)
     text = sprint(show, MIME"text/plain"(), sys)
     @test occursin("transition cells(A) => B when", text)
@@ -206,8 +206,8 @@ end
         @remove cells(C) when = mcs == 4
     end
     ext = LRExtended(; name = :ex)
-    @test length(Potts.part(ext).transitions) == 3
-    @test length(Potts.part(ext).removals) == 1
+    @test length(PottsDynamics.part(ext).transitions) == 3
+    @test length(PottsDynamics.part(ext).removals) == 1
     sol = lr_solve(
         PottsProblem(ext, [ownership => lr_blocks(3), kind => fill(:A, 3)], (0, 6)),
         SequentialCPM()
@@ -219,7 +219,7 @@ end
 @testitem "@transition and @remove: invalid rules" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # construction: the target, the domain, the state rules
     @potts_model LRToMedium begin
         @kinds medium A
@@ -269,7 +269,7 @@ end
         @transition cells(A) => 3 when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRNoKind(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRNoKind(; name = :e))
     @test_throws "not a kind" mtkcompile(LRNoKind(; name = :e))
     @potts_model LRNoName begin
         @kinds medium A B
@@ -277,7 +277,7 @@ end
         @transition cells(A) => :D when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRNoName(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRNoName(; name = :e))
     @test_throws "`D` is not a kind" mtkcompile(LRNoName(; name = :e))
     @potts_model LRClassName begin
         @kinds medium A B both = (A, B)
@@ -285,7 +285,7 @@ end
         @transition cells(B) => :both when = volume < 2
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRClassName(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRClassName(; name = :e))
     @test_throws "kind class" mtkcompile(LRClassName(; name = :e))
     @potts_model LRKindRule begin
         @kinds medium A B
@@ -293,7 +293,7 @@ end
         @transition cells(A) => B when = volume < 2, kind => 1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRKindRule(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRKindRule(; name = :e))
     @test_throws "the rule's target" mtkcompile(LRKindRule(; name = :e))
     @potts_model LRVolumeRule begin
         @kinds medium A B
@@ -301,7 +301,7 @@ end
         @transition cells(A) => B when = volume < 2, volume => 1.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRVolumeRule(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRVolumeRule(; name = :e))
     @test_throws "sets a cell variable" mtkcompile(LRVolumeRule(; name = :e))
     @potts_model LRTwice begin
         @kinds medium A B
@@ -310,7 +310,7 @@ end
         @transition cells(A) => B when = volume < 2, x => 1.0, x => 2.0
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRTwice(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRTwice(; name = :e))
     @test_throws "set twice" mtkcompile(LRTwice(; name = :e))
     # an unknown name in a condition
     @potts_model LRUnknown begin
@@ -319,13 +319,13 @@ end
         @remove cells(A) when = neighbor_kind == 1
         @sweep Metropolis(; temperature = 1.0)
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRUnknown(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRUnknown(; name = :e))
 end
 
 @testitem "@transition: a value reads another cell only where no rule writes" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     @potts_model LRCrossBase begin
         @kinds medium A B
         @variables begin
@@ -344,7 +344,7 @@ end
         @kinds medium A B
         @transition cells(A) => B when = volume < 2, y => y[partner] + 1.0
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRCrossY(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRCrossY(; name = :e))
     @test_throws "may set it while this one runs" mtkcompile(LRCrossY(; name = :e))
     # refused: a reference read through a reference
     @potts_model LRCrossRef begin
@@ -352,7 +352,7 @@ end
         @kinds medium A B
         @transition cells(A) => B when = volume < 2, y => q[partner[partner]]
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRCrossRef(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRCrossRef(; name = :e))
     @test_throws "resets that cell's references" mtkcompile(LRCrossRef(; name = :e))
     # refused: a tracker and a contact count
     @potts_model LRCrossVolume begin
@@ -360,7 +360,7 @@ end
         @kinds medium A B
         @transition cells(A) => B when = volume < 2, y => volume[partner]
     end
-    @test_throws Potts.PottsCompileError mtkcompile(LRCrossVolume(; name = :e))
+    @test_throws PottsDynamics.PottsCompileError mtkcompile(LRCrossVolume(; name = :e))
     @test_throws "update it while the transitions" mtkcompile(LRCrossVolume(; name = :e))
     # allowed: the cell's own variables and trackers, another cell's kind, generation and
     # serial, its variables that no transition sets (also one that a division sets), and
@@ -374,13 +374,13 @@ end
             y => y + volume + q[partner] + w[partner] + kind[partner] + y_seen +
             generation[partner] + birth[partner]
     end
-    @test mtkcompile(LRCrossOwn(; name = :ok)) isa Potts.CompiledPottsSystem
+    @test mtkcompile(LRCrossOwn(; name = :ok)) isa PottsDynamics.CompiledPottsSystem
 end
 
 @testitem "@transition: another cell's kind and division values are pre-round" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # cells 1 and 2, partners of each other, transition to B and divide (setting `w`) in
     # MCS 2; their values read the partner's kind and `w` before that MCS's rules
     prob = PottsProblem(
@@ -409,8 +409,8 @@ end
 @testitem "@transition: a retiring or dividing partner reads as before the MCS" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # 72 pairs of a partner that retires (36) or divides (36) and a transitioning cell that
     # reads its partner in the MCS of the event; in half of each the partner comes first
     # in the event list (the lower id). Every read is the partner's value before the MCS,
@@ -444,8 +444,8 @@ end
 @testitem "@transition: a cluster member reads its pre-round cluster totals" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # 48 clusters of a transitioning cell, a retiree and a divider in the same MCS; the
     # transitioning cell reads its own cluster's volume and surface, float or integer. The
     # reads are the totals before the MCS (75 sites; a read after the round gives 50).
@@ -478,8 +478,8 @@ end
 @testitem "@transition: the cell's own contact count is pre-round" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # two touching blocks; in MCS 2, cell 2 retires while cell 1 transitions and counts
     # its contacts with the medium
     σ = zeros(Int32, 24, 24)
@@ -513,15 +513,15 @@ end
 @testitem "@transition, @remove and @divide: the rule functions" setup = [
     LifecycleRulesSetup,
 ] tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     # public, for models built without the macro
-    @test all(n -> Base.ispublic(Potts, n), (:transition, :remove, :divide))
-    @test Potts.transition(Potts.cells(1) => :B; when = true).to === :B
-    @test Potts.transition(Potts.cells(1) => 2; when = true).to === 2
+    @test all(n -> Base.ispublic(PottsDynamics, n), (:transition, :remove, :divide))
+    @test PottsDynamics.transition(PottsDynamics.cells(1) => :B; when = true).to === :B
+    @test PottsDynamics.transition(PottsDynamics.cells(1) => 2; when = true).to === 2
     # a rule without its condition
     for f in (
-            () -> Potts.transition(Potts.cells(1) => 2), () -> Potts.remove(Potts.cells(1)),
-            () -> Potts.divide(Potts.cells(1)),
+            () -> PottsDynamics.transition(PottsDynamics.cells(1) => 2), () -> PottsDynamics.remove(PottsDynamics.cells(1)),
+            () -> PottsDynamics.divide(PottsDynamics.cells(1)),
         )
         @test_throws ArgumentError f()
         @test_throws "needs its condition" f()
@@ -555,7 +555,7 @@ end
 @testitem "@transition and @remove on the device (Float32)" setup = [
     GpuSetup, LifecycleRulesSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
     go(sys, σ, kinds, tspan) = solve(
@@ -599,8 +599,8 @@ end
 @testitem "@transition on the device: a partner retiring or dividing in the MCS" setup = [
     GpuSetup, LifecycleRulesSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # the pairs of the CPU item: every read is the partner's value before the MCS
     backend = PottsDevices.device_backend()
     prob, tr = lr_race_problem(; T = Float32)
@@ -626,8 +626,8 @@ end
 @testitem "@transition on the device: a cluster member reads its cluster's totals" setup = [
     GpuSetup, LifecycleRulesSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
-    using Potts: CorePotts
+    using PottsDynamics
+    using PottsDynamics: CorePotts
     # the clusters of the CPU item with an integer surface: every read is the total
     # before the MCS
     backend = PottsDevices.device_backend()
@@ -651,10 +651,10 @@ end
 
 @testitem "@remove: the old section name @retire is refused with the new name \
     (D-394)" tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     function build_err(sec)
         mod = Module(:LRRemove)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model LRRm begin
                 @kinds medium A
@@ -684,10 +684,10 @@ end
 
 @testitem "@divide: the old state rule `Split()` is refused with the new name `Halve()` \
     (D-395)" tags = [:potts, :symbolic] begin
-    using Potts
+    using PottsDynamics
     function build_err(rule)
         mod = Module(:HalveRename)
-        Core.eval(mod, :(using Potts))
+        Core.eval(mod, :(using PottsDynamics))
         ex = quote
             @potts_model HvRn begin
                 @kinds medium A

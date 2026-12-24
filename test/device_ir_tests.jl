@@ -11,21 +11,21 @@
 # ROCm only (included first from test/gpu.jl when POTTS_GPU=rocm).
 
 @testsetup module DeviceIrSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 # module DeviceIR
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
 @testsetup module DeviceIR
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 import AMDGPU
 
@@ -214,7 +214,7 @@ end
 ] tags = [
     :potts, :device_ir, :gpu, :rocm, :device,
 ] begin
-    using Potts, PottsModels
+    using PottsDynamics, PottsModels
     # contact pairs, moments and their anchors (the Zajac term of
     # gpu_interfaces_tests.jl on a smaller tiling); on a closed lattice the store derives
     # a partner's slot instead of a scan of its row (`ContactPairs{R, true}`)
@@ -318,10 +318,10 @@ end
     ]
     # the closed Zajac problem's store derives the partner's slot; the periodic one scans
     zs = Dict(problems)
-    @test Potts.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
-    @test !Potts.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
+    @test PottsDynamics.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
+    @test !PottsDynamics.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
-    CP = Potts.CorePotts
+    CP = PottsDynamics.CorePotts
     for (name, prob) in problems
         @testset "$name" begin
             # an MCS is one launch (`fused_mcs_kernel!`) when the model has no serial pass
@@ -415,7 +415,7 @@ end
 ] tags = [
     :potts, :device_ir, :gpu, :rocm, :device,
 ] begin
-    using Potts, PottsModels
+    using PottsDynamics, PottsModels
     # a site lag (a history push) and a cell lag (a push with birth stamps and their copy)
     @potts_model BatchLags begin
         @kinds medium A
@@ -434,7 +434,7 @@ end
         end
         @sweep Metropolis(; temperature = 1.0)
     end
-    CP = Potts.CorePotts
+    CP = PottsDynamics.CorePotts
     backend = PottsDevices.device_backend()
     gg = graner_glazier_state()
     wσ = zeros(Int32, 40, 40)

@@ -206,7 +206,7 @@ function _resolve_solvers(
     end
     ode_solver isa _ODESolver || throw(
         ArgumentError(
-            "`ode_solver` takes `ExplicitEuler(; substeps)`, `Potts.RK4(; substeps)` or \
+            "`ode_solver` takes `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; substeps)` or \
                 `Adaptive(alg; …)`; got $(repr(ode_solver))"
         )
     )
@@ -323,7 +323,7 @@ function _resolve_solvers(
         elseif n in odes
             s isa _ODESolver || throw(
                 ArgumentError(
-                    "`solvers`: `$n` takes `ExplicitEuler(; substeps)`, `Potts.RK4(; \
+                    "`solvers`: `$n` takes `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; \
                         substeps)` or `Adaptive(alg; …)`; got $(repr(s))"
                 )
             )
@@ -607,7 +607,7 @@ function _check_adaptive_draws(c::CompiledPottsSystem, resolved)
                 ArgumentError(
                     "`rand()` in an equation integrated by `Adaptive(…)`: the solver " *
                         "re-evaluates the rate at trial steps; use \
-                            `Potts.RK4`/`ExplicitEuler`, or draw in an update"
+                            `PottsDynamics.RK4`/`ExplicitEuler`, or draw in an update"
                 )
             )
         end
@@ -828,7 +828,7 @@ function _canonical_value(x, depth = 0)
     )
 end
 
-# The per-session token (D-130), drawn in `__init__` (Potts.jl) at every load, never baked
+# The per-session token (D-130), drawn in `__init__` (PottsDynamics.jl) at every load, never baked
 # into the precompile image. A solver whose canonical string holds a compiler-generated name
 # is identified only within this session: `_problem_function` hashes the token into such a
 # problem's fingerprint (only there: the canonical string and solver grouping never see it),

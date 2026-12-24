@@ -14,8 +14,8 @@
 @testitem "interfaces: checkerboard kinetics match sequential (tier 2)" tags = [
     :potts, :interfaces_kinetics,
 ] begin
-    using Potts, Test
-    using Potts: CorePotts
+    using PottsDynamics, Test
+    using PottsDynamics: CorePotts
     using Statistics: mean, var
     @potts_model ZajacTier2 begin
         @kinds medium cell

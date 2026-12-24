@@ -3,13 +3,13 @@
 
 @testsetup module SolversSetup
 include(joinpath(@__DIR__, "shared", "call_allocs.jl"))
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
 using PottsModels: GranerGlazier, OpenVTGrowingMonolayer
 using OrdinaryDiffEqTsit5: Tsit5
 
-# y' = −s, s' = y − s, listed in both orders. With `s => Potts.RK4()` and y under explicit
+# y' = −s, s' = y − s, listed in both orders. With `s => PottsDynamics.RK4()` and y under explicit
 # Euler the two run in separate groups; Jacobi means each step reads (y, s) at its start.
 @potts_model SolverPairYS begin
     @kinds medium A
@@ -99,7 +99,7 @@ solver_op() = [ownership => solver_sigma(), kind => [:A]]
 function solver_var(sys, n)
     return only(
         filter(
-            x -> string(x) in (string(n), string(n, "(t)")), Potts.declared_variables(sys)
+            x -> string(x) in (string(n), string(n, "(t)")), PottsDynamics.declared_variables(sys)
         )
     )
 end

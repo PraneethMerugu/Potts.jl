@@ -40,7 +40,7 @@ defaults are the amoeboid cell of Niculescu et al. (Methods; Fig. 6) on a 200² 
 
 # Examples
 ```jldoctest
-julia> using PottsModels, Potts
+julia> using PottsModels, PottsDynamics
 
 julia> WortelAct(; name = :act, lattice = (50, 50), max_act = 80.0) isa PottsSystem
 true

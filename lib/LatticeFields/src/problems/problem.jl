@@ -2143,7 +2143,7 @@ Each row's field follows the rule of `LatticePDE.steady_choice`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the Potts docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
 """
 steady_fields(prob::FieldProblem) = copy(prob.group.spec.steady)
 function Base.show(io::IO, ::MIME"text/plain", prob::FieldProblem)

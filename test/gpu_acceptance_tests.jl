@@ -357,6 +357,6 @@ end
     if PottsDevices.device_name() == "rocm"
         isdefined(Main, :DeviceIRScan) ||
             Base.include(Main, joinpath(@__DIR__, "shared", "device_ir_scan.jl"))
-        Base.invokelatest(Main.DeviceIRScan.check, "Potts")
+        Base.invokelatest(Main.DeviceIRScan.check, "PottsDynamics")
     end
 end

@@ -15,7 +15,7 @@
 using Printf: @sprintf
 
 const PACKAGES = [
-    ("Potts", ["src", "ext"]),
+    ("PottsDynamics", ["src", "ext"]),
     ("CorePotts", ["lib/CorePotts/src", "lib/CorePotts/ext"]),
     ("LatticeFields", ["lib/LatticeFields/src", "lib/LatticeFields/ext"]),
     ("LatticePDE", ["lib/LatticePDE/src"]),

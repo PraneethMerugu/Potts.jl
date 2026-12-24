@@ -1,12 +1,12 @@
 # [Coming from CompuCell3D or Morpheus](@id coming-from)
 
 If you have models in CompuCell3D (CC3D) or Morpheus, most of their parts have a one-line
-counterpart in Potts.jl. This page lists the translations that work today. Features that
+counterpart in PottsDynamics.jl. This page lists the translations that work today. Features that
 are not available yet are on the [Roadmap](@ref roadmap).
 
 ## Conventions that carry over
 
-| Topic | Potts.jl |
+| Topic | PottsDynamics.jl |
 |---|---|
 | Neighbor orders | `NeighborOrder(k)` gives CC3D's cumulative distance shells (2D: 4, 8, 12, 20, … neighbors) |
 | Contact energies | each pair of neighboring sites is counted **once**, as in CC3D and Morpheus. Contact energies `J` convert 1:1 at the same neighbor order. Exception: Morpheus divides by its `boundaryLengthScaling`; divide a Morpheus `J` by it |
@@ -17,7 +17,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 
 ## CompuCell3D
 
-| CC3D | Potts.jl |
+| CC3D | PottsDynamics.jl |
 |---|---|
 | `<Potts>` `Dimensions`, `Boundary_x` | `@lattice Lattice((nx, ny); boundary = (Periodic(), Closed()))` |
 | `<Potts>` `NeighborOrder` | `@lattice Lattice(…; neighborhood = NeighborOrder(k))` for contacts, `@neighborhoods proposal = NeighborOrder(k)` for copies |
@@ -65,7 +65,7 @@ are not available yet are on the [Roadmap](@ref roadmap).
 
 ## Morpheus
 
-| Morpheus | Potts.jl |
+| Morpheus | PottsDynamics.jl |
 |---|---|
 | `Lattice class="square"/"hexagonal"/"cubic"`, `Size`, `BoundaryConditions` | `@lattice Lattice(dims; geometry = Hexagonal(), boundary = …)` |
 | `Neighborhood Order` (contacts, `ShapeSurface`) | `neighborhood = NeighborOrder(k)`; on hexagonal lattices order 2 is `NeighborOrder(2)` (12 neighbors) |

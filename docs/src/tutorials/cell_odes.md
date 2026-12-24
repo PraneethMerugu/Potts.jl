@@ -1,6 +1,6 @@
 # [Tutorial 5: cell ODEs and ModelingToolkit components](@id tutorial-cell-odes)
 
-Potts.jl puts ordinary differential equations (ODEs) inside cells. You write them as plain
+PottsDynamics.jl puts ordinary differential equations (ODEs) inside cells. You write them as plain
 equations or as ModelingToolkit systems. Inside each cell, chemistry runs on its own time
 scale: a cell-cycle clock, a signaling pathway or a gene network. You will learn:
 
@@ -13,8 +13,8 @@ scale: a cell-cycle clock, a signaling pathway or a gene network. You will learn
 The models on this page are generic teaching models.
 
 ```@example odes
-using Potts, CairoMakie
-using Potts.Layouts
+using PottsDynamics, CairoMakie
+using PottsDynamics.Layouts
 CairoMakie.activate!(type = "png") # hide
 nothing # hide
 ```
@@ -23,15 +23,15 @@ nothing # hide
 
 You build a ModelingToolkit model from variables, parameters and equations. Here is a
 one-variable cell cycle. The phase `m` grows at rate `r/τ`, so it reaches 1 after `τ` MCS
-(Monte Carlo steps) when `r = 1`. Potts provides the time variable `Potts.t` and the
-derivative `Potts.D`:
+(Monte Carlo steps) when `r = 1`. PottsDynamics provides the time variable `PottsDynamics.t` and the
+derivative `PottsDynamics.D`:
 
 ```@example odes
-using Potts.ModelingToolkitBase: System, @variables, @parameters
+using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
 
-@variables m(Potts.t) = 0.0
+@variables m(PottsDynamics.t) = 0.0
 @parameters τ = 60.0 r = 1.0
-@named cycle = System([Potts.D(m) ~ r / τ], Potts.t)
+@named cycle = System([PottsDynamics.D(m) ~ r / τ], PottsDynamics.t)
 ```
 
 `@components cells(cell) cycle = cycle` gives **every cell** of kind `cell` its own copy of
@@ -115,11 +115,11 @@ For example, `remake(prob; p = [:cycle₊τ => 30.0])` halves the cycle time.
 ## Choosing the ODE solver
 
 The problem, not the model, chooses how to integrate the ODEs. The default,
-`ode_solver = ExplicitEuler()`, takes one Euler time step per MCS. `Potts.RK4(substeps = n)` is the
+`ode_solver = ExplicitEuler()`, takes one Euler time step per MCS. `PottsDynamics.RK4(substeps = n)` is the
 classic fourth-order Runge–Kutta method with `n` time steps per MCS:
 
 ```@example odes
-prob_rk4 = remake(prob; ode_solver = Potts.RK4(substeps = 2))
+prob_rk4 = remake(prob; ode_solver = PottsDynamics.RK4(substeps = 2))
 sol_rk4 = solve(prob_rk4, SequentialCPM(); save_everystep = false)
 count(>(0), sol_rk4[:volume][end])
 ```
@@ -134,7 +134,7 @@ sol_adaptive = solve(prob_adaptive, SequentialCPM(); save_everystep = false)
 count(>(0), sol_adaptive[:volume][end])
 ```
 
-`solvers = [p => Potts.RK4(substeps = 4)]` gives one variable (or one component, `cycle`) its
+`solvers = [p => PottsDynamics.RK4(substeps = 4)]` gives one variable (or one component, `cycle`) its
 own solver. The rest use `ode_solver`. Changing a solver regenerates the code, which takes
 a moment. Changing parameters does not regenerate the code.
 
@@ -178,11 +178,11 @@ previous one. Here `B` follows `A`. `A` switches on when the input `on` is true 
 off. The pair therefore oscillates once the cell's signal arrives:
 
 ```@example odes
-using Potts.ModelingToolkitBase: ShiftIndex
-k = ShiftIndex(Potts.t, 0)
-@variables A(Potts.t)::Bool = false B(Potts.t)::Bool = true
+using PottsDynamics.ModelingToolkitBase: ShiftIndex
+k = ShiftIndex(PottsDynamics.t, 0)
+@variables A(PottsDynamics.t)::Bool = false B(PottsDynamics.t)::Bool = true
 @parameters on::Bool = false
-@named grn = System([A(k) ~ on & !B(k - 1), B(k) ~ A(k - 1)], Potts.t)
+@named grn = System([A(k) ~ on & !B(k - 1), B(k) ~ A(k - 1)], PottsDynamics.t)
 
 @potts_model GeneSwitch begin
     @kinds medium cell
@@ -204,7 +204,7 @@ sol_grn = solve(PottsProblem(switch, op, (0, 15)), SequentialCPM(); saveat = 1)
 [Int(x[1]) for x in sol_grn[:grn₊A]]     # A of cell 1 at each MCS
 ```
 
-Potts.jl stores the network nodes as 0/1 cell variables. A node can trigger division
+PottsDynamics.jl stores the network nodes as 0/1 cell variables. A node can trigger division
 (`when = grn.A & (volume > 40)`). You can also couple nodes to continuous components.
 
 ## What you learned
@@ -213,7 +213,7 @@ Potts.jl stores the network nodes as 0/1 cell variables. A node can trigger divi
   `model` variable.
 - `@components cells(k) name = sys` puts a ModelingToolkit system in every cell. Couple it
   with `name.param ~ expression` and read it as `name.var`.
-- The problem chooses the integrator: `ode_solver = ExplicitEuler()`, `Potts.RK4(substeps = n)` or
+- The problem chooses the integrator: `ode_solver = ExplicitEuler()`, `PottsDynamics.RK4(substeps = n)` or
   `Adaptive(alg)`, and `solvers = [...]` per variable.
 
 Next, [Tutorial 6](@ref tutorial-links) links cells together.

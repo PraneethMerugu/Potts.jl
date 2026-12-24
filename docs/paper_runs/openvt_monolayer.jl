@@ -11,7 +11,7 @@
 #
 #     julia --project=docs docs/paper_runs/openvt_monolayer.jl
 include(joinpath(@__DIR__, "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 const SEED = 15_001
 const L = 1400

@@ -1,6 +1,6 @@
 # Coverage of the full no-`double` scan (D-157): every device kernel (`@kernel`, as its
 # `gpu_*` function) and every launch body (`*_body!`) defined in CorePotts must appear in
-# the kernels the GPU group compiled on ROCm (the union of the CorePotts and Potts suites'
+# the kernels the GPU group compiled on ROCm (the union of the CorePotts and PottsDynamics suites'
 # scans, `test/shared/device_ir_scan.jl`), or be on the allowlist below with its reason. A
 # new kernel or body that the GPU group never compiles fails here.
 # Runs on ROCm after both suites, with `POTTS_DEVICE_IR_DIR` set: in `GROUP=GPU`, and once

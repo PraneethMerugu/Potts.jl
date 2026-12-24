@@ -7,16 +7,16 @@
 # and a write into `integ.u` is lost (a host copy).
 
 @testsetup module SciMLInterfaceSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 using SciMLBase: SciMLBase, ReturnCode, add_tstop!, derivative_discontinuity!,
     DiscreteCallback, EnsembleProblem,
     EnsembleSerial
 using DiffEqCallbacks: PresetTimeCallback, PeriodicCallback
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 include(joinpath(@__DIR__, "shared", "qa_common.jl"))
-const LP = Potts.LatticePDE
-const LFP = Potts.LatticeFields.Problems
+const LP = PottsDynamics.LatticePDE
+const LFP = PottsDynamics.LatticeFields.Problems
 
 @potts_model IfaceSorting begin
     @kinds medium dark light
@@ -74,8 +74,8 @@ end
 const DT = 0.1
 const KC = only(
     filter(
-        p -> Potts.ModelingToolkitBase.getname(p) == :kc,
-        Potts.ModelingToolkitBase.parameters(IfacePDE.decay())
+        p -> PottsDynamics.ModelingToolkitBase.getname(p) == :kc,
+        PottsDynamics.ModelingToolkitBase.parameters(IfacePDE.decay())
     )
 )
 
@@ -117,7 +117,7 @@ state_copy(integ::CorePotts.PottsIntegrator) = copy(current_state(integ).ownersh
 state_copy(integ) = copy(Array(integ.u))
 
 """
-Write into the live state `integ.u`: a cell's kind (Potts: it changes its contact energies)
+Write into the live state `integ.u`: a cell's kind (PottsDynamics: it changes its contact energies)
 or the field's values.
 """
 function live_write!(integ::CorePotts.PottsIntegrator)
@@ -129,7 +129,7 @@ live_write!(integ) = (integ.u .= 2.0; nothing)
 include(joinpath(@__DIR__, "shared", "export_visible.jl"))
 end
 
-@testitem "SciMLBase interface on the owned Potts and field paths" setup = [
+@testitem "SciMLBase interface on the owned PottsDynamics and field paths" setup = [
     SciMLInterfaceSetup,
 ] tags = [
     :potts, :sciml_interface,
@@ -282,7 +282,7 @@ end
     @test_throws SciMLBase.NoDefaultAlgorithmError solve(ode)
 end
 
-@testitem "SciMLBase interface: Potts reinit!, tstops and savevalues!" setup = [
+@testitem "SciMLBase interface: PottsDynamics reinit!, tstops and savevalues!" setup = [
     SciMLInterfaceSetup,
 ] tags = [
     :potts, :sciml_interface,

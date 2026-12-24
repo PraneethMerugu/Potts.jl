@@ -43,7 +43,7 @@ module Analysis
 
 using FFTW: R2HC, r2r
 using LinearAlgebra: qr
-using Potts: Closed, Lattice, NeighborOrder, Periodic, PottsSolution, VonNeumann,
+using PottsDynamics: Closed, Lattice, NeighborOrder, Periodic, PottsSolution, VonNeumann,
     contact_graph, contact_neighbors, division_log, relation
 
 export find_peaks, peak_prominences, peak_widths, merge_peaks, column_tops,

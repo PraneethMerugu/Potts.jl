@@ -33,7 +33,7 @@
 # each sample's setup waits for its own work too
 # (D-090): the number is the GPU's cost, not the host's enqueue cost. CPU rows
 # (`backend === nothing`) time `step!` alone.
-using BenchmarkTools, Potts, PottsModels, TOML, Printf
+using BenchmarkTools, PottsDynamics, PottsModels, TOML, Printf
 import KernelAbstractions
 isdefined(@__MODULE__, :BenchMachine) || include(joinpath(@__DIR__, "machine.jl"))
 
@@ -297,7 +297,7 @@ function cases(T)
         "merks2006_100" =>
             () -> PottsProblem(
             Merks2006(; name = :m6, lattice = (100, 100)),
-            Potts.layout(merks2006_layout(; lattice = (100, 100), n = 25), (100, 100)), (
+            PottsDynamics.layout(merks2006_layout(; lattice = (100, 100), n = 25), (100, 100)), (
                 0, 10^6,
             ); T,
             field_solver = ExplicitEuler(substeps = 15)
@@ -305,7 +305,7 @@ function cases(T)
         "merks2008_202" =>
             () -> PottsProblem(
             Merks2008(; name = :m8),
-            [Potts.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0],
+            [PottsDynamics.layout(merks2008_sprout_layout(), (202, 202)); :t_relax => 0.0],
             (0, 10^6); T,
             field_solver = ExplicitEuler(substeps = 15)
         ),

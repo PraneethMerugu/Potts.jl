@@ -1556,7 +1556,7 @@ The host totals of a runtime's status word. Every field is a keyword with a zero
 - `t1::Float64`: the first window's start time. Entry [2] of the word is a window of this
   count, so window `w` starts at `t1 + (w - 1) dt`.
 - `where`: words a window in a front end's terms
-  (`(w, t) -> "the field step of MCS n (t = …)"` in Potts), or `nothing`:
+  (`(w, t) -> "the field step of MCS n (t = …)"` in PottsDynamics), or `nothing`:
   "window w (t = …)".
 """
 Base.@kwdef mutable struct StatusTotals

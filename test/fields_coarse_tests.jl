@@ -1,17 +1,17 @@
 # `[lattice_level = Coarse(k)]` on a field of `@potts_model`. The
 # field's array is its grid's (one value per node of k×k sites), its equation runs there
-# through the same lowering as standalone fields (`Potts.fields` → `discretize`), and a CPM
+# through the same lowering as standalone fields (`PottsDynamics.fields` → `discretize`), and a CPM
 # read of the field at a site reads the node whose block holds the site, so `integral(c) /
 # volume` is the cell's average over its sites. With σ frozen the coupled model equals its
-# PDESystem solved by LatticePDE (`Potts.fields` → `discretize`) bitwise. The fields are
+# PDESystem solved by LatticePDE (`PottsDynamics.fields` → `discretize`) bitwise. The fields are
 # coupled with `@fields` (`@fields`; before, written in `@equations`). Before the fix
 # (392dd404): `lattice_level` is not an option of `variable` (every model errors).
 
 @testsetup module FieldsCoarseSetup
-using Potts, Test
-using Potts: CorePotts
+using PottsDynamics, Test
+using PottsDynamics: CorePotts
 isdefined(@__MODULE__, :PottsDevices) || include(joinpath(@__DIR__, "shared", "devices.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 
 isdefined(@__MODULE__, :FieldPDE) || include(joinpath(@__DIR__, "shared", "field_pde.jl"))
 
@@ -179,10 +179,10 @@ function fc_runA(k; field_solver = BackwardEuler())
 end
 
 function fc_runB(k; alg = BackwardEuler())
-    bp = Potts.LatticePDE.discretize(
-        Potts.fields(FcMix(; name = :f)),
-        Potts.LatticePDE.LatticeDiscretization(
-            Potts.LatticePDE.Grid((16, 12));
+    bp = PottsDynamics.LatticePDE.discretize(
+        PottsDynamics.fields(FcMix(; name = :f)),
+        PottsDynamics.LatticePDE.LatticeDiscretization(
+            PottsDynamics.LatticePDE.Grid((16, 12));
             T = Float64
         );
         u0 = [:c => zeros(4, 3), :e => zeros(16, 12)], tspan = (0, k), inputs = [
@@ -190,7 +190,7 @@ function fc_runB(k; alg = BackwardEuler())
                 fc_kin(),
         ]
     )
-    s = Potts.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
+    s = PottsDynamics.LatticePDE.solve(bp, alg; dt = 1.0, saveat = 1.0)
     return [s[:c, i] for i in 2:length(s.t)], [s[:e, i] for i in 2:length(s.t)]
 end
 
@@ -223,7 +223,7 @@ end
 # A spatial operator across grids in a model. `v` is fine, `c` is coarse:
 # the coarse row reads the block mean of the fine Laplacian, and the fine row `u` the coarse
 # `laplacian(c)` at its block's node. The direct form is the aux field of the manual route
-# (bitwise), the model equals B (`Potts.fields`) bitwise, the added aux field is the
+# (bitwise), the model equals B (`PottsDynamics.fields`) bitwise, the added aux field is the
 # binding's scratch (not in the state), and a ForwardDiff Dual runs through it (the
 # derivative shadow store). Before the fix
 # (5316bf1c) the direct form was refused ("a spatial operator reads its field on that
@@ -324,16 +324,16 @@ end
         )
         ad = [(step!(integ); copy(Array(current_state(integ).site.c))) for _ in 1:3]
         dm = Array(current_state(integ).site.domain__in) .!= 0
-        bp = Potts.LatticePDE.discretize(
-            Potts.fields(FcDom(; name = :d)),
-            Potts.LatticePDE.LatticeDiscretization(
-                Potts.LatticePDE.Grid((16, 12)); T = Float64,
+        bp = PottsDynamics.LatticePDE.discretize(
+            PottsDynamics.fields(FcDom(; name = :d)),
+            PottsDynamics.LatticePDE.LatticeDiscretization(
+                PottsDynamics.LatticePDE.Grid((16, 12)); T = Float64,
                 domain = "domain__in"
             ); u0 = [:c => zeros(4, 3)], tspan = (0, 3),
             inputs = [:kind => Int32.(σ), :domain__in => dm]
         )
         @test ad == (s -> [s[:c, i] for i in 2:length(s.t)])(
-            Potts.LatticePDE.solve(
+            PottsDynamics.LatticePDE.solve(
                 bp, BackwardEuler(); dt = 1.0, saveat = 1.0
             )
         )
@@ -388,16 +388,16 @@ end
                 (FcCutBcs, fa, fb, 1.0e-10),
             )
             am = fx_run(M, 3, fsA)
-            bpm = Potts.LatticePDE.discretize(
-                Potts.fields(M(; name = :x)),
-                Potts.LatticePDE.LatticeDiscretization(
-                    Potts.LatticePDE.Grid((16, 12));
+            bpm = PottsDynamics.LatticePDE.discretize(
+                PottsDynamics.fields(M(; name = :x)),
+                PottsDynamics.LatticePDE.LatticeDiscretization(
+                    PottsDynamics.LatticePDE.Grid((16, 12));
                     T = Float64
                 ),
                 ; u0 = [:c => zeros(4, 3), :v => zeros(16, 12), :u => zeros(16, 12)],
                 tspan = (0, 3), inputs = [:kind => fc_kin()]
             )
-            sm = Potts.LatticePDE.solve(bpm, fsB; dt = 1.0, saveat = 1.0)
+            sm = PottsDynamics.LatticePDE.solve(bpm, fsB; dt = 1.0, saveat = 1.0)
             @test [x[1] for x in am] == [sm[:c, i] for i in 2:length(sm.t)]
             @test [x[2] for x in am] == [sm[:v, i] for i in 2:length(sm.t)]
             if tol == 0.0
@@ -447,9 +447,9 @@ end
                 for n in 1:2
         ]
         @test abs(avg[1] - touched[1]) > 1.0e-6
-        @test Potts._coarse_site(LinearIndices((16, 12))[9, 5], (16, 12), 2) ==
+        @test PottsDynamics._coarse_site(LinearIndices((16, 12))[9, 5], (16, 12), 2) ==
             LinearIndices((4, 3))[3, 2]
-        @test Potts._coarse_site(LinearIndices((8, 1, 4))[6, 1, 3], (8, 1, 4), 1) ==
+        @test PottsDynamics._coarse_site(LinearIndices((8, 1, 4))[6, 1, 3], (8, 1, 4), 1) ==
             LinearIndices((4, 1, 2))[3, 1, 2]
     end
 end
@@ -500,22 +500,22 @@ end
         # a number is not a grid; a site variable has no level; a copy cannot write a node
         fco_throws(
             ArgumentError, ["`lattice_level = Coarse(4)`"],
-            () -> Potts.variable(
-                only(Potts.Symbolics.@variables q), :field;
+            () -> PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q), :field;
                 lattice_level = 4
             )
         )
         fco_throws(
             ArgumentError, ["`lattice_level` applies to fields"],
-            () -> Potts.variable(
-                only(Potts.Symbolics.@variables q), :site;
+            () -> PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q), :site;
                 lattice_level = Coarse(2)
             )
         )
         fco_throws(
             ArgumentError, ["drop one of the two options"],
-            () -> Potts.variable(
-                only(Potts.Symbolics.@variables q), :field; lattice_level = Coarse(2),
+            () -> PottsDynamics.variable(
+                only(PottsDynamics.Symbolics.@variables q), :field; lattice_level = Coarse(2),
                 clear_on_ownership_change = true
             )
         )
@@ -523,7 +523,7 @@ end
         σ = zeros(Int32, 8, 8)
         σ[3:5, 3:5] .= 1
         fco_throws(
-            Potts.PottsCompileError, ["@on_copy"],
+            PottsDynamics.PottsCompileError, ["@on_copy"],
             () -> PottsProblem(
                 _FcOnCopy(; name = :o), [ownership => σ, kind => [:A]], (
                     0, 1,
@@ -533,7 +533,7 @@ end
         σw = zeros(Int32, 8, 8)
         σw[3:5, 3:5] .= 1
         fco_throws(
-            Potts.PottsCompileError, ["laplacian"],
+            PottsDynamics.PottsCompileError, ["laplacian"],
             () -> PottsProblem(
                 _FcWhere(; name = :w), [ownership => σw, kind => [:A]], (
                     0, 1,
@@ -541,11 +541,11 @@ end
             )
         )
         # Coarse(1) is the lattice itself (no option kept)
-        v = Potts.variable(
-            only(Potts.Symbolics.@variables q), :field;
+        v = PottsDynamics.variable(
+            only(PottsDynamics.Symbolics.@variables q), :field;
             lattice_level = Coarse(1)
         )
-        @test !haskey(Potts.info(v).options, :lattice_level)
+        @test !haskey(PottsDynamics.info(v).options, :lattice_level)
     end
 end
 

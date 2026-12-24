@@ -12,7 +12,7 @@ ModelingToolkitBase = "7771a370-6774-4173-bd38-47e70ca0b839"
 OrdinaryDiffEqBDF = "6ad6398a-0878-4a85-9266-38940aa047c8"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 OrdinaryDiffEqTsit5 = "b1df2697-797e-41e3-8120-5422d3b24e4a"
-Potts = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
+PottsDynamics = "e4c62a4c-8889-4cc8-ad3a-75efc86c53b9"
 PottsModels = "7ddeed3b-134f-4313-a104-79862f0bd557"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
@@ -21,7 +21,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 CorePotts = {path = "../lib/CorePotts"}
 LatticeFields = {path = "../lib/LatticeFields"}
 LatticePDE = {path = "../lib/LatticePDE"}
-Potts = {path = ".."}
+PottsDynamics = {path = ".."}
 PottsModels = {path = "../lib/PottsModels"}
 
 [compat]

@@ -39,7 +39,7 @@ const LINE_EXCLUDE = [
 
 const STATS = [
     "lines over $WIDTH columns" => "tracked `.jl` files",
-    "raw host transfers" => "`src` of Potts, CorePotts, LatticeFields, LatticePDE, \
+    "raw host transfers" => "`src` of PottsDynamics, CorePotts, LatticeFields, LatticePDE, \
         outside the counting helpers",
     "model or author names in code" => "`src` of the core packages and `ext` of CorePotts \
         and LatticeFields, outside comments and docstrings",
