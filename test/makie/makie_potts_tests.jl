@@ -329,6 +329,57 @@ end
     )
 end
 
+@testitem "pottsplot: values per cell when the saves have different cells" setup = [
+    MakieSetup,
+] tags = [:makie] begin
+    using .MakieSetup
+    # Two cells at save 1 and four at save 2, as after two divisions: the runs of two
+    # problems of one type, joined. No copy is accepted, so the cells stay as they are.
+    dims = (8, 6)
+    parents = zeros(Int32, dims)
+    parents[2:3, 2:5] .= 1
+    parents[6:7, 2:5] .= 2
+    daughters = copy(parents)
+    daughters[2:3, 4:5] .= 3
+    daughters[6:7, 4:5] .= 4
+    still = CorePotts.CPMFunction(
+        (st, p, prop, ctx) -> 1.0e6; temperature = (st, p, prop, ctx) -> 1.0
+    )
+    function trajectory(σ)
+        u = initial_state(σ, ones(Int32, maximum(σ)))
+        return solved(PottsProblem(still, u, Lattice(dims), (0, 1), (;)); saveat = 1)
+    end
+    sol = trajectory(daughters)
+    sol.u[1] = trajectory(parents).u[1]
+    @test [maximum(ownership(u)) for u in sol.u] == [2, 4]
+    style = (; dims, colormap = GRAY, medium_color = MEDIUM)
+    bar(fig, plt) = Tuple(Float64.(Colorbar(fig[1, 2], plt).limits[]))
+    # the values fit the drawn save, and need not fit another one
+    fig, _, _ = site_figure(sol; style..., index = 1, color = [1.0, 2.0])
+    @test same_colors(site_colors(fig, dims), cell_oracle(sol.u[1], [1.0, 2.0], (1, 2)))
+    fig, _, plt = pottsplot(sol; index = 1, color = [1.0, 2.0])
+    @test bar(fig, plt) == (1, 2)
+    # colors in place of values
+    fig, _, _ = site_figure(sol; style..., index = 1, color = [DARK, LIGHT])
+    @test same_colors(
+        site_colors(fig, dims),
+        map(s -> s == 0 ? MEDIUM : (DARK, LIGHT)[s], ownership(sol.u[1]))
+    )
+    # values for the save with more cells: they fit every save, and the range is that of the
+    # values, so it does not change with the save
+    values = [1.0, 2.0, 3.0, 5.0]
+    fig, _, plt = site_figure(sol; style..., index = 2, color = values)
+    for i in (2, 1)
+        plt.index = i
+        @test same_colors(site_colors(fig, dims), cell_oracle(sol.u[i], values, (1, 5)))
+    end
+    fig, _, plt = pottsplot(sol; index = 1, color = values)
+    @test bar(fig, plt) == (1, 5)
+    # control: too few values for the drawn save are an error
+    @test_throws ArgumentError pottsplot(sol; index = 2, color = [1.0, 2.0])
+    @test_throws ArgumentError pottsplot(sol; color = [DARK, LIGHT])
+end
+
 @testitem "pottsplot: a change of an attribute redraws" setup = [MakieSetup] tags = [
     :makie,
 ] begin

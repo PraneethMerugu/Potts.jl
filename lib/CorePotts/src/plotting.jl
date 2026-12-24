@@ -42,8 +42,9 @@ width 1, with the kinds labeled by number. For a hexagonal lattice, use
 - `colormap = automatic`: a colormap for values. For kinds, it is a list of colors, or
   pairs such as `[:dark => :navy, :light => :orange]`.
 - `colorrange = automatic`: the color limits for values. The default is the range over every
-  save of a solution, so colors keep their meaning in a video. For the other sources, it is
-  the range of the state drawn.
+  save of a solution, so colors keep their meaning in a video. When `color` is an array of
+  values, a solution uses the range of the array. The other sources use the range of the
+  state drawn.
 - `boundaries = true`: draw the cell outlines.
 - `strokecolor`, `strokewidth`: the color and the width of the outlines.
 - `links = false`: `true` draws the links of every relationship. A name such as `:bond`
@@ -331,12 +332,6 @@ function _is_site_quantity(prob, field, values)
     i = S.is_variable(prob, field) ? S.variable_index(prob, field) : nothing
     i isa StateIndex && return i.scope === :site
     return values isa AbstractArray && size(values) == prob.lattice.dims
-end
-# site `i` covers `[(i - 1) h, i h]`, with the lattice's spacing `h`
-function _site_centers(prob::PottsProblem)
-    dims = prob.lattice.dims
-    h = something(prob.spacing, map(_ -> 1.0, dims))
-    return map((n, s) -> range(Float64(s) / 2; step = Float64(s), length = n), dims, h)
 end
 
 # A call of a plot function with no Makie loaded is a `MethodError` of a function with no

@@ -94,17 +94,22 @@ function _same_shape(g::Grid, shape)
     return g
 end
 
-# The color limits: as given, or the range of the drawn values over every save of the
-# source, so that the colors of a video keep their meaning. Values outside the color scale's
-# domain (zeros of a log scale) do not count.
-function _limits(source, field, slice, grid, colorrange, scale)
-    colorrange === Makie.automatic || return Makie.Vec2d(colorrange)
-    r = isempty(grid.saves) ? _extrema((Inf, -Inf), grid.values, scale) :
-        foldl(grid.saves; init = (Inf, -Inf)) do r, i
-            _extrema(r, _grid(source, field, i, slice).values, scale)
+# The range of the drawn values over every save of the source, so that the colors of a video
+# keep their meaning; `nothing` for a source without saves, or for limits given by the user.
+# It reads every save, so it must not depend on `index`.
+function _run_range(source, field, slice, saves, colorrange, scale)
+    colorrange === Makie.automatic && !isempty(saves) || return nothing
+    return foldl(saves; init = (Inf, -Inf)) do r, i
+        _extrema(r, _grid(source, field, i, slice).values, scale)
     end
+end
+# the color limits: as given, or the range of the run, or else of the grid drawn
+function _limits(run_range, grid, colorrange, scale)
+    colorrange === Makie.automatic || return Makie.Vec2d(colorrange)
+    r = run_range === nothing ? _extrema((Inf, -Inf), grid.values, scale) : run_range
     return _padded(r, scale)
 end
+# (values outside the color scale's domain, zeros of a log scale, do not count)
 function _extrema((lo, hi), values, scale)
     domain = Makie.defined_interval(scale)
     for v in values
@@ -166,14 +171,16 @@ function Makie.plot!(plot::FieldPlot)
         Makie.lines!(plot, plot.attributes, plot.points; color = plot.color)
         return plot
     end
-    _limits(
-        plot.source[], plot.field[], plot.slice[], first_grid, plot.colorrange[],
-        plot.colorscale[]
-    )
+    _limits(nothing, first_grid, plot.colorrange[], plot.colorscale[])
+    # (a node whose value does not change leaves the nodes after it as they are: a change of
+    # `index` changes `:grid` but not `:saves`, so `:run_range` is not computed again)
+    map!(g -> g.saves, plot, :grid, :saves)
     map!(
-        _limits, plot, [:source, :field, :slice, :grid, :colorrange, :colorscale],
-        :field_limits
-    )
+        plot, [:source, :field, :slice, :saves, :colorrange, :colorscale], :run_range
+    ) do args...
+        return Ref{Any}(_run_range(args...))
+    end
+    map!(_limits, plot, [:run_range, :grid, :colorrange, :colorscale], :field_limits)
     map!(g -> g.values, plot, :grid, :field_values)
     colors = (; colorrange = plot.field_limits)
     if N == 2 && hexagonal

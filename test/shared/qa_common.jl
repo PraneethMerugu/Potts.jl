@@ -8,7 +8,7 @@ if !isdefined(@__MODULE__, :_POTTS_QA_COMMON_DEFINED)
         qa_aqua(mod; ambiguities = true, persistent_tasks = true,
                 deps_compat = (; check_extras = true), kwargs...)
 
-    Run `Aqua.test_all` with `ambiguities = true` enabled by default across all six
+    Run `Aqua.test_all` with `ambiguities = true` enabled by default across all five
     packages. Pass `persistent_tasks = false` or `deps_compat = (; check_extras = false)`
     only where justified and documented at the call site.
     """

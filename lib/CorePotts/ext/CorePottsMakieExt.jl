@@ -396,12 +396,18 @@ struct Paint
 end
 _valued(paint::Paint) = paint.mode === :quantity
 
+# The `read` of values that the user gives: the same array for every state
+struct Given{A <: AbstractArray}
+    values::A
+end
+(given::Given)(_) = given.values
+
 function _paint(source, color)
     color === nothing && return Paint(:none, "", nothing)
     color isa Makie.Colorant && return Paint(:constant, "", RGBAf(color))
     color in (:kind, :cell, :cluster) && return Paint(color, "", nothing)
     color isa AbstractArray{<:Union{Missing, Real, Makie.Colorant}} &&
-        return Paint(:quantity, "value", _ -> color)
+        return Paint(:quantity, "value", Given(color))
     named = color isa Symbol ||
         !(color isa AbstractArray) && symbolic_type(color) != NotSymbolic()
     named || throw(
@@ -544,6 +550,9 @@ end
 function _run_range(source, paint, colorrange, scale)
     _valued(paint) && colorrange === Makie.automatic && source isa PottsSolution ||
         return nothing
+    # given values are the same at every save. They must fit the drawn save only: another
+    # one can have more cells.
+    paint.read isa Given && return _given_range(paint.read.values, scale)
     return foldl(eachindex(source.t); init = (Inf, -Inf)) do r, i
         shot = _shot(source, i)
         scope, data = _scoped(paint.read(shot), shot, paint.name, "color")
@@ -554,6 +563,8 @@ function _run_range(source, paint, colorrange, scale)
         )
     end
 end
+_given_range(::AbstractArray{<:Makie.Colorant}, scale) = nothing
+_given_range(values, scale) = _extrema((Inf, -Inf), Array(values), scale)
 function _limits(run_range, values, colorrange, scale)
     colorrange === Makie.automatic || return Makie.Vec2d(colorrange)
     lo, hi = run_range === nothing ? _extrema((Inf, -Inf), values, scale) : run_range
@@ -595,13 +606,7 @@ end
 # The voxel ids and their colors. Id 0 is not drawn: a clear site, and with `cull` a site
 # whose six neighbors are opaque. Makie draws every other voxel, and CairoMakie sorts them.
 function _voxels(colors::Array{RGBAf, 3}, cull::Bool)
-    palette, steps = unique!(filter!(c -> c.alpha > 0, vec(copy(colors)))), nothing
-    for n in (64, 32, 16, 8, 4)
-        length(palette) <= 255 && break
-        steps = n
-        palette = unique!(_rounded.(palette, n))
-    end
-    ids = Dict(c => UInt8(i) for (i, c) in enumerate(palette))
+    ids, palette = _palette(colors)
     opaque(I) = colors[I].alpha >= 1
     faces = map(CartesianIndex, ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
     inner = CartesianIndices(map(n -> 2:(n - 1), size(colors)))
@@ -610,12 +615,31 @@ function _voxels(colors::Array{RGBAf, 3}, cull::Bool)
         c = colors[I]
         c.alpha > 0 || continue
         cull && I in inner && all(f -> opaque(I + f) && opaque(I - f), faces) && continue
-        chunk[I] = ids[steps === nothing ? c : _rounded(c, steps)]
+        chunk[I] = ids[c]
     end
-    isempty(palette) && push!(palette, CLEAR)
     return (chunk, palette)
 end
-_rounded(c, n) = RGBAf((round(x * n) / n for x in (c.r, c.g, c.b, c.alpha))...)
+# The colors that show, as `color => id`, and the color of each id. A voxel plot holds 255
+# ids. With more colors, each one is rounded to the finest grid that leaves at most 255: the
+# last grid has 4 levels per color channel and 3 of alpha, so 192 colors.
+function _palette(colors)
+    shown = unique!(filter!(c -> c.alpha > 0, vec(copy(colors))))
+    drawn, palette = shown, copy(shown)
+    for n in (64, 32, 16, 8, 4, 3)
+        length(palette) <= 255 && break
+        drawn = _rounded.(shown, n)
+        palette = unique(drawn)
+    end
+    id = Dict(c => UInt8(i) for (i, c) in enumerate(palette))
+    ids = Dict(c => id[d] for (c, d) in zip(shown, drawn))
+    isempty(palette) && push!(palette, CLEAR)
+    return ids, palette
+end
+# (a color that shows keeps an alpha above 0)
+function _rounded(c, n)
+    level(x, least = 0) = clamp(round(x * n), least, n) / n
+    return RGBAf(level(c.r), level(c.g), level(c.b), level(c.alpha, 1))
+end
 
 # ---------------------------------------------------------------------------------------
 # `pottsplot`

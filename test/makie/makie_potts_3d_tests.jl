@@ -120,6 +120,48 @@ end
     @test labels == ["dark", "light"]
 end
 
+# Makie holds a voxel plot's colors in a palette of at most 255. A plot with more colors
+# draws each cell in a color near its own.
+@testitem "pottsplot 3D: more than 255 colors" setup = [MakieSetup] tags = [
+    :makie,
+] begin
+    using .MakieSetup
+    # 400 cells of one site each
+    dims, n = (10, 10, 4), 400
+    σ = reshape(collect(Int32, 1:n), dims)
+    u = initial_state(σ, ones(Int32, n))
+    # `(cell, color)` of the drawn voxels
+    function drawn(color)
+        v = only(plots_of(Makie.Voxels, pottsplot(u; color).plot))
+        cells = [σ[round.(Int, Tuple(p) .+ 0.5)...] for p in Makie.voxel_positions(v)]
+        return collect(zip(cells, Makie.RGBAf.(Makie.voxel_colors(v))))
+    end
+    gap(a, b) = maximum(abs(getfield(a, f) - getfield(b, f)) for f in (:r, :g, :b, :alpha))
+    # opaque colors that differ in every digit, and colors that stay distinct when each
+    # channel is rounded to quarters: only 5³ ⋅ 4 = 500 of those exist
+    spread = [Makie.RGBf(mod.(c .* (0.8192, 0.671, 0.5497), 1)...) for c in 1:n]
+    quarters = vec(
+        [Makie.RGBAf(r / 4, g / 4, b / 4, a / 4) for a in 1:4, r in 0:4, g in 0:4, b in 0:4]
+    )[1:n]
+    for colors in (spread, quarters)
+        @test allunique(colors)
+        own = Makie.RGBAf.(colors)
+        voxels = drawn(colors)
+        # the surface of the block at least
+        @test length(voxels) >= n - 8 * 8 * 2
+        palette = unique(last.(voxels))
+        @test 50 < length(palette) <= 255
+        @test all(((c, color),) -> gap(color, own[c]) <= 1 / 6 + 1.0e-3, voxels)
+        # control: the colors of the next cells do not match
+        @test !all(((c, color),) -> gap(color, own[mod1(c + 1, n)]) <= 1 / 6, voxels)
+    end
+    # a faint color stays visible: its alpha does not round to 0
+    faint = [Makie.RGBAf(c.r, c.g, c.b, 0.05) for c in quarters]
+    faint[1:2:end] .= quarters[1:2:end]
+    @test length(drawn(faint)) == n
+    @test all(((_, color),) -> color.alpha > 0, drawn(faint))
+end
+
 @testitem "pottsplot 3D: slice draws a plane in 2D" setup = [MakieSetup] tags = [
     :makie,
 ] begin

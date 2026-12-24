@@ -85,6 +85,20 @@ const spot3 = OncePerProcess() do
     return (; sol = owned(prob), c, xs)
 end
 
+# a source that counts the grids that `fieldplot` reads from it. `saves = false`: a source
+# that keeps no saves in memory
+struct CountedReads{S}
+    source::S
+    saves::Bool
+    reads::Base.RefValue{Int}
+end
+CountedReads(source; saves = true) = CountedReads(source, saves, Ref(0))
+function LatticeFields.field_frame(c::CountedReads, field, index = nothing)
+    c.reads[] += 1
+    frame = LatticeFields.field_frame(c.source, field, index)
+    return c.saves ? frame : (; frame..., saves = 1:0)
+end
+
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))
 end
 
@@ -308,6 +322,59 @@ end
     @test size(only(plots_of(Heatmap, plt))[3][]) == (10, 6)
 end
 
+@testitem "fieldplot: a change of save reads one grid" setup = [
+    MakieSetup, MakieFields,
+] tags = [:makie] begin
+    using .MakieSetup: plots_of
+    using .MakieFields: CountedReads, spot2, spot3, Makie
+    using Potts, CairoMakie
+    drawn(plt) = only(plots_of(Heatmap, plt))[3][]
+    range_of(plt) = Tuple(only(plots_of(Heatmap, plt)).colorrange[])
+    # the grids that `f` reads, with the plot up to date before and after
+    function reads(f, plt, source)
+        drawn(plt), range_of(plt)
+        before = source.reads[]
+        f()
+        drawn(plt), range_of(plt)
+        return source.reads[] - before
+    end
+    (; sol, c) = spot2()
+    n = length(sol.t)
+    @test n > 3
+    whole = extrema(reduce(vcat, vec.(sol[c])))
+    source = CountedReads(sol)
+    plt = fieldplot(source, c).plot
+    # (Makie computes the range when something asks for it)
+    @test all(isapprox.(range_of(plt), whole; rtol = 1.0e-5))
+    @test source.reads[] >= n                    # the range covers the saves
+    for i in (1, 3, n)
+        @test reads(() -> plt.index = i, plt, source) == 1
+        @test drawn(plt) ≈ sol[c][i]
+        @test all(isapprox.(range_of(plt), whole; rtol = 1.0e-5))
+    end
+    # a given range reads no other save, and the automatic one reads them all again
+    @test reads(() -> plt.colorrange = (0, 2), plt, source) == 0
+    @test reads(() -> plt.index = 2, plt, source) == 1
+    @test reads(() -> plt.colorrange = Makie.automatic, plt, source) == n
+    @test all(isapprox.(range_of(plt), whole; rtol = 1.0e-5))
+    # a plane of a 3D field: a change of save reads one grid, a change of plane every save
+    cube = spot3()
+    source = CountedReads(cube.sol)
+    plt = fieldplot(source, cube.c; slice = :z => 2).plot
+    @test reads(() -> plt.index = 1, plt, source) == 1
+    @test reads(() -> plt.slice = :z => 3, plt, source) == length(cube.sol.t) + 1
+    @test drawn(plt) ≈ cube.sol[cube.c][1][:, :, 3]
+    # a source with no saves in memory: one grid, and its own range
+    source = CountedReads(sol; saves = false)
+    o = Observable(source)
+    plt = fieldplot(o, c; index = 1).plot
+    for i in (2, n)
+        @test reads(() -> plt.index = i, plt, source) == 1
+        @test all(isapprox.(range_of(plt), extrema(sol[c][i]); rtol = 1.0e-5))
+    end
+    @test reads(() -> notify(o), plt, source) == 1
+end
+
 @testitem "heatmap, contour, contourf and surface of a field" setup = [
     MakieSetup, MakieFields,
 ] tags = [:makie] begin
@@ -388,6 +455,10 @@ end
         @test_throws "fieldplot" plot(source; idxs = c)
         @test_throws ArgumentError plot(source; idxs = c)
         @test_throws ArgumentError lines(source; idxs = :c)
+        # a node number too: the series of one node is a plot of two vectors
+        @test_throws "fieldplot" plot(source; idxs = 5)
+        node = [u[5] for u in source.u]
+        @test lines(source.t, node).plot isa Lines && node ≈ [g[5] for g in source[c]]
     end
     # controls: Makie's own verbs still draw arrays, `sol[c][i]` among them
     @test heatmap(sol[c][end]).plot[3][] ≈ sol[c][end]

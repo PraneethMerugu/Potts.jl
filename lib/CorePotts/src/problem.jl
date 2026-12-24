@@ -3333,9 +3333,10 @@ end
 
 # The site centers of a run's lattice, as its fields' nodes: axis `d` spans `[0, dims[d] h]`
 # (the domain of the model's PDESystem), so site `i` has its center at `(i - 1/2) h`
-function Problems.site_centers(sol::PottsSolution)
-    dims = sol.prob.lattice.dims
-    h = something(sol.prob.spacing, map(_ -> 1.0, dims))
+Problems.site_centers(sol::PottsSolution) = _site_centers(sol.prob)
+function _site_centers(prob::PottsProblem)
+    dims = prob.lattice.dims
+    h = something(prob.spacing, map(_ -> 1.0, dims))
     return map((n, s) -> range(Float64(s) / 2; step = Float64(s), length = n), dims, h)
 end
 
