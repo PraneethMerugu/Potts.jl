@@ -12,7 +12,7 @@ to do about it, and the issue that tracks the fix.
   correct.
 - **Who is affected.** Models with an `interfaces` term, solved with `CheckerboardCPM` on a
   GPU at the default `region`. `SequentialCPM`, and `CheckerboardCPM` on one CPU thread, are
-  exact.
+  exact. On the CPU with 4 threads, the relative error on the 256² tiling was about 2e-12.
 - **Cause.** Copies about one cell apart run at the same time. Each one reads the shape of
   neighboring cells while the other one changes it.
 - **Workaround.** Solve with `CheckerboardCPM(; region = 3)`. The energy change is then

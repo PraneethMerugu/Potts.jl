@@ -55,7 +55,7 @@ deviations = ["Planned provisional default B2: pixel size 0.55 µm/px."]
 
 [[model]]
 spec = "06"
-name = "3D multiscale avascular tumour (Jiang et al. 2005)"
+name = "3D multiscale avascular tumor (Jiang et al. 2005)"
 status = "not started"
 status_note = "planned: see the remaining build order below"
 deviations = ["Planned provisional default J3: Rb → E2F inhibitory; T, α, θ, γ_P and the lattice calibrated."]
@@ -90,7 +90,7 @@ deviations = [
 
 [[model]]
 spec = "10"
-name = "Leader–follower tumour invasion (Akeeb, Marcus & Jiang 2026)"
+name = "Leader–follower tumor invasion (Akeeb, Marcus & Jiang 2026)"
 status = "done"
 status_note = "FULL record and full sweep frozen"
 data = "10"

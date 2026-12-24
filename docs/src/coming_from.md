@@ -48,7 +48,7 @@ are not the same.
 
 ## CompuCell3D
 
-| CC3D | PottsDynamics.jl | Grade |
+| CC3D | PottsDynamics.jl | Grade (by inspection) |
 |---|---|---|
 | `<Potts>` `Dimensions`, `Boundary_x` | `@lattice Lattice((nx, ny); boundary = (Periodic(), Closed()))`. A missing tag is `Closed()` | Exact on square lattices. Closest on hexagonal ones: CC3D offsets the rows, and PottsDynamics.jl uses axial coordinates, so the domain has another shape |
 | `<Potts>` `NeighborOrder` | `@neighborhoods proposal = NeighborOrder(k)`. It sets the copies only, not the contacts | Exact |
@@ -60,7 +60,7 @@ are not the same.
 | `<Plugin Name="Volume">` `TargetVolume`, `LambdaVolume` | `cells(k) => λ * (volume - V₀)^2`, or per type `V₀[kind]` | Exact |
 | `<Plugin Name="Surface">` | `cells(k) => λₛ * (surface - S₀)^2` with `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the `SurfaceTracker` plugin (default 1). If the `Contact` plugin has another order, set that one with `@neighborhoods contact = …` | Exact on square lattices. Converted on 2D hexagonal ones (`0.6204 * surface`) and with `ScaleSurface` (a factor on `surface`) |
 | `<Plugin Name="Contact">` `Energy Type1 Type2`, `NeighborOrder` | `contacts => J[kind, neighbor_kind]` with `J[kind, kind]`, and `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the **plugin's** `NeighborOrder` (default 1) | Exact |
-| `Contact` with `WeightEnergyByDistance` | `contacts => weight * J[kind, neighbor_kind]` with `neighborhood = Weighted(NeighborOrder(n), o -> 1 / sqrt(sum(abs2, o)))` (square lattices). If the model also has a surface term, set the weighted neighborhood with `@neighborhoods contact = …`, and give `@lattice` the order of the surface | Converted |
+| `Contact` with `WeightEnergyByDistance` | `contacts => weight * J[kind, neighbor_kind]` with `neighborhood = Weighted(NeighborOrder(n), o -> 1 / sqrt(sum(abs2, o)))` (square lattices). If the model also has a surface term, set the weighted neighborhood with `@neighborhoods contact = …`, and give `@lattice` the order of the surface. `Weighted` is [experimental](@ref experimental-api) | Converted |
 | `<Plugin Name="ContactInternal">`, compartments | `contacts => ifelse(cluster[owner] == cluster[neighbor_owner], Jint[kind, neighbor_kind], J[kind, neighbor_kind])`, and `cluster =>` in the operating point. `Jint` is a table over types, as `J` is | Converted, when both plugins have the same `NeighborOrder` |
 | `<Plugin Name="Connectivity">` | `@drive connectivity(; rule = Local(), penalty = 64.0)` ([details](@ref coming-from-connectivity)) | Exact on a periodic 2D square lattice. Closest at closed edges |
 | `<Plugin Name="ConnectivityGlobal">` | `@constraint connectivity(k; rule = Global())` | Closest: the hole heuristic is not reproduced |
@@ -124,16 +124,49 @@ these forms for one type `k` with `Lambda = λ`:
 - `ChemotactTowards="Medium"` under `regular` is `kinds = (k,), when = old == 0`.
   `ChemotactTowards` can also list other types: test `kind[old]` and `kind[new]` for them.
 - If several types respond under `merks`, use a table `χ[kind]` that is 0 for the medium and
-  for each type without chemotaxis:
+  for each type without chemotaxis. This form holds only if no type has `ChemotactTowards`:
 
   ```julia
   @drive copy => -ifelse(χ[kind[new]] != 0, χ[kind[new]], χ[kind[old]]) *
       (c[target] - c[source])
   ```
 
-- `reciprocated` adds the terms of both cells. This is Morpheus's law: see
-  [the two-cell form](@ref coming-from-morpheus-chemotaxis).
+- `reciprocated` adds the terms of both cells. If no type has `ChemotactTowards`, this is
+  Morpheus's law: see [the two-cell form](@ref coming-from-morpheus-chemotaxis).
 - The other formulas (`PowerChemotaxisFormula`, the logarithmic ones) need a drive by hand.
+
+**Several types with `ChemotactTowards`.** CC3D then tests each cell of the copy on its own: a
+cell has a term only if the type of the **other** cell is in the list of its own type. If the
+gaining cell fails this test, `merks` tries the losing cell. If every responding type lists
+only `Medium`, copies between two cells have no term, and one table `χ[kind]` is enough for
+`merks`:
+
+```julia
+@drive copy => -ifelse((χ[kind[new]] != 0) & (old == 0), χ[kind[new]],
+    ifelse(new == 0, χ[kind[old]], 0.0)) * (c[target] - c[source])
+```
+
+For any other lists, use a table of two kinds. `χ[k, l]` is the `Lambda` of type `k` if `l` is
+in the list of `k`, and 0 if it is not. A type without a list has its `Lambda` in its whole
+row. The row of the medium is 0. In this example `A` lists only `Medium`, and `B` has no list:
+
+```julia
+@parameters begin
+    χ[kind, kind] = 0.0, [symmetric = false]
+    χ[A, medium] = 5.0
+    χ[B, medium] = 3.0
+    χ[B, A] = 3.0
+    χ[B, B] = 3.0
+end
+
+# merks
+@drive copy => -ifelse(χ[kind[new], kind[old]] != 0, χ[kind[new], kind[old]],
+    χ[kind[old], kind[new]]) * (c[target] - c[source])
+
+# reciprocated
+@drive copy => -(χ[kind[new], kind[old]] + χ[kind[old], kind[new]]) *
+    (c[target] - c[source])
+```
 
 ### [The Connectivity plugin](@id coming-from-connectivity)
 
@@ -189,7 +222,7 @@ where an item says otherwise.
 
 ## Morpheus
 
-| Morpheus | PottsDynamics.jl | Grade |
+| Morpheus | PottsDynamics.jl | Grade (by inspection) |
 |---|---|---|
 | (built in) a copy never takes a cell's last site | `@constraint no_extinction` | Exact |
 | `Lattice class="square"/"hexagonal"/"cubic"`, `Size`, `BoundaryConditions` | `@lattice Lattice(dims; geometry = Hexagonal(), boundary = …)`; `Square()` is the default. A missing condition is `Closed()` | Exact when periodic. Closest with `noflux`, because [walls act as medium](@ref coming-from-morpheus-walls). `constant` conditions: None |
@@ -313,7 +346,8 @@ To get Morpheus's energies, add a frozen border that costs what the medium costs
 
 - declare `@kinds medium A wall[frozen]`;
 - set `J[A, wall] = J[A, medium]` and `J[medium, wall] = 0`;
-- extend the lattice by `w` sites at each closed edge, and place `Border(:wall; width = w)`.
+- extend the lattice by `w` sites at each closed edge, and place `Border(:wall; width = w)`
+  (`using PottsDynamics.Layouts`).
 
 Here `w` is the reach of the contact neighborhood. Fields then also cover the border sites.
 

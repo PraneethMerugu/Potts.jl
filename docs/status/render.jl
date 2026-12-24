@@ -200,7 +200,7 @@ const BUILD_ORDER = [
             ("Sprouting angiogenesis", "planned", "Bauer 2007 sprouting (07)"),
             ("ECM topography", "planned", "Bauer 2009 ECM topography (05)"),
             ("2D multiscale", "planned", "Andasari / Jafari Nivlouei multiscale (11)"),
-            ("3D avascular tumour", "planned", "Jiang 2005 tumour, 3D (06)"),
+            ("3D avascular tumor", "planned", "Jiang 2005 tumor, 3D (06)"),
         ],
     ),
     (
