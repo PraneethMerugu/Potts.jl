@@ -58,8 +58,10 @@
     # one-site hole, each with an outward tail (every diamond site is a junction)
     diamond = canvas()
     diamond[7, 8] = diamond[9, 8] = diamond[8, 7] = diamond[8, 9] = true
-    diamond[3:6, 8] .= diamond[10:13, 8] .= true
-    diamond[8, 3:6] .= diamond[8, 10:13] .= true
+    diamond[3:6, 8] .= true
+    diamond[10:13, 8] .= true
+    diamond[8, 3:6] .= true
+    diamond[8, 10:13] .= true
     @test AN.skeleton_counts(diamond) ==
         (; tips = 4, junctions = 1, branches = 4, loops = 1)
 end
