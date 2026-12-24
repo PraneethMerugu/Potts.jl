@@ -31,7 +31,7 @@ are not the same.
 | Boundary | no flux | no flux | `Periodic()`: write `boundary = Closed()` |
 | Copy neighborhood | order 1 | required; `optimal` is order 2 (square, cubic) or 1 (hexagonal) | `VonNeumann(1)`, which is order 1 |
 | Contact neighborhood | order 1, set in each plugin | `ShapeSurface`; `optimal` is order 4 (square, hexagonal) or 6 (cubic) | `Moore(1)`, which is order 2 in 2D |
-| Surface neighborhood | order 1, set in the `Surface` tracker | the same as for contacts | the same as for contacts, unless `@neighborhoods surface = …` |
+| Surface neighborhood | order 1, set in the `Surface` tracker | the same as for contacts | the `neighborhood` of `@lattice`. It is also the contact neighborhood, unless `@neighborhoods contact = …` sets another |
 | A cell's last site | can be lost | is never lost | can be lost: for Morpheus, add `@constraint no_extinction` |
 | Condition of an event or a division | tested at each call | fires when it turns true | `when` fires at every MCS where it holds |
 
@@ -56,11 +56,11 @@ are not the same.
 | `<Potts>` `KBoltzman` | `temperature = k * T` | Converted |
 | `<Potts>` `Offset` | `@sweep Metropolis(; temperature = T, offset = δ)` | Exact for `T > 0`. Closest at `T ≤ 0`, where CC3D ignores the offset and PottsDynamics.jl applies it |
 | `<Potts>` `Steps` | `PottsProblem(sys, op, (0, steps - 1))` for a Python script, `(0, steps)` for the C++ executable ([details](@ref coming-from-cc3d-order)) | Converted |
-| `<Plugin Name="CellType">`, `Freeze` | `@kinds medium a b wall[frozen]` | Exact |
+| `<Plugin Name="CellType">`, `Freeze` | `@kinds medium A B wall[frozen]` (`a` and `b` are reserved names) | Exact |
 | `<Plugin Name="Volume">` `TargetVolume`, `LambdaVolume` | `cells(k) => λ * (volume - V₀)^2`, or per type `V₀[kind]` | Exact |
-| `<Plugin Name="Surface">` | `cells(k) => λₛ * (surface - S₀)^2` with `@neighborhoods surface = NeighborOrder(n)`, `n` from the `SurfaceTracker` plugin (default 1) | Exact on square lattices. Converted on 2D hexagonal ones (`0.6204 * surface`) and with `ScaleSurface` (a factor on `surface`) |
+| `<Plugin Name="Surface">` | `cells(k) => λₛ * (surface - S₀)^2` with `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the `SurfaceTracker` plugin (default 1). If the `Contact` plugin has another order, set that one with `@neighborhoods contact = …` | Exact on square lattices. Converted on 2D hexagonal ones (`0.6204 * surface`) and with `ScaleSurface` (a factor on `surface`) |
 | `<Plugin Name="Contact">` `Energy Type1 Type2`, `NeighborOrder` | `contacts => J[kind, neighbor_kind]` with `J[kind, kind]`, and `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the **plugin's** `NeighborOrder` (default 1) | Exact |
-| `Contact` with `WeightEnergyByDistance` | `contacts => weight * J[kind, neighbor_kind]` with `neighborhood = Weighted(NeighborOrder(n), o -> 1 / sqrt(sum(abs2, o)))` (square lattices). If the model also has a surface term, set `@neighborhoods surface = …` | Converted |
+| `Contact` with `WeightEnergyByDistance` | `contacts => weight * J[kind, neighbor_kind]` with `neighborhood = Weighted(NeighborOrder(n), o -> 1 / sqrt(sum(abs2, o)))` (square lattices). If the model also has a surface term, set the weighted neighborhood with `@neighborhoods contact = …`, and give `@lattice` the order of the surface | Converted |
 | `<Plugin Name="ContactInternal">`, compartments | `contacts => ifelse(cluster[owner] == cluster[neighbor_owner], Jint[kind, neighbor_kind], J[kind, neighbor_kind])`, and `cluster =>` in the operating point. `Jint` is a table over types, as `J` is | Converted, when both plugins have the same `NeighborOrder` |
 | `<Plugin Name="Connectivity">` | `@drive connectivity(; rule = Local(), penalty = 64.0)` ([details](@ref coming-from-connectivity)) | Exact on a periodic 2D square lattice. Closest at closed edges |
 | `<Plugin Name="ConnectivityGlobal">` | `@constraint connectivity(k; rule = Global())` | Closest: the hole heuristic is not reproduced |
@@ -195,10 +195,10 @@ where an item says otherwise.
 | `Lattice class="square"/"hexagonal"/"cubic"`, `Size`, `BoundaryConditions` | `@lattice Lattice(dims; geometry = Hexagonal(), boundary = …)`; `Square()` is the default. A missing condition is `Closed()` | Exact when periodic. Closest with `noflux`, because [walls act as medium](@ref coming-from-morpheus-walls). `constant` conditions: None |
 | `ShapeSurface` `Neighborhood Order` (contacts and surface) | `neighborhood = NeighborOrder(k)`; on hexagonal lattices order 2 is `NeighborOrder(2)` (12 neighbors) | Exact |
 | `Domain` (circle, image) | `@lattice Lattice(…; domain = x -> …)` or a `Bool` mask. `x` counts from 1, and Morpheus counts from 0 | Closest: outside the domain also [acts as medium](@ref coming-from-morpheus-walls) |
-| `CellType class="biological"` / `"medium"` | `@kinds medium a b`; the medium comes first | Converted |
+| `CellType class="biological"` / `"medium"` | `@kinds medium A B`; the medium comes first | Converted |
 | `VolumeConstraint target strength` | `cells(k) => strength * (volume - target)^2` | Exact |
 | `SurfaceConstraint mode="surface"` | `cells(k) => strength * (surface(; per_length = true) - target)^2` ([scaling](@ref coming-from-per-length)) | Converted. `exponent`: None |
-| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = a, strength = λ)` | Exact (the length constants agree within 0.05 %). `exponent` and `scaling="classic"` are not covered |
+| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = α, strength = λ)` | Exact (the length constants agree within 0.05 %). `exponent` and `scaling="classic"` are not covered |
 | `CPM Interaction Contact type1 type2 value` | `contacts(; per_length = true) => J[kind, neighbor_kind]` ([scaling](@ref coming-from-per-length)). `Interaction negative="true"` changes the sign of `J` | Converted |
 | `MetropolisKinetics temperature` | `@sweep Metropolis(; temperature = T)` | Exact for `T > 0`. Closest at `T = 0` (ties, see above) |
 | `MetropolisKinetics yield = Y` | `@sweep Metropolis(; temperature = T, offset = -Y)` | Converted for a constant `Y` and `T > 0`. An expression: None |
@@ -213,13 +213,13 @@ where an item says otherwise.
 | `Chemotaxis field strength` | two drives, one for each cell of the copy ([details](@ref coming-from-morpheus-chemotaxis)) | Converted for the `source-to-target` directions. Other `update-direction` values: None |
 | `Chemotaxis` with `saturation` | the same two drives with `response = saturating_linear(s)` | Converted, as above |
 | `Protrusion` (Act model) | a site variable with `@on_copy`, `@after_mcs` and a geometric-mean drive (see [Drives](@ref manual-drive)). `WortelAct` is a [different law](@ref coming-from-morpheus-protrusion) | Closest |
-| `Haptotaxis` | `@drive Haptotaxis(a; strength = μ, kinds = (k,))` for a site variable or field `a` | Exact |
+| `Haptotaxis` | `@drive Haptotaxis(c; strength = μ, kinds = (k,))` for a site variable or field `c` | Exact |
 | `CellDivision Condition, division-plane` | `@divide cells(k) when = …, along = …`. The names are **opposite**: `major` is `minor_axis()`, and `minor` is `major_axis()` ([details](@ref coming-from-morpheus-division)) | Converted in 2D, except for sites on the plane. Closest in 3D |
 | `ConnectivityConstraint` | `@constraint connectivity(k; rule = Simple())` ([Connectivity](@ref manual-connectivity)) | Exact on hexagonal lattices. Closest on square and cubic ones: on a square lattice, Morpheus also counts a lone corner site as a piece |
 | `FreezeMotion` with `condition` | `@constraint FreezeMotion(k; when = c -> cond)`, `cond` a Boolean (Morpheus tests `condition >= 1`); a static obstacle is a `[frozen]` kind | Exact |
-| `HomophilicAdhesion` | `HomophilicAdhesion(a; strength = -s)` in a contact term ([sign and filter](@ref coming-from-morpheus-adhesion)) | Converted. `equilibriumConstant`: None |
-| `HeterophilicAdhesion` | `HeterophilicAdhesion(a₁, a₂; strength = -s)` in a contact term | Converted. `equilibriumConstant`: None |
-| `AddonAdhesion` | `AdditiveAdhesion(a; strength = s)` in a contact term | Converted |
+| `HomophilicAdhesion` | `HomophilicAdhesion(m; strength = -s)`, `m` a cell variable, in a contact term ([sign and filter](@ref coming-from-morpheus-adhesion)) | Converted. `equilibriumConstant`: None |
+| `HeterophilicAdhesion` | `HeterophilicAdhesion(m₁, m₂; strength = -s)` in a contact term | Converted. `equilibriumConstant`: None |
+| `AddonAdhesion` | `AdditiveAdhesion(m; strength = s)` in a contact term | Converted |
 | `DirectedMotion update-direction=…` | `@drive DirectedMotion(d; strength = μ, update_direction = …, kinds = (k,))`: `:copy` (default) for `source-to-target-norm`, `:centroid` for `cell-displacement-direction`, `:mass` for `cell-mass-displacement`. Without the attribute, the plugin takes the sampler's `update-direction` (default `source-to-target-norm`), so check that one too | Exact for these three values. `source-to-target`, `surface-normal`, `mode="oriented"`, `protrusion` and `retraction`: None |
 | `MechanicalLink` | `@relationship` with `links(r) => (s / 2) * (distance - d₀)^2`, `@link`, `@unlink` | Closest: Morpheus uses a linear force on the centroid shift, not an energy difference. Its `d₀` follows the current volumes, and links form and break at random |
 | `InitRectangle`, `InitCircle` (random) | `Scattered(n, (1, 1); gap = 0, region = …, kinds, seed)`: Morpheus places cells of **one site** | Closest: a circle needs your own layer. `InsertUntil` paints into existing cells, so it does not seed an empty lattice |
@@ -311,8 +311,8 @@ and CC3D skip the missing neighbors, so the same cell pays nothing.
 
 To get Morpheus's energies, add a frozen border that costs what the medium costs:
 
-- declare `@kinds medium a wall[frozen]`;
-- set `J[a, wall] = J[a, medium]` and `J[medium, wall] = 0`;
+- declare `@kinds medium A wall[frozen]`;
+- set `J[A, wall] = J[A, medium]` and `J[medium, wall] = 0`;
 - extend the lattice by `w` sites at each closed edge, and place `Border(:wall; width = w)`.
 
 Here `w` is the reach of the contact neighborhood. Fields then also cover the border sites.
@@ -336,7 +336,7 @@ In PottsDynamics.jl, a positive `strength` makes cells adhere (see
 - **Sign.** The code of Morpheus's `HomophilicAdhesion` and `HeterophilicAdhesion` adds
   `+s · min`, so `strength = s` ports as `strength = -s`. The shipped examples use
   `HomophilicAdhesion` with `strength="-500"` and `"-10"` to adhere. `AddonAdhesion` returns
-  `-(a s + a′ s′) / 2`, so its `strength = s` ports as `s`.
+  `-(m s + m′ s′) / 2`, so its `strength = s` ports as `s`.
 - **Pairs.** Morpheus attaches each of the three plugins to one `Contact` pair of types. Here
   they act on every contact. For the pair `A`, `B`, filter the term with `kind` and
   `neighbor_kind`:
@@ -344,10 +344,10 @@ In PottsDynamics.jl, a positive `strength` makes cells adhere (see
   ```julia
   contacts(; per_length = true) => J[kind, neighbor_kind] + ifelse(
       ((kind == A) & (neighbor_kind == B)) | ((kind == B) & (neighbor_kind == A)),
-      HomophilicAdhesion(a; strength = -s), 0.0
+      HomophilicAdhesion(m; strength = -s), 0.0
   )
   ```
 
 - **Strength per cell.** `AddonAdhesion` with a `strength` that differs between cells needs
-  the product `a s` as one cell variable, with `strength = 1`. The other two plugins read
+  the product `m s` as one cell variable, with `strength = 1`. The other two plugins read
   `strength` at one cell of the pair only, which has no counterpart.

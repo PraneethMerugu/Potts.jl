@@ -108,7 +108,8 @@ Act model's geometric mean).
 A model uses neighborhoods in three roles:
 
 - **contact**: the pairs of `contacts` energy terms and the bonds counted by `surface`; set
-  by `@lattice … neighborhood = …`.
+  by `@lattice … neighborhood = …`. `@neighborhoods contact = …` sets another neighborhood
+  for the `contacts` terms, and `surface` keeps the lattice's.
 - **proposal**: where a copy comes from: a random neighbor of the target site in this
   neighborhood. The default is the first shell (`VonNeumann(1)`: 4 in 2D, 6 in 3D).
   `proposal = UnlikeNeighbor(Moore(1))` draws among the neighbors in other cells only
