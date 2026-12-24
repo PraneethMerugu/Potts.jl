@@ -37,15 +37,9 @@ function _observed_scope(x)
     )
     x, _ = _strip_populations(_unwrap(x))
     # an integral is a cell quantity, whatever site expression it sums
-    calls = Dict{Any, Any}()
-    _walk(
-        y -> (
-            iscall(y) && operation(y) === cell_integral &&
-                (calls[y] = _unwrap(B.volume))
-        ), x
-    )
-    isempty(calls) || (x = _unwrap(Symbolics.substitute(x, calls; fold = Val(false))))
-    scope = _has_op(x, cell_centroid) ? :cell : :model
+    ints = _calls(==(cell_integral), x)
+    x = _blank(x, ints)
+    scope = !isempty(ints) || _has_op(x, cell_centroid) ? :cell : :model
     # a contact fold (D-150)
     (:contact_count in (r for (r, _) in _uses(x))) && (scope = :cell)
     for v in _bare_vars(x)

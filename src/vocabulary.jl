@@ -2455,7 +2455,8 @@ function _interface_links_error()
 end
 Base.iterate(::_InterfaceLinks, _...) = throw(_interface_links_error())
 Base.length(::_InterfaceLinks) = throw(_interface_links_error())
-(::_InterfaceLinks)(_...; _...) = throw(_interface_links_error())
+# (named arguments: Julia 1.12 refuses `(_...; _...)` in the method of a callable value)
+(::_InterfaceLinks)(args...; kws...) = throw(_interface_links_error())
 const INTERFACE_LINKS = _InterfaceLinks()
 
 """

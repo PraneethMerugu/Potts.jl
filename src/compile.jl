@@ -258,22 +258,38 @@ function _interface_only_error(n, what)
     )
 end
 
-# Replace population folds by placeholders; return them for separate checking.
-function _strip_populations(x)
-    pops = Any[]
-    _walk(y -> (iscall(y) && operation(y) === population && push!(pops, y)), x)
-    isempty(pops) && return x, pops
-    return Symbolics.substitute(x, Dict{Any, Any}(p => 0 for p in pops); fold = Val(false)),
-        pops
+# `x` with each of its subterms `nodes` replaced by a symbol that names no quantity, for a
+# check of what `x` reads outside them. Not by a number: Symbolics simplifies the parent it
+# rebuilds, so `volume[owner] * 0` is 0 and the read beside the subterm is lost (#297). Each
+# subterm has its own symbol: with one for all, `(f₁ - f₂) * volume[owner]` is 0 too. The
+# names are unique across calls, since the checks blank folds, then lags or integrals, and
+# since a model may use any name. The result is only read by checks: it never reaches the
+# generated code or a cache key, which must not depend on a `gensym`.
+function _blank(x, nodes)
+    isempty(nodes) && return x
+    subs = Dict{Any, Any}()
+    for n in nodes
+        haskey(subs, n) && continue
+        T = SymbolicUtils.symtype(n)
+        subs[n] = _unwrap(Symbolics.variable(gensym(:blank); T))
+    end
+    return _unwrap(Symbolics.substitute(_unwrap(x), subs; fold = Val(false)))
+end
+# the calls in `x` whose operation satisfies `pred`
+function _calls(pred::F, x) where {F}
+    out = Any[]
+    _walk(y -> (iscall(y) && pred(operation(y)) && push!(out, y)), x)
+    return out
 end
 
-# `x` with every `lag` and `window_mean` replaced by 0: a ring is constant in an MCS (D-399)
-function _strip_history(x)
-    hs = Any[]
-    _walk(y -> (iscall(y) && _is_history_op(operation(y)) && push!(hs, y)), x)
-    isempty(hs) && return x
-    return Symbolics.substitute(x, Dict{Any, Any}(h => 0 for h in hs); fold = Val(false))
+# `x` without its population folds (`_blank`), and the folds, for separate checking
+function _strip_populations(x)
+    pops = _calls(==(population), x)
+    return _blank(x, pops), pops
 end
+
+# `x` without its `lag`s and `window_mean`s (`_blank`): a ring is constant in an MCS (D-399)
+_strip_history(x) = _blank(x, _calls(_is_history_op, x))
 
 # Built-in names used bare (not as the array of an explicit index like `kind[new]`).
 function _bare_builtins(x, out = Set{Symbol}())
@@ -309,18 +325,13 @@ end
 function _check_names(x, allowed, what; between_copies::Bool = false)
     # an integral's operand is a site expression, lowered in site scope: checked there (the
     # owner reads of `integral(x; over = cluster)`'s operand, `volume[owner]`, D-243)
-    ints = Dict{Any, Any}()
-    _walk(y -> (iscall(y) && operation(y) === cell_integral && (ints[y] = 0)), _unwrap(x))
-    if !isempty(ints)
-        foreach(
-            y -> _check_names(
-                arguments(y)[1], _SITE_BUILTINS,
-                "the site expression of `integral`"
-            ),
-            keys(ints)
+    ints = _calls(==(cell_integral), x)
+    for y in ints
+        _check_names(
+            arguments(y)[1], _SITE_BUILTINS, "the site expression of `integral`"
         )
-        x = Symbolics.substitute(_unwrap(x), ints; fold = Val(false))
     end
+    x = _blank(x, ints)
     # neighbor folds and `common_surface_area` (#172) read the contact table, exact between
     # sweeps
     between_copies || !_reads_neighbors(x) || throw(
@@ -2052,10 +2063,9 @@ end
 # descriptor changes at every contact or site of that cell, while ΔH evaluates the term only
 # at the copy's target (D-400). A population fold reads a snapshot (D-041) and a lag reads a
 # ring (D-399), so neither is refused; the current value inside `window_mean` is. The check
-# walks the term itself, not `_strip_populations(x)[1]`, which sets each fold to 0 and so
-# drops a read beside it in a product. Runs before `_check_names`, so a bare descriptor gets
-# this message too. On a 3D lattice, `orientation` gets the dimension error first, since the
-# alternatives below refuse it there too.
+# runs before `_check_names`, so a bare descriptor gets this message too. On a 3D lattice,
+# `orientation` gets the dimension error first, since the alternatives below refuse it there
+# too.
 function _check_shape_reads(x, what, place, ndims::Int)
     used = _builtins_outside_populations(x)
     :orientation in used && _check_orientation_dims(x, ndims)
@@ -2281,18 +2291,17 @@ function _check_copy_reads(E, d, sites, cells)
     return nothing
 end
 
-# `E` with every `kind[a]` and `kind[b]` replaced by 0
+# `E` without its `kind[a]` and `kind[b]` (`_blank`)
 function _without_pair_kinds(E)
     ends = (_unwrap(B.a), _unwrap(B.b))
-    subs = Dict{Any, Any}()
+    kinds = Any[]
     _walk(_unwrap(E)) do y
         iscall(y) && operation(y) === value_at && length(arguments(y)) == 2 || return
         i = info(arguments(y)[1])
         i !== nothing && i.role === :builtin && i.name === :kind &&
-            any(e -> isequal(arguments(y)[2], e), ends) && (subs[y] = 0)
+            any(e -> isequal(arguments(y)[2], e), ends) && push!(kinds, y)
     end
-    isempty(subs) && return E
-    return Symbolics.substitute(_unwrap(E), subs; fold = Val(false))
+    return _blank(E, kinds)
 end
 
 # Cell references in energies (R6, D-231): a cell term reads its referents' static values
