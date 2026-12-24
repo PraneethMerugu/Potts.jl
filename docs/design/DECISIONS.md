@@ -7839,7 +7839,7 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
 
 ## D-412 Deprecation shims after registration, and the freeze exception for `EnsembleBatched` (2026-12-24; maintainer rulings of 2026-12-16 and 2026-12-23, recorded late; amends D-254, D-393 and D-408)
 
-- **Status.** Proposed (2026-12-24). It records maintainer rulings of 2026-12-16 and 2026-12-23. The maintainer has not yet signed off the exemption of the experimental names or the wording of this entry.
+- **Status.** Active (maintainer-approved 2026-12-24). It records maintainer rulings of 2026-12-16 and 2026-12-23. The approval includes the exemption of the experimental names (D-397).
 - **Deprecation shims after registration (maintainer, 2026-12-16; amends D-254).** From the first registered release, a renamed or removed public name gets a deprecation shim (`Base.depwarn`) for at least one minor release.
   - Until registration D-254 stays in force: no aliases, no shims, and every caller changes in the same commit. The v0.5 renames (D-394, D-395, D-410, D-411) therefore ship without shims.
   - D-254 set its end at the paper. Registration comes first (D-393), so the rule now ends there.
