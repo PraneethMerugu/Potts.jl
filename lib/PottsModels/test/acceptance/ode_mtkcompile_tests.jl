@@ -1,24 +1,24 @@
 # Sources: D-159, D-162; research/mtk-native-plan.md §4 route A2, §5, §6.
 # a model's own cell- and model-scope ODEs go through ModelingToolkit's
-# `mtkcompile` before Potts lowers them. Potts builds one MTK `System` per scope from the
+# `mtkcompile` before PottsDynamics lowers them. PottsDynamics builds one MTK `System` per scope from the
 # `@equations` of that scope (the per-cell template: one cell's equations, compiled once,
-# advanced for every cell by Potts' batched kernel as before), lets MTK's structural
+# advanced for every cell by PottsDynamics' batched kernel as before), lets MTK's structural
 # simplification eliminate the algebraic (observed) variables, and lowers the simplified
 # equations. This makes plan §5's sentence true for ODEs: "The continuous ... parts of a
 # model are ModelingToolkit systems compiled by `mtkcompile`". Fields (lattice PDEs) are not
-# in this item; they stay Potts' `FieldStep`.
+# in this item; they stay PottsDynamics' `FieldStep`.
 #
 # What is new for users: `@equations` accepts explicit algebraic equations `y ~ expr` for a
 # declared cell or model variable `y`. MTK eliminates `y` as an observed variable; it is no
 # longer a stored state, reads everywhere as its definition (MTK observed semantics), and
-# stays readable through SymbolicIndexingInterface (`sol[:y]`). Before this item, Potts
+# stays readable through SymbolicIndexingInterface (`sol[:y]`). Before this item, PottsDynamics
 # rejects every non-differential equation in `@equations` ("equations are `D(x) ~ rhs`").
 #
 # The contract pinned here (public API only; the template's construction, input
 # placeholders, storage of the compiled systems, and whether the lowering reads MTK's
 # equations or re-substitutes MTK's observed are the implementer's):
-#  A. `Potts.ode_system` is a public (not exported) name of Potts with a docstring.
-#  S. `Potts.ode_system(csys::CompiledPottsSystem, scope)` for `scope` in `:cell`, `:model`
+#  A. `PottsDynamics.ode_system` is a public (not exported) name of PottsDynamics with a docstring.
+#  S. `PottsDynamics.ode_system(csys::CompiledPottsSystem, scope)` for `scope` in `:cell`, `:model`
 #     returns the `ModelingToolkitBase.System` that `mtkcompile` produced for that scope's
 #     `@equations`, or `nothing` when the scope has none. It is complete and scheduled
 #     (MTK's own mark of an `mtkcompile` result). Its unknowns are the scope's differential
@@ -64,7 +64,7 @@
 #     loses it under `mtkcompile` (the detector can pass); an oracle with a wrong rate does
 #     not match the run.
 #
-# On 4b81dd79 every A/S/E target errors (`Potts.ode_system` is undefined, and every fixture
+# On 4b81dd79 every A/S/E target errors (`PottsDynamics.ode_system` is undefined, and every fixture
 # with an algebraic equation is rejected by `mtkcompile`), R fails on the missing word
 # "algebraic", and the U pins, the N controls and the operating-point rejection pass.
 
@@ -72,14 +72,14 @@
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
-const ODE_M = Potts.ModelingToolkitBase
-const ODE_S = Potts.Symbolics
-const SII = Potts.SymbolicIndexingInterface
+const ODE_M = PottsDynamics.ModelingToolkitBase
+const ODE_S = PottsDynamics.Symbolics
+const SII = PottsDynamics.SymbolicIndexingInterface
 ode_name(x) = SII.getname(x)
 ode_names(xs) = Set{Symbol}(ode_name(x) for x in xs)
-ode(c, scope) = Potts.ode_system(c, scope)
+ode(c, scope) = PottsDynamics.ode_system(c, scope)
 # MTK's mark of an `mtkcompile` result (`complete` alone does not set it)
 scheduled(s) = ODE_M.isscheduled(s)
 observed_names(s) = Set{Symbol}(ode_name(o.lhs) for o in ODE_M.observed(s))
@@ -211,11 +211,11 @@ end
 end
 # an aux field `cfield ~ 1.0`, a plain MTK PDESystem coupled with `@fields`
 function aux_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables cfield(..)
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables cfield(..)
     C = cfield(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
         [C ~ 1.0], [cfield(0, x, y) ~ 0.0], L.lattice_domain(t, (x, y), (12, 8)),
         [t, x, y], [C], Any[]; name = :aux
     )
@@ -313,7 +313,7 @@ const ALGS = (
 )
 const SOLVERS = (
     ("ExplicitEuler()", (;)),
-    ("RK4(substeps = 4)", (; ode_solver = Potts.RK4(substeps = 4))),
+    ("RK4(substeps = 4)", (; ode_solver = PottsDynamics.RK4(substeps = 4))),
 )
 function ode_solve(M, op, alg, kw)
     return solve(
@@ -340,10 +340,10 @@ function warm_allocs(prob, alg)
 end
 # the alias as a plain MTK system (negative controls)
 function ode_plain()
-    t = Potts.t
+    t = PottsDynamics.t
     ODE_M.@variables xs(t) = 2.0 xa(t)
     ODE_M.@parameters ks = 0.1
-    return ODE_M.System([Potts.D(xs) ~ -ks * xa, xa ~ xs], t; name = :plain)
+    return ODE_M.System([PottsDynamics.D(xs) ~ -ks * xa, xa ~ xs], t; name = :plain)
 end
 # every published model (small lattices; construction and `mtkcompile` only)
 const MODELS = [
@@ -391,9 +391,9 @@ end
     # --------------------------------------------------------------------------------------
     # A. Public name
     @testset "ode mtkcompile A: public name with a docstring" begin
-        @test isdefined(Potts, :ode_system) && Base.ispublic(Potts, :ode_system)
-        @test isdefined(Potts, :ode_system) && Base.Docs.hasdoc(Potts, :ode_system)
-        @test !Base.isexported(Potts, :ode_system)
+        @test isdefined(PottsDynamics, :ode_system) && Base.ispublic(PottsDynamics, :ode_system)
+        @test isdefined(PottsDynamics, :ode_system) && Base.Docs.hasdoc(PottsDynamics, :ode_system)
+        @test !Base.isexported(PottsDynamics, :ode_system)
     end
 end
 
@@ -416,7 +416,7 @@ end
             eqs = ODE_M.equations(s)
             @test length(eqs) == 1 &&
                 ode_name(
-                only(Potts.SymbolicUtils.arguments(ODE_S.unwrap(only(eqs).lhs)))
+                only(PottsDynamics.SymbolicUtils.arguments(ODE_S.unwrap(only(eqs).lhs)))
             ) ===
                 :x
             @test ode(cs, :model) === nothing
@@ -437,9 +437,9 @@ end
         x = byname(ODE_M.unknowns(s), :x)
         k = byname(ODE_M.parameters(s), :k)
         prob = ODE_M.ODEProblem(s, [x => 2.0, k => 0.1], (0.0, 10.0))
-        @test prob isa Potts.SciMLBase.ODEProblem
+        @test prob isa PottsDynamics.SciMLBase.ODEProblem
         @test only(prob.f(prob.u0, prob.p, 0.0)) ≈ -0.2                 # −k·xalias = −k·x
-        sol = Potts.SciMLBase.solve(prob, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
+        sol = PottsDynamics.SciMLBase.solve(prob, Rodas5P(); abstol = 1.0e-12, reltol = 1.0e-12)
         @test isapprox(sol[x][end], 2.0 * exp(-1.0); rtol = 1.0e-8)
         xalias = only(o.lhs for o in ODE_M.observed(s) if ode_name(o.lhs) === :xalias)
         # the observed value is available
@@ -501,9 +501,9 @@ end
         sys = Alias(; name = :alias)
         cs = mtkcompile(sys)
         for sc in (:site, :field, :link, :nonsense)
-            @test clear(() -> Potts.ode_system(cs, sc), String(sc))
+            @test clear(() -> PottsDynamics.ode_system(cs, sc), String(sc))
         end
-        @test clear(() -> Potts.ode_system(sys, :cell), "mtkcompile")
+        @test clear(() -> PottsDynamics.ode_system(sys, :cell), "mtkcompile")
     end
 end
 
@@ -672,7 +672,7 @@ end
     # R. Rejections
     @testset "ode mtkcompile R: rejected algebraic equations" begin
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(Implicit(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(Implicit(; name = :r)),
             "algebraic"
         )
         # an aux-only field model builds (the auxiliary-field ruling): its field phase
@@ -689,23 +689,23 @@ end
             @test all(==(1.0), Array(u.site.cfield))
         end
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(Both(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(Both(; name = :r)),
             "algebraic", "xalias"
         )
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(Twice(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(Twice(; name = :r)),
             "algebraic", "xalias"
         )
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(Self(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(Self(; name = :r)),
             "algebraic", "xalias"
         )
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(OdeCycle(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(OdeCycle(; name = :r)),
             "algebraic"
         )
         @test clear(
-            Potts.PottsCompileError, () -> mtkcompile(Write(; name = :r)),
+            PottsDynamics.PottsCompileError, () -> mtkcompile(Write(; name = :r)),
             "algebraic", "xalias"
         )
     end

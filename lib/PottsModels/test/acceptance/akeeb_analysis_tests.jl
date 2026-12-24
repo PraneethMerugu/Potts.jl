@@ -5,7 +5,7 @@
 #
 #   InsertUntil(kind; into, fraction = nothing, number = nothing, seed, region = nothing
 #   (the whole lattice),
-#               misses = :retry)                                     (Potts, src/layouts.jl)
+#               misses = :retry)                                     (PottsDynamics, src/layouts.jl)
 #       A layout layer. Draws sites uniformly from `region` with `StableRNG(seed)`. A draw
 #       HITS when the site's owner is a live cell whose kind is in `into`: a new one-site
 #       cell of `kind` is painted there. Any other draw (medium, another kind, an inserted
@@ -23,7 +23,7 @@
 #       Throws an ArgumentError if `region` holds no site of an `into` kind (instead of
 #       looping forever), and for a bad stop rule or `misses` value.
 #
-#   layout(l, lat; report = true) -> (point, report)                 (Potts, src/layouts.jl)
+#   layout(l, lat; report = true) -> (point, report)                 (PottsDynamics, src/layouts.jl)
 #       `point == layout(l, lat)`; `report` has one row per leaf layer in paint order. The
 #       `tally` helper below keeps the rows of the InsertUntil layers as
 #       `(; painted, misses, counted)` NamedTuples, in paint order (the former
@@ -65,7 +65,7 @@
 
 @testsetup module AkeebAnalysisSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 invasion_get(op, key) = only(last(p) for p in op if isequal(first(p), key))
 # The InsertUntil rows of the layout report as (; painted, misses, counted), in paint order.
 function tally(l, lat)

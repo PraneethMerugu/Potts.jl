@@ -24,7 +24,7 @@
 #  1. Zero warm allocations per `step!` (after two warm-up steps, every one of five further
 #     steps allocates 0 bytes) for each shape, `SequentialCPM` and `CheckerboardCPM`,
 #     `T = Float64` and `Float32`, `ExplicitEuler()` (default), `ExplicitEuler(substeps =
-#     4)` and `Potts.RK4()`. Controls (zero today): a plain cell rate, a plain model fold
+#     4)` and `PottsDynamics.RK4()`. Controls (zero today): a plain cell rate, a plain model fold
 #     rate, and a gather rate (expanded since D-103).
 #  2. Metal (POTTS_GPU=metal with Metal loaded; Float32, `CheckerboardCPM(; proposal =
 #     Moore(1))`): every shape compiles and runs for each fixed-step solver, its σ equals
@@ -47,15 +47,15 @@
 @testsetup module ODEExpansionSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
 const ON_DEVICE = PottsDevices.on_device()
 const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal = Moore(1)))
 const FIXED = (
     ("ExplicitEuler() (default)", (;)), (
-        "ExplicitEuler(substeps = 4)", (; ode_solver = Potts.ExplicitEuler(substeps = 4)),
+        "ExplicitEuler(substeps = 4)", (; ode_solver = PottsDynamics.ExplicitEuler(substeps = 4)),
     ),
-    ("RK4()", (; ode_solver = Potts.RK4())),
+    ("RK4()", (; ode_solver = PottsDynamics.RK4())),
 )
 const HILL_ULPS = 4
 # ---------------------------------------------------------------------------------------
@@ -459,7 +459,7 @@ end
             sol4 = solve(
                 problem(
                     M, (0, expansion_N);
-                    ode_solver = Potts.ExplicitEuler(substeps = 4)
+                    ode_solver = PottsDynamics.ExplicitEuler(substeps = 4)
                 ),
                 alg;
                 saveat = 0:expansion_N

@@ -23,7 +23,7 @@
 # quantity. SequentialCPM runs all of them. (The DSL has no other lifecycle rule than
 # `@divide`: no removal or transition rule exists yet, `src/codegen.jl`.)
 #
-# Copy-step reads, measured on the same base (generated code, `Potts._ctx_reads!`):
+# Copy-step reads, measured on the same base (generated code, `PottsDynamics._ctx_reads!`):
 #  - `@constraint count(owner[n] == new for n in R(target)) >= 0` and a `@drive` reading R
 #    around the target: the compiler declares Footprint(read = 2) and CheckerboardCPM
 #    accepts (the colouring stride covers the read). Controls: they stay accepted.
@@ -92,7 +92,7 @@
 
 @testsetup module BoundaryOnlyReachSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures
 const LAYOUTS = Dict(:apart => ((2:4, 2:4), (6:8, 2:4)), :touch => ((2:4, 2:4), (5:7, 2:4)))

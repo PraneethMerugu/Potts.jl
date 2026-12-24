@@ -78,7 +78,7 @@
 @testsetup module KindClassesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # 0. Helpers. Class fixtures are defined through `define` so that a build failure
 # (today: the `@kinds` line is rejected at macro expansion) fails the testsets that use the
@@ -177,7 +177,7 @@ function class_selfcheck(prob; n = 200)
                 energy_change(prob, u, prop) -
                     (
                     total_energy(prob, a) - total_energy(prob, u) +
-                        Potts._killing_credit(prob, u, prop, a)
+                        PottsDynamics._killing_credit(prob, u, prop, a)
                 )
             )
         )
@@ -207,12 +207,12 @@ const ALGS = (SequentialCPM(), CheckerboardCPM())
 # lattice; its input `tip_or_stalk` (0/1) is bound at `@fields` (a kind class or the
 # explicit kinds)
 function q_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y
-    Potts.ModelingToolkitBase.@variables q(..) tip_or_stalk(..)::Bool [input = true]
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y
+    PottsDynamics.ModelingToolkitBase.@variables q(..) tip_or_stalk(..)::Bool [input = true]
     Q = q(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(Q) ~ 0.25 * tip_or_stalk(t, x, y)], [q(0, x, y) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(Q) ~ 0.25 * tip_or_stalk(t, x, y)], [q(0, x, y) ~ 0.0],
         L.lattice_domain(t, (x, y), (32, 24)), [t, x, y], [Q, tip_or_stalk(t, x, y)], Any[];
         name = :class_q
     )
@@ -970,11 +970,11 @@ end
         # a class is bound like a kind: `lookup` (what `@extend` uses) iterates its kind
         # numbers
         sys = Base.invokelatest(class_model(:ClassC); name = :m)
-        @test collect(Potts.lookup(sys, :endothelial)) == [3, 4]
-        @test collect(Potts.lookup(sys, :ecm)) == [1, 2]
-        @test collect(Potts.lookup(sys, :mix)) == [1, 2, 3]
+        @test collect(PottsDynamics.lookup(sys, :endothelial)) == [3, 4]
+        @test collect(PottsDynamics.lookup(sys, :ecm)) == [1, 2]
+        @test collect(PottsDynamics.lookup(sys, :mix)) == [1, 2, 3]
         # kind numbers unchanged by class lines
-        @test Potts.lookup(sys, :tip) == 3
+        @test PottsDynamics.lookup(sys, :tip) == 3
         @test getfield(getfield(sys, :part), :kinds) ==
             # the container (D-259): kinds live on the part
             [:medium, :fluid, :matrix, :tip, :stalk]

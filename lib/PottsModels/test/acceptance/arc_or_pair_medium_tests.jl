@@ -22,7 +22,7 @@
 
 @testsetup module ArcOrPairMediumSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 function allows(prob, σ, x, y)
     return prob.f.constraint(
         prob.u0, prob.p,
@@ -30,7 +30,7 @@ function allows(prob, σ, x, y)
             CorePotts.linear_index(prob.lattice, x),
             CorePotts.linear_index(prob.lattice, y),
             x, 1, σ[x...], σ[y...]
-        ), Potts._host_ctx(prob)
+        ), PottsDynamics._host_ctx(prob)
     )
 end
 # target x takes source y's owner

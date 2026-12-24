@@ -42,7 +42,7 @@
 
 @testsetup module IntegralRefreshSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures
 
@@ -226,24 +226,24 @@ end
 const ALGS = (SequentialCPM(), CheckerboardCPM())
 # ---------------------------------------------------------------------------------------
 # Helpers
-"""Compiled system and phases (`Potts._phases`) of model `M`."""
+"""Compiled system and phases (`PottsDynamics._phases`) of model `M`."""
 function refresh_phases(M)
     c = mtkcompile(M(; name = :m))
     return c,
-        Potts._phases(
+        PottsDynamics._phases(
             c, Float64,
             Dict{Any, Any}(
-                Potts._unwrap(x) => Potts.info(x).default
-                for x in Potts.declared_parameters(getfield(c, :sys))
+                PottsDynamics._unwrap(x) => PottsDynamics.info(x).default
+                for x in PottsDynamics.declared_parameters(getfield(c, :sys))
             ),
-            Potts._resolve_solvers(c)
+            PottsDynamics._resolve_solvers(c)
         )
 end
 # a refresh phase, gated or not, and the cell column it writes
 function refresh_reduce(x)
     if x isa CorePotts.CellReduce
         return x
-    elseif x isa Potts._Gated && x.phase isa CorePotts.CellReduce
+    elseif x isa PottsDynamics._Gated && x.phase isa CorePotts.CellReduce
         return x.phase
     else
         return nothing
@@ -263,13 +263,13 @@ function iname(c, f, names...)
     vs = [
         only(
             filter(
-                x -> Potts.info(x).name === n,
-                Potts.declared_variables(getfield(c, :sys))
+                x -> PottsDynamics.info(x).name === n,
+                PottsDynamics.declared_variables(getfield(c, :sys))
             )
         )
             for n in names
     ]
-    return Potts._integral_name(Potts._unwrap(f(vs...)))
+    return PottsDynamics._integral_name(PottsDynamics._unwrap(f(vs...)))
 end
 """The `integral_*` cell columns of a problem's state."""
 function refresh_columns(prob)
@@ -333,7 +333,7 @@ end
         sweep" begin
         c, ph = refresh_phases(Waste)
         n_u = iname(c, identity, :u)
-        n_pre = iname(c, Potts.Pre, :w)
+        n_pre = iname(c, PottsDynamics.Pre, :w)
         n_ob = iname(c, w -> 2w, :w)
         # fixture: three integrals
         @test length(unique([n_u, n_pre, n_ob])) == 3
@@ -390,7 +390,7 @@ end
     @testset "integral refresh: refresh phases of every reader kind" begin
         c, ph = refresh_phases(Readers)
         n = (
-            pre = iname(c, Potts.Pre, :w), y = iname(c, identity, :y),
+            pre = iname(c, PottsDynamics.Pre, :w), y = iname(c, identity, :y),
             u = iname(c, identity, :u),
             v = iname(c, identity, :v), w2 = iname(c, w -> 2w, :w),
             y2 = iname(c, y -> y^2, :y),

@@ -82,7 +82,7 @@
 
 @testsetup module MeanSquaredDisplacementSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
+using Test, PottsDynamics, PottsModels
 using StableRNGs: StableRNG
 using Random: shuffle
 const DISPLACEMENT_A = PottsModels.Analysis
@@ -170,8 +170,8 @@ end
             @test Base.isexported(DISPLACEMENT_A, n)                        # DEFECT CHECK
         end
         @test Base.isexported(DISPLACEMENT_A, :centroids)                   # control
-        # analysis-only: nothing in Potts (control today)
-        @test !isdefined(Potts, :mean_squared_displacement) && !isdefined(Potts, :furth_fit)
+        # analysis-only: nothing in PottsDynamics (control today)
+        @test !isdefined(PottsDynamics, :mean_squared_displacement) && !isdefined(PottsDynamics, :furth_fit)
     end
 end
 

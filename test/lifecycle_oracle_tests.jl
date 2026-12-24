@@ -11,7 +11,7 @@
 # for a free slot and walks in a later MCS; `@create`; `@convert_sites`
 # into an existing target, into a fresh slot, with a deferred slot, and over cells with a
 # chain and a cycle. Square, hexagonal and 3D lattices (the 3D one closed on an axis);
-# `SequentialCPM` and `CheckerboardCPM`. This file runs on one thread (the Potts group);
+# `SequentialCPM` and `CheckerboardCPM`. This file runs on one thread (the PottsDynamics group);
 # lifecycle_oracle_threads_tests.jl on four, and lifecycle_oracle_device_tests.jl on a
 # device. The recount (shared/lifecycle_oracle_recount.jl) is independent of the tracker
 # code.
@@ -23,7 +23,7 @@
 @testitem "lifecycle oracle: the recount detects a wrong tracker" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     # Negative controls of the oracle itself: a state after the first event rounds holds
     # the oracle, and each tracker column off at one live cell (a flag flipped, a number
     # off by one; the cluster totals at the cell's root) fails it, as does a root label
@@ -87,7 +87,7 @@ end
 @testitem "lifecycle oracle: division, removal and kind-masked transitions" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -98,7 +98,7 @@ end
 @testitem "lifecycle oracle: a division that waits for a free slot" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -109,7 +109,7 @@ end
 @testitem "lifecycle oracle: retirement into a cell (chains, cycles, held round)" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -120,7 +120,7 @@ end
 @testitem "lifecycle oracle: cluster division and re-rooting" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -131,7 +131,7 @@ end
 @testitem "lifecycle oracle: @convert_sites into existing, fresh and deferred targets" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -142,7 +142,7 @@ end
 @testitem "lifecycle oracle: @convert_sites over cells with a chain and a cycle" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -153,7 +153,7 @@ end
 @testitem "lifecycle oracle: @create" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     @testset "$(lat[1]), $(nameof(typeof(alg)))" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1)))
 
@@ -164,7 +164,7 @@ end
 @testitem "lifecycle oracle: declared site sums and minima (CorePotts)" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     # Float64 and Float32 site values, and Int64 (`:declared_int`, Float64 problem)
     @testset "$(lat[1]), $(nameof(typeof(alg))), $name, $T" for lat in LATTICES,
             alg in (SequentialCPM(), CheckerboardCPM(; proposal = Moore(1))),
@@ -179,7 +179,7 @@ end
 @testitem "lifecycle oracle: the per-pair contact store without the lifecycle" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     # The store (D-383) built at `init`, with no lifecycle rule, equals the store of σ
     # (`same_store`), with every other tracker; and each defect of `store_defects` fails
     # `same_store`.
@@ -202,7 +202,7 @@ end
 @testitem "lifecycle oracle: the per-pair store with events (pending #215)" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :lifecycle_oracle] begin
-    using Potts
+    using PottsDynamics
     # The store is refused under the lifecycle and the conversion passes today ("not
     # rebuilt"): `pair_store_oracle` returns `:refused`, and any other error fails. Once
     # #215 lifts the refusal it runs the fixtures' events with the store and compares the

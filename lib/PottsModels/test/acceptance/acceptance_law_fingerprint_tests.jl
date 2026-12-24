@@ -57,7 +57,7 @@
 @testsetup module AcceptanceLawFingerprintSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures: one model per sweep form (offset is not a structural parameter of `@sweep`)
 const SWEEPS = [
@@ -190,7 +190,7 @@ function unchanged()
                 ownership => (s = zeros(Int32, 8, 8); s[3:5, 3:5] .= 1; s), kind =>
                     [:endothelial],
             ], (0, 10);
-            field_solver = Potts.ExplicitEuler(substeps = 2, lower_bound = 0.0)
+            field_solver = PottsDynamics.ExplicitEuler(substeps = 2, lower_bound = 0.0)
         ),
         "SingleDivisionFixture" =>
             () -> PottsProblem(

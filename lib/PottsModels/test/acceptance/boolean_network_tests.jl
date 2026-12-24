@@ -6,18 +6,18 @@
 @testsetup module BooleanNetworkSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, Sample, Hold, @variables,
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, Clock, Sample, Hold, @variables,
     @parameters
 const NETWORK_K = 12
 # ticks compared against the reference
 
 # ---------------------------------------------------------------------------------------
-# The networks: plain MTK systems (no Potts-side representation)
+# The networks: plain MTK systems (no PottsDynamics-side representation)
 """The 3-node network. `ordered`: C reads A's new value; `wrong`: `&` swapped for `|` in A's
 rule (negative control); `clock`: the ShiftIndex clock (default one tick per MCS)."""
 function boolean_network(; ordered = false, wrong = false, clock = nothing)
-    t = Potts.t
+    t = PottsDynamics.t
     k = clock === nothing ? ShiftIndex(t, 0) : ShiftIndex(clock)
     @variables A(t)::Bool = false B(t)::Bool = false C(t)::Bool = false
     @parameters wnt::Bool = false
@@ -234,7 +234,7 @@ end
         # Clock(2) at mcs_duration = 1 follows MTK clock time: ticks at t = 2, 4, … (the end
         # of MCS 1, 3, …); the clock's t = 0 tick is the initial state. The state saved at t
         # has had t ÷ 2 ticks. (This is one MCS later than `Every(2)` on updates and rules,
-        # which fire at MCS 0, 2, …: the clock belongs to the MTK system, not to a Potts
+        # which fire at MCS 0, 2, …: the clock belongs to the MTK system, not to a PottsDynamics
         # cadence.)
         prob, rows = problem(boolean_network(; clock = Clock(2.0)))
         for alg in ALGS
@@ -243,7 +243,7 @@ end
             @test mismatches(sol, rows, TABLE) > 0                 # not every MCS
         end
         # a period that is not a whole number of MCS
-        @test_throws Potts.PottsCompileError mtkcompile(
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
             model(
                 boolean_network(;
                     clock = Clock(1.5)
@@ -306,17 +306,17 @@ end
 ] begin
     @testset "boolean network: unsupported discrete components are rejected at \
         mtkcompile(PottsSystem)" begin
-        t = Potts.t
+        t = PottsDynamics.t
         k = ShiftIndex(t, 0)
         @variables A(t)::Bool = false B(t)::Bool = false x(t) = 1.0 w(t) = 0.5
         # every system uses `wnt`, so the model's coupling is valid
         @parameters wnt::Bool = false
-        Dt = Potts.D
+        Dt = PottsDynamics.D
         # positive control: the valid network compiles (the rejections below fail for their
         # own reason)
-        @test mtkcompile(model(boolean_network())) isa Potts.CompiledPottsSystem
+        @test mtkcompile(model(boolean_network())) isa PottsDynamics.CompiledPottsSystem
         function reject(sys)
-            return @test_throws Potts.PottsCompileError mtkcompile(
+            return @test_throws PottsDynamics.PottsCompileError mtkcompile(
                 model(sys; name = :rejected)
             )
         end
@@ -357,7 +357,7 @@ end
     :pottsmodels, :acceptance,
 ] begin
     @testset "boolean network: Jafari-style node (smoke)" begin
-        t = Potts.t
+        t = PottsDynamics.t
         k = ShiftIndex(t, 0)
         @variables β(t)::Bool = false Akt(t)::Bool = false PI3K(t)::Bool = true
         @parameters Wnt::Bool = false cad::Bool = false APC::Bool = false

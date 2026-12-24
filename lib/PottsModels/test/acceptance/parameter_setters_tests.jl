@@ -51,8 +51,8 @@
 
 @testsetup module ParameterSettersSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 const SII = CorePotts.SymbolicIndexingInterface
 @potts_model Chain begin
     @kinds medium P Q
@@ -172,7 +172,7 @@ end
             i = fresh()
             @test_throws ArgumentError setp(i, [:w, :β, :α])
             # symbolic keys too
-            @test_throws ArgumentError setp(i, [Potts.lookup(sys, :λ), :w])
+            @test_throws ArgumentError setp(i, [PottsDynamics.lookup(sys, :λ), :w])
             # nothing was set
             @test ivals(i).λ == 1.0 && setter_w(i) == [0.0, 0.0]
             # negative controls: a list of parameters, an unknown name (as before)
@@ -196,7 +196,7 @@ end
             SII.setsym(i, (:λ, :α))(i, (2.0, 5.0))
             @test (i.ps[:α], i.ps[:β], i.ps[:γ]) == (5.0, 10.0, 11.0)
             i = fresh()
-            SII.setsym(i, [Potts.lookup(sys, :λ), Potts.lookup(sys, :α)])(i, [2.0, 5.0])
+            SII.setsym(i, [PottsDynamics.lookup(sys, :λ), PottsDynamics.lookup(sys, :α)])(i, [2.0, 5.0])
             @test (i.ps[:α], i.ps[:β], i.ps[:γ]) == (5.0, 10.0, 11.0)
             # a list naming a computed parameter (β, the table J) is refused whole, when
             # built
@@ -279,7 +279,7 @@ end
             @test !(r isa Exception) && typeof(r) === typeof(prob.p)
             r isa Exception ||
                 @test getp(remake(prob; p = r), :λ)(remake(prob; p = r)) === 3.0
-            r = setter_remake_buffer(prob, prob.p, [Potts.lookup(sys, :λ)], [3.0])
+            r = setter_remake_buffer(prob, prob.p, [PottsDynamics.lookup(sys, :λ)], [3.0])
             @test !(r isa Exception) && r == remake(prob; p = Dict(:λ => 3.0)).p
             # the original is untouched
             @test pvals(prob).λ == 1.0 && pvals(prob).β == 8.0

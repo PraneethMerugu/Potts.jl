@@ -1,13 +1,13 @@
 # Sources: D-159, D-165; research/mtk-native-plan.md §4 route A1, §5, §6.
 # initialization equations that touch one cell (or the model) go through
-# ModelingToolkit's initialization engine. Potts builds one MTK `System` per scope (cell,
+# ModelingToolkit's initialization engine. PottsDynamics builds one MTK `System` per scope (cell,
 # model) carrying that scope's `@initialization_equations` as MTK `initialization_eqs` (the
 # per-cell template, as `ode_mtkcompile_tests.jl`'s ODE template), builds MTK's
 # `InitializationProblem` from it when a problem is constructed, and solves it once per cell
 # on the host, before the first MCS. The batched kernels are unchanged. This makes plan §5's
 # "initialization ... parts of a model are ModelingToolkit systems" true for entity-local
 # initialization. Cross-entity and lattice initialization (reads of other cells, gathers,
-# folds, site and field variables) stay Potts' (R17, later work); until then they are
+# folds, site and field variables) stay PottsDynamics' (R17, later work); until then they are
 # refused.
 #
 # What is new for users:
@@ -28,9 +28,9 @@
 # nonlinear solver runs, whether the problem is built once and re-parameterized per cell,
 # and where each rejection is raised — `@potts_model`, `mtkcompile` or `PottsProblem` — are
 # the implementer's):
-#  A. `Potts.initialization_system` is a public (not exported) name of Potts with a
+#  A. `PottsDynamics.initialization_system` is a public (not exported) name of PottsDynamics with a
 #     docstring.
-#  S. `Potts.initialization_system(csys::CompiledPottsSystem, scope)` for `scope` in
+#  S. `PottsDynamics.initialization_system(csys::CompiledPottsSystem, scope)` for `scope` in
 #     `:cell`, `:model` returns a complete `ModelingToolkitBase.System` whose
 #     `ModelingToolkitBase.initialization_equations` are that scope's
 #     `@initialization_equations` (one per authored equation), or `nothing` when the scope
@@ -93,13 +93,13 @@
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
-const INITIALIZATION_M = Potts.ModelingToolkitBase
-const SII = Potts.SymbolicIndexingInterface
+using PottsDynamics: CorePotts
+const INITIALIZATION_M = PottsDynamics.ModelingToolkitBase
+const SII = PottsDynamics.SymbolicIndexingInterface
 initialization_name(x) = SII.getname(x)
 initialization_names(xs) = Set{Symbol}(initialization_name(x) for x in xs)
 byname(xs, n) = only(x for x in xs if initialization_name(x) === n)
-initialization_init(c, scope) = Potts.initialization_system(c, scope)
+initialization_init(c, scope) = PottsDynamics.initialization_system(c, scope)
 unwrap_load_error(err) = err isa LoadError ? unwrap_load_error(err.error) : err
 function clear(E::Type{<:Exception}, f, word = nothing)
     return try
@@ -423,8 +423,8 @@ function initialization_guess(s, n)
     end
     g === nothing && (g = INITIALIZATION_M.getguess(v))
     g === nothing && return nothing
-    g = Potts.Symbolics.value(g)
-    return Float64(g isa Number ? g : Potts.SymbolicUtils.unwrap_const(g))
+    g = PottsDynamics.Symbolics.value(g)
+    return Float64(g isa Number ? g : PottsDynamics.SymbolicUtils.unwrap_const(g))
 end
 # every published model (small lattices; construction and `mtkcompile` only), as in
 # `ode_mtkcompile_tests.jl`
@@ -473,11 +473,11 @@ end
     # --------------------------------------------------------------------------------------
     # A. Public name
     @testset "initialization A: public name with a docstring" begin
-        @test isdefined(Potts, :initialization_system) &&
-            Base.ispublic(Potts, :initialization_system)
-        @test isdefined(Potts, :initialization_system) &&
-            Base.Docs.hasdoc(Potts, :initialization_system)
-        @test !Base.isexported(Potts, :initialization_system)
+        @test isdefined(PottsDynamics, :initialization_system) &&
+            Base.ispublic(PottsDynamics, :initialization_system)
+        @test isdefined(PottsDynamics, :initialization_system) &&
+            Base.Docs.hasdoc(PottsDynamics, :initialization_system)
+        @test !Base.isexported(PottsDynamics, :initialization_system)
     end
 end
 
@@ -553,11 +553,11 @@ end
         rq = byname(INITIALIZATION_M.unknowns(s), :rq)
         c0 = byname(INITIALIZATION_M.parameters(s), :c0)
         ip = INITIALIZATION_M.InitializationProblem(s, 0.0, [c0 => 3.0])
-        sol = Potts.SciMLBase.solve(ip)
-        @test Potts.SciMLBase.successful_retcode(sol)
+        sol = PottsDynamics.SciMLBase.solve(ip)
+        @test PottsDynamics.SciMLBase.successful_retcode(sol)
         # rq ~ 3c0, by hand
         @test isapprox(sol[rq], 9.0; rtol = 1.0e-12)
-        # Potts' own run gives the same value in every cell
+        # PottsDynamics' own run gives the same value in every cell
         @test initialization_close(
             initialization_u0(initialization_prob(:Const), :rq), [
                 9.0, 9.0,
@@ -573,9 +573,9 @@ end
         sys = initialization_build(:Target)
         cs = mtkcompile(sys)
         for sc in (:site, :field, :link, :nonsense)
-            @test clear(() -> Potts.initialization_system(cs, sc), String(sc))
+            @test clear(() -> PottsDynamics.initialization_system(cs, sc), String(sc))
         end
-        @test clear(() -> Potts.initialization_system(sys, :cell), "mtkcompile")
+        @test clear(() -> PottsDynamics.initialization_system(sys, :cell), "mtkcompile")
     end
 end
 
@@ -788,9 +788,9 @@ end
                 )
             )
         end
-        @test clear(Potts.PottsCompileError, attempt(:Cross), "partner")
-        @test clear(Potts.PottsCompileError, attempt(:Gather), "xgather")
-        @test clear(Potts.PottsCompileError, attempt(:Field), "cfield")
+        @test clear(PottsDynamics.PottsCompileError, attempt(:Cross), "partner")
+        @test clear(PottsDynamics.PottsCompileError, attempt(:Gather), "xgather")
+        @test clear(PottsDynamics.PottsCompileError, attempt(:Field), "cfield")
     end
 end
 
@@ -839,12 +839,12 @@ end
     # --------------------------------------------------------------------------------------
     # N. Negative controls for the detectors
     @testset "initialization N: detectors can fail" begin
-        t = Potts.t
+        t = PottsDynamics.t
         INITIALIZATION_M.@variables xs_plain(t) = 1.0
-        plain = INITIALIZATION_M.System([Potts.D(xs_plain) ~ -xs_plain], t; name = :plain)
+        plain = INITIALIZATION_M.System([PottsDynamics.D(xs_plain) ~ -xs_plain], t; name = :plain)
         @test isempty(INITIALIZATION_M.initialization_equations(plain))
         withinit = INITIALIZATION_M.System(
-            [Potts.D(xs_plain) ~ -xs_plain], t; name = :plain,
+            [PottsDynamics.D(xs_plain) ~ -xs_plain], t; name = :plain,
             initialization_eqs = [xs_plain ~ 2.0]
         )
         @test length(INITIALIZATION_M.initialization_equations(withinit)) == 1

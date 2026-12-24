@@ -63,7 +63,7 @@
 
 @testsetup module RelationFingerprintSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures: one model per lattice, `@neighborhoods` content and use
 const LATTICES = Dict(
@@ -378,8 +378,8 @@ function moved()
     return (
         "WortelAct" => () -> wortel(),
         "WortelAct connected" => () -> wortel(; connected = true),
-        "CanonicalAt RK4" => () -> relation_ah(Potts.RK4()),
-        "CanonicalAt ExplicitEuler" => () -> relation_ah(Potts.ExplicitEuler()),
+        "CanonicalAt RK4" => () -> relation_ah(PottsDynamics.RK4()),
+        "CanonicalAt ExplicitEuler" => () -> relation_ah(PottsDynamics.ExplicitEuler()),
     )
 end
 include(joinpath(@__DIR__, "..", "shared", "export_visible.jl"))

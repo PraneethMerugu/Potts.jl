@@ -49,8 +49,8 @@
 
 @testsetup module DeviceLifecycleSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.CorePotts: EVENT_DIVIDE, EVENT_NONE, EVENT_REMOVE, EVENT_TRANSITION
+using PottsDynamics: CorePotts
+using PottsDynamics.CorePotts: EVENT_DIVIDE, EVENT_NONE, EVENT_REMOVE, EVENT_TRANSITION
 using Statistics: mean, var
 const ON_DEVICE = PottsDevices.on_device()
 # the probe of a lifecycle round on a device (D-365): one wait and one 4-byte read of the

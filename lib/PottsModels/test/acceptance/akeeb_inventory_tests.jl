@@ -25,7 +25,7 @@
 #       -> [ownership => σ, kind => kinds, :clock => …, :rate => …, :cue => …]
 #     Keys and order unchanged (papers_tests.jl reads `o[2].second`). `σ` and `kinds`
 #     are exactly `layout(akeeb_layout(; lattice, seed, slab, seeding), lattice)`.
-#     Clocks are drawn from `StableRNG(Potts._substream_seed(seed, :clock))`
+#     Clocks are drawn from `StableRNG(PottsDynamics._substream_seed(seed, :clock))`
 #     (`substream_seeds_tests.jl`, D-093), one cell at a time in id order: a leader draws
 #     nothing (clock −1); a follower draws u = rand(rng), and its clock is −1 if u > pp,
 #     else Float64(rand(rng, 0:74)). This is today's recipe with MersenneTwister replaced by
@@ -40,7 +40,7 @@
 
 @testsetup module AkeebInventorySetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using StableRNGs: StableRNG
 # D-138: PottsModels no longer depends on StableRNGs
 inventory_get(op, key) = only(last(p) for p in op if isequal(first(p), key))
@@ -52,18 +52,18 @@ function tally(l, lat)
         [(; r.painted, r.misses, r.counted) for r in report if r.type === :InsertUntil]
 end
 # Independent oracle for the follower slab: today's hand loop (ids x-fastest, row by row),
-# written through the public layout extension API `Potts.paint!` (the layout protocol).
-struct Slab <: Potts.AbstractLayout
+# written through the public layout extension API `PottsDynamics.paint!` (the layout protocol).
+struct Slab <: PottsDynamics.AbstractLayout
     X::Int
     slab::Int
 end
-function Potts.paint!(op::Potts.LayoutState, l::Slab, lat)
+function PottsDynamics.paint!(op::PottsDynamics.LayoutState, l::Slab, lat)
     n = 0
     for y in 1:3:(l.slab), x in 1:3:(l.X)
-        Potts.assign!(op, (x:min(x + 2, l.X), y:(y + 2)), Potts.new_cell!(op, :follower))
+        PottsDynamics.assign!(op, (x:min(x + 2, l.X), y:(y + 2)), PottsDynamics.new_cell!(op, :follower))
         n += 1
     end
-    Potts.record!(op; requested = n, painted = n)
+    PottsDynamics.record!(op; requested = n, painted = n)
     return nothing
 end
 function oracle(X, slab, seed, misses)
@@ -78,7 +78,7 @@ end
 # The clock recipe on the `:clock` sub-stream (D-093) over the kinds as returned (id order).
 function inventory_clocks(
         kinds, pp, seed;
-        rng = StableRNG(Potts._substream_seed(seed, :clock))
+        rng = StableRNG(PottsDynamics._substream_seed(seed, :clock))
     )
     return [
         k === :leader || rand(rng) > pp ? -1.0 : Float64(rand(rng, 0:74))
@@ -109,7 +109,7 @@ end
         @test isdefined(PottsModels, :akeeb_layout) &&
             Base.ispublic(PottsModels, :akeeb_layout)
         @test PottsModels.akeeb_layout(; lattice = (99, 60), seed = 1) isa
-            Potts.AbstractLayout
+            PottsDynamics.AbstractLayout
         o = akeeb_state(; lattice = (99, 60), seed = 1)
         @test length(o) == 5 && isequal(first(o[1]), ownership) &&
             isequal(first(o[2]), kind)

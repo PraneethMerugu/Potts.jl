@@ -1,8 +1,8 @@
 # what an
-# `@components` MTK System carries but Potts cannot honour is rejected by name, and `Pre` of
+# `@components` MTK System carries but PottsDynamics cannot honour is rejected by name, and `Pre` of
 # a discrete node reads like the node inside a tick.
 #
-# F4 (the catch in `_compile_discrete` relabelling internal Potts errors) is not observable
+# F4 (the catch in `_compile_discrete` relabelling internal PottsDynamics errors) is not observable
 # without internals in this environment (MTKBase only: the catch wraps MTKBase's own
 # `mtkcompile`); it is left to other tests. Byte-identical code and fingerprints of the
 # published models, and build time / first MCS, are a merge check (base and
@@ -10,9 +10,9 @@
 
 @testsetup module ComponentRejectionsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters
-const MTKB = Potts.ModelingToolkitBase
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, Clock, @variables, @parameters
+const MTKB = PottsDynamics.ModelingToolkitBase
 # `@potts_model` resolves a component's system in module scope, so the system under test is
 # passed through a global slot; each model is built by `eval` of the macro (statements vary)
 const SYSTEM = Ref{Any}(nothing)
@@ -38,7 +38,7 @@ function rejection(f, words...)
     try
         f()
     catch e
-        e isa Union{ArgumentError, Potts.PottsCompileError} ||
+        e isa Union{ArgumentError, PottsDynamics.PottsCompileError} ||
             return "not an ArgumentError or \
                 PottsCompileError: $(typeof(e)): $(first(sprint(showerror, e), 300))"
         isempty(words) || occursin(first(words), sprint(showerror, e)) ||
@@ -56,15 +56,15 @@ function component_builds(m)
 end
 component_fingerprint(m, op, T = Float64) = PottsProblem(m, op, (0, 1); T).f.fingerprint
 # ---------------------------------------------------------------------------------------
-# F7: features of a component System that Potts would silently ignore
+# F7: features of a component System that PottsDynamics would silently ignore
 """The continuous component `comp7`: `D(y) ~ -k y`, `D(z) ~ -z`, plus the keywords
 `feature(y, z, k)` (the feature under test, built on the component's own variables)."""
 function component_continuous(feature = (y, z, k) -> (;))
-    t = Potts.t
+    t = PottsDynamics.t
     @variables y(t) = 1.0 z(t) = 0.0
     @parameters k = 0.3
     return System(
-        [Potts.D(y) ~ -k * y, Potts.D(z) ~ -z], t; name = :comp7,
+        [PottsDynamics.D(y) ~ -k * y, PottsDynamics.D(z) ~ -z], t; name = :comp7,
         feature(y, z, k)...
     )
 end
@@ -72,7 +72,7 @@ end
 The discrete component `net7` (a toggle and its lag), plus the keywords `feature(X, Y)`.
 """
 function component_discrete(feature = (X, Y) -> (;))
-    t = Potts.t
+    t = PottsDynamics.t
     k = ShiftIndex(t, 0)
     @variables X(t)::Bool = false Y(t)::Bool = false
     return System([X(k) ~ !X(k - 1), Y(k) ~ X(k - 1)], t; name = :net7, feature(X, Y)...)
@@ -80,7 +80,7 @@ end
 # ---------------------------------------------------------------------------------------
 # F1: `Pre` of a discrete node, read inside a tick. Ticks are Jacobi (D-077): a coupling
 # evaluated in a tick reads every node's pre-tick value, so there `Pre(x)` is `x`, and
-# `Pre(x)[j]`, `Pre(x[j])` are `x[j]`. Fixture: the shift register of the Potts suite (a
+# `Pre(x)[j]`, `Pre(x[j])` are `x[j]`. Fixture: the shift register of the PottsDynamics suite (a
 # node copies its left neighbour's node each tick), as a Bool and as a Real node.
 function blocks(n, L)
     σ = zeros(Int32, L, L)
@@ -98,7 +98,7 @@ function blocks(n, L)
 end
 """The node component `xc`: a Bool node `X(k) ~ s` or a Real node `X(k) ~ w`."""
 function component_node(; real = false)
-    t = Potts.t
+    t = PottsDynamics.t
     k = ShiftIndex(t, 0)
     if real
         @variables X(t) = 0.0
@@ -221,8 +221,8 @@ end
 ] begin
     @testset "component rejections F7: bindings that touch a coupled parameter are \
         rejected by name" begin
-        t = Potts.t
-        D = Potts.D
+        t = PottsDynamics.t
+        D = PottsDynamics.D
         couple = :(@equations comp7.k ~ volume / 90)
         function rejected(sys)
             return rejection(

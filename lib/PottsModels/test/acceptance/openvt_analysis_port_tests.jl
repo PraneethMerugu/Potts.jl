@@ -33,7 +33,7 @@
 #   PottsModels.openvt_metrics(path::AbstractString) / openvt_metrics(x, y, g)
 #       → (; N::Int, r, A, C, w, g, C_rel, w_rel), Float64 except N. `metrics.cpp` §3.2:
 #       the header is split on ',' and `"`/`'` stripped; columns x, y, g, n located by name
-#       (last match; extra columns ignored; empty lines skipped). For Potts' own O1 files a
+#       (last match; extra columns ignored; empty lines skipped). For PottsDynamics' own O1 files a
 #       missing `g` is derived from an `i` column, g = (i == 0) (spec C8). Missing x or y,
 #       or neither g nor i: ArgumentError. A data row with too few fields: ArgumentError.
 #       Boundary = concave_hull(points; concavity = 1.5). B > 2: c = vertex mean, r = mean

@@ -131,8 +131,8 @@
 
 @testsetup module CellReferenceHelpersSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # 0. Helpers
 const DEFINE_ERRORS = Dict{Symbol, Any}()
@@ -155,7 +155,7 @@ end
 system(name::Symbol; sysname = :m) = Base.invokelatest(model(name); name = sysname)
 vol(u) = Array(u.cell.volume)
 col(u, n) = Array(getfield(u.cell, n))
-ctx(prob) = Potts._host_ctx(prob)
+ctx(prob) = PottsDynamics._host_ctx(prob)
 # The error a model raises anywhere from its definition to `PottsProblem` (nothing if none).
 # `op(sys)` gives the operating point.
 function build_error(name::Symbol, ex::Expr, op)
@@ -882,7 +882,7 @@ end
             ), op
         )
         # DEFECT CHECK
-        @test es isa Potts.PottsCompileError
+        @test es isa PottsDynamics.PottsCompileError
         @test occursin("integral", msg(es))
         # CONTROL (DEFECT CHECK today): `over = cluster` in a cell-scope update builds
         eok = build_error(
@@ -1038,12 +1038,12 @@ end
                 )
             ), op
         )
-        @test e0 isa Potts.PottsCompileError && occursin("centroid", msg(e0))
+        @test e0 isa PottsDynamics.PottsCompileError && occursin("centroid", msg(e0))
         e00 = build_error(
             :BadOldAxis, bad_expr(:BadOldAxis; update = :(w ~ centroid(3))),
             op
         )
-        @test e00 isa Potts.PottsCompileError && occursin("centroid", msg(e00))
+        @test e00 isa PottsDynamics.PottsCompileError && occursin("centroid", msg(e00))
         # CONTROL (DEFECT CHECK today): the template itself builds with the helpers in an
         # update
         eok = build_error(
@@ -1067,7 +1067,7 @@ end
             op
         )
         # DEFECT CHECK
-        @test e1 isa Potts.PottsCompileError
+        @test e1 isa PottsDynamics.PottsCompileError
         @test occursin("centroid", msg(e1))
         # integral(x; over = cluster) in an energy (refreshed once per MCS: no ΔH, as
         #     integral)
@@ -1077,7 +1077,7 @@ end
             op
         )
         # DEFECT CHECK
-        @test e2 isa Potts.PottsCompileError
+        @test e2 isa PottsDynamics.PottsCompileError
         @test occursin("integral", msg(e2))
         # axes: not an axis of the 2D lattice, and not a literal
         e3 = build_error(
@@ -1089,18 +1089,18 @@ end
             ), op
         )
         # DEFECT CHECK
-        @test e3 isa Potts.PottsCompileError
+        @test e3 isa PottsDynamics.PottsCompileError
         @test occursin("centroid", msg(e3))
         e4 = build_error(:BadMA, bad_expr(:BadMA; update = :(w ~ minimum_image(dd, 3))), op)
         # DEFECT CHECK
-        @test e4 isa Potts.PottsCompileError
+        @test e4 isa PottsDynamics.PottsCompileError
         @test occursin("minimum_image", msg(e4))
         e5 = build_error(
             :BadML, bad_expr(:BadML; update = :(w ~ minimum_image(dd, ax))),
             op
         )
         # DEFECT CHECK
-        @test e5 isa Potts.PottsCompileError
+        @test e5 isa PottsDynamics.PottsCompileError
         @test occursin("minimum_image", msg(e5))
     end
 end

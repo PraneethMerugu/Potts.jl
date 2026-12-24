@@ -78,7 +78,7 @@
 
 @testsetup module InlineGatherNumberingSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # ---------------------------------------------------------------------------------------
 # Fixtures
 const LAYOUTS = Dict(

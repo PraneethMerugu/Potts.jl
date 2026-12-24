@@ -5,7 +5,7 @@
 @testitem "lifecycle oracle on the device: cell events and retirement" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
     @testset "$name, $(lat[1])" for name in (:life, :deferred, :retire), lat in LATTICES
@@ -17,7 +17,7 @@ end
 @testitem "lifecycle oracle on the device: clusters and @convert_sites" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
     @testset "$name, $(lat[1])" for name in (:cluster, :convert, :chain), lat in LATTICES
@@ -29,7 +29,7 @@ end
 @testitem "lifecycle oracle on the device: @create, declared trackers, the store" setup = [
     LifecycleOracleSetup,
 ] tags = [:potts, :gpu, :device] begin
-    using Potts
+    using PottsDynamics
     backend = PottsDevices.device_backend()
     alg = CheckerboardCPM(; proposal = Moore(1))
     @testset "$name, $(lat[1])" for name in (:create, :declared), lat in LATTICES

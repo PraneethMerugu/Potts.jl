@@ -45,7 +45,7 @@
 # too (bodies update them in place) and are the only columns copied back. A name that is not
 # `:ownership` or a cell column of the state is an `ArgumentError` by the first MCS the
 # phase runs (on every backend, so a typo never silently reads a stale host copy). What `f!`
-# sees in undeclared leaves is unspecified. Potts fills the declarations in for its
+# sees in undeclared leaves is unspecified. PottsDynamics fills the declarations in for its
 # generated `@link`/`@unlink` phases (pinned through the `@link` pair below).
 #
 # Today: the CPU ODE and `@link` testsets pass (the current path is the reference); the
@@ -55,7 +55,7 @@
 
 @testsetup module ColumnCopiesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
 const ON_DEVICE = PottsDevices.on_device()
 const SLACK = 16
@@ -232,7 +232,7 @@ function host_bound(u0, body)
     error("no bound for $body")
 end
 # ---------------------------------------------------------------------------------------
-# `@link` fixture pair (Potts generates the HostPhase and must fill in its declarations).
+# `@link` fixture pair (PottsDynamics generates the HostPhase and must fill in its declarations).
 # Cells 1 and 2 touch, cell 3 is far; T = 0 and a weight-100 volume constraint at the cells'
 # volumes reject every copy, so the link 1–2 (rest 3) is made at MCS 0 deterministically.
 @potts_model Link begin

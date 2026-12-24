@@ -98,7 +98,7 @@
 
 @testsetup module DeviceWaitSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Test
 const ON_DEVICE = PottsDevices.on_device()
 const DEVICE = ON_DEVICE ? PottsDevices.device_name() : ""

@@ -44,7 +44,7 @@
 
 @testsetup module SweepValidationSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using TOML: TOML
 # ---------------------------------------------------------------------------------------
 # Fixtures. The named-combine models are one source string, evaluated here and in the
@@ -90,7 +90,7 @@ named_problem(label; T = Float64) = PottsProblem(NAMED_MODELS[label](; name = :s
 # the fingerprints of the two agree (shared/main_definitions.jl).
 include(joinpath(@__DIR__, "..", "shared", "main_definitions.jl"))
 define_in_main(
-    @__MODULE__, :NAMED_MODELS, :(using Potts, PottsModels, TOML),
+    @__MODULE__, :NAMED_MODELS, :(using PottsDynamics, PottsModels, TOML),
     DEFS, "sweep_validation_definitions"
 )
 # a model per sweep form; built lazily, so a form `@sweep` rejects throws at `M(; name)`
@@ -184,7 +184,7 @@ function sweep_worker(dir)
     script = joinpath(dir, "worker.jl")
     write(
         script, """
-        using Potts, PottsModels, TOML
+        using PottsDynamics, PottsModels, TOML
         # perturb the session: compiler-generated names now start elsewhere
         for i in 1:9
             @eval noise = (x -> x + \$i)
@@ -250,7 +250,7 @@ end
         end
         # the sweep constructor itself (the macro's target)
         for law in (:metropolis, :barker), o in (NaN, Inf, -Inf, NaN32, Inf32, -Inf32)
-            @test_throws ArgumentError Potts.sweep_spec(law; temperature = 2.0, offset = o)
+            @test_throws ArgumentError PottsDynamics.sweep_spec(law; temperature = 2.0, offset = o)
         end
     end
 end
@@ -272,7 +272,7 @@ end
         for law in (:metropolis, :barker),
                 o in (0, -0.0, 3, -2.5, 1.0f-3, floatmax(Float64))
 
-            s = Potts.sweep_spec(law; temperature = 2.0, offset = o)
+            s = PottsDynamics.sweep_spec(law; temperature = 2.0, offset = o)
             @test s.offset == Float64(o)
         end
     end
@@ -291,14 +291,14 @@ end
             end
         end
         for f in (anon, ANON_C3, LOCAL, (a, b) -> a)
-            @test_throws ArgumentError Potts.sweep_spec(
+            @test_throws ArgumentError PottsDynamics.sweep_spec(
                 :metropolis; temperature = 2.0,
                 combine = f
             )
         end
         # named functions and callable structs are accepted by the constructor
         for f in (min, max, +, sweep_mean, Combine.mix, Mix(0.3))
-            @test Potts.sweep_spec(:metropolis; temperature = 2.0, combine = f).combine ===
+            @test PottsDynamics.sweep_spec(:metropolis; temperature = 2.0, combine = f).combine ===
                 f
         end
     end

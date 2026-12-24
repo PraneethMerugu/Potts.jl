@@ -11,7 +11,7 @@
 #         reads `time`), so it reads the cells' ODE state inside the ODE kernel.
 #  2. Another cell's state is held at its start-of-step value over the whole step, as a
 #     different solver group's state already is (D-078): the cell's own unknowns advance
-#     through the solver's stages and substeps, the other cells' do not. With `Potts.RK4()`
+#     through the solver's stages and substeps, the other cells' do not. With `PottsDynamics.RK4()`
 #     or `Adaptive(…)` the oracle is the cell's own ODE with that held forcing.
 #  3. Several solver groups in one scope, one of them `Adaptive`, combined with cross-cell
 #     reads both within a group and across groups: the same Jacobi result.
@@ -21,7 +21,7 @@
 #  6. An empty cell slot (volume 0) does not integrate, and a live cell that reads it reads
 #     its unchanged value.
 # Every fixture uses `mcs_duration = 1` and one step per MCS (`ExplicitEuler()`,
-# `Potts.RK4()`), so the synchronous explicit-Euler oracles are exact in small integers.
+# `PottsDynamics.RK4()`), so the synchronous explicit-Euler oracles are exact in small integers.
 # Each oracle comes with a Gauss–Seidel (ascending cell order) counterpart that differs from
 # it, so the fixtures can tell the two apart (negative control, D-048). Not here: model ODEs
 # reading cells (they see the cells' new values by design, D-077 N3), substeps > 1 of
@@ -32,11 +32,11 @@
 @testsetup module CellODEJacobiSetup
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "shared", "call_allocs.jl"))
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using OrdinaryDiffEqRosenbrock: Rodas5P
-const jacobi_EE = Potts.ExplicitEuler
-const jacobi_RK4 = Potts.RK4
-const jacobi_Adaptive = Potts.Adaptive
+const jacobi_EE = PottsDynamics.ExplicitEuler
+const jacobi_RK4 = PottsDynamics.RK4
+const jacobi_Adaptive = PottsDynamics.Adaptive
 const ALGS = (SequentialCPM(; proposal = Moore(1)), CheckerboardCPM(; proposal = Moore(1)))
 rodas() = jacobi_Adaptive(Rodas5P(); reltol = 1.0e-10, abstol = 1.0e-12)
 # ---------------------------------------------------------------------------------------

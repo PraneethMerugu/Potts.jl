@@ -21,13 +21,13 @@
 
 @testsetup module ConnectivityAndReservedNamesSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 # drive part of ΔH = full ΔH (energies + drives) − authored ΔH (energies only)
 function reserved_drive(prob, prop)
-    return prob.f.delta_H(prob.u0, prob.p, prop, Potts._host_ctx(prob)) -
+    return prob.f.delta_H(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob)) -
         energy_change(prob, prob.u0, prop)
 end
-allows(prob, u, prop) = prob.f.constraint(u, prob.p, prop, Potts._host_ctx(prob))
+allows(prob, u, prop) = prob.f.constraint(u, prob.p, prop, PottsDynamics._host_ctx(prob))
 function reserved_prop(lat, σ, x, y)
     return CorePotts.Proposal(
         CorePotts.linear_index(lat, x), CorePotts.linear_index(lat, y),
@@ -140,7 +140,7 @@ end
 function reserved_build(name, body)
     return mtkcompile(
         Base.invokelatest(
-            eval(Potts._potts_model(name, body, @__MODULE__)); name = :m
+            eval(PottsDynamics._potts_model(name, body, @__MODULE__)); name = :m
         )
     )
 end
@@ -369,11 +369,11 @@ end
             end
         end
         # controls: the same bodies with other names build (the error below is the name)
-        @test reserved_build(:EdgeOK, edge_body(:bb)) isa Potts.CompiledPottsSystem
+        @test reserved_build(:EdgeOK, edge_body(:bb)) isa PottsDynamics.CompiledPottsSystem
         @test reserved_build(:DeclOK, decl_body(:(@parameters a2 = 3.0))) isa
-            Potts.CompiledPottsSystem
+            PottsDynamics.CompiledPottsSystem
         @test reserved_build(:DeclOK2, decl_body(:(@variables b2(cell) = 0.0))) isa
-            Potts.CompiledPottsSystem
+            PottsDynamics.CompiledPottsSystem
         # DEFECT CHECKS (currently accepted); the message names the offending declaration
         @test_throws ArgumentError reserved_build(:EdgeB, edge_body(:b))
         @test_throws ArgumentError reserved_build(:EdgeB2, edge_body(:b))

@@ -4,30 +4,30 @@
 # true, this file fails.
 #
 # The claims and their checks (public API only; one testset per claim):
-#  C1. "Potts.jl is built on ModelingToolkit. Every Potts model is a ModelingToolkit
+#  C1. "PottsDynamics.jl is built on ModelingToolkit. Every Potts model is a ModelingToolkit
 #      `AbstractSystem`" (D-137, D-159). `PottsSystem <:
 #      ModelingToolkitBase.AbstractSystem`; every published model and the fixture is one and
-#      wraps a complete MTK `System` (`Potts.inner(sys)`, D-256); none is itself a
+#      wraps a complete MTK `System` (`PottsDynamics.inner(sys)`, D-256); none is itself a
 #      `ModelingToolkitBase.System` (the forbidden "models are MTK `System`s").
 #  C2. "... whose parameters, state variables, equations, observables ... are Symbolics
 #      expressions that ModelingToolkit's generic tools can inspect and index" (plan §5;
 #      since C4 "complete" holds through the complete System a model wraps,
-#      `Potts.inner(sys)`: MTK's `complete` of the container itself is refused). On every
+#      `PottsDynamics.inner(sys)`: MTK's `complete` of the container itself is refused). On every
 #      published model MTK's own `equations`, `unknowns`, `parameters`, `observed`, `nameof`
 #      work and return Symbolics objects and equal the inner System's; `extend` merges two
 #      models; SymbolicIndexingInterface `getu` (an observed algebraic variable included),
 #      `getp` and `setp` work on a fixture's problem, solution and integrator.
 #  C3. The Hamiltonian, drives and constraints are Symbolics expressions readable through
-#      MTK's metadata API (D-160): `Potts.hamiltonian`, `Potts.drives`, the payload's
-#      `constraints`, and `getmetadata(Potts.inner(sys), Potts.PottsSweepSpec,
+#      MTK's metadata API (D-160): `PottsDynamics.hamiltonian`, `PottsDynamics.drives`, the payload's
+#      `constraints`, and `getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec,
 #      nothing)` on every published model (authored and compiled); a plain `System` has no
 #      payload (negative control).
 #  C4. "The continuous parts of a model, its cell- and model-scale ODEs, are ModelingToolkit
-#      systems compiled by `mtkcompile`; Potts.jl lowers the simplified equations into its
-#      batched kernels" (D-165). `Potts.ode_system(csys, :cell | :model)` is a scheduled
+#      systems compiled by `mtkcompile`; PottsDynamics.jl lowers the simplified equations into its
+#      batched kernels" (D-165). `PottsDynamics.ode_system(csys, :cell | :model)` is a scheduled
 #      `System` (MTK's mark of an `mtkcompile` result); the algebraic variables are its
 #      `observed` equations and not unknowns; they are not stored in the problem's state
-#      (Potts lowers the *simplified* system); the run matches the exact explicit-Euler
+#      (PottsDynamics lowers the *simplified* system); the run matches the exact explicit-Euler
 #      oracle in every cell. Negative control: the same alias in a plain `System` under
 #      `complete` stays an unknown and is not scheduled.
 #  C5. "Existing ModelingToolkit models plug in as components", compiled by `mtkcompile`,
@@ -35,15 +35,15 @@
 #      `boolean_network_tests.jl`). A continuous component's alias is eliminated (only
 #      `mtkcompile`'s unknowns become cell variables) and the component runs as its Euler
 #      oracle; a `ShiftIndex` Boolean network ticks as its hand recurrence.
-#  C6. "update rules", not events (D-162, D-164). `Potts.updates(sys)` lists each update as
+#  C6. "update rules", not events (D-162, D-164). `PottsDynamics.updates(sys)` lists each update as
 #  a
 #      Symbolics `Equation` in MTK's `Pre` form; `ModelingToolkitBase.discrete_events` and
-#      `continuous_events` of `Potts.inner(sys)` are empty on every published model and the
+#      `continuous_events` of `PottsDynamics.inner(sys)` are empty on every published model and the
 #      fixture, so nothing may claim that events are MTK callbacks or compiled by MTK.
 #  C7. "Entity-local initialization equations are ModelingToolkit initialization systems,
 #      solved per cell by MTK's `InitializationProblem`" (D-170).
-#      `Potts.initialization_system(csys, :cell)` is a complete `System` whose
-#      `initialization_equations` are the authored ones; the per-cell values Potts puts in
+#      `PottsDynamics.initialization_system(csys, :cell)` is a complete `System` whose
+#      `initialization_equations` are the authored ones; the per-cell values PottsDynamics puts in
 #      `u0` equal, cell by cell, what MTK's own `InitializationProblem` of that system gives
 #      with the cell's inputs (oracle 2: the hand value √volume), and differ between cells
 #      of different volume.
@@ -55,7 +55,7 @@
 #      only) has no ODE system in either scope. The checks read the expression trees
 #      (operations and variable names), not printed forms.
 #  C9. "The stochastic lattice dynamics ... are compiled from the symbolic Hamiltonian by
-#      Potts.jl's own code generator" (plan §5): `mtkcompile` of a `PottsSystem` is Potts'
+#      PottsDynamics.jl's own code generator" (plan §5): `mtkcompile` of a `PottsSystem` is PottsDynamics'
 #      method and returns a `CompiledPottsSystem` (not an MTK `System`); MTK's `ODEProblem`
 #      and `JumpProblem` refuse every published model, plain and compiled, naming
 #      `PottsProblem` (D-137 rule 5: the forbidden "MTK simulates the CPM").
@@ -63,18 +63,18 @@
 @testsetup module ModelingToolkitClaimsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "fixtures.jl"))
-using Potts: CorePotts
-const CLAIMS_M = Potts.ModelingToolkitBase
-const CLAIMS_S = Potts.Symbolics
-const SII = Potts.SymbolicIndexingInterface
+using PottsDynamics: CorePotts
+const CLAIMS_M = PottsDynamics.ModelingToolkitBase
+const CLAIMS_S = PottsDynamics.Symbolics
+const SII = PottsDynamics.SymbolicIndexingInterface
 claims_name(x) = SII.getname(x)
 claims_names(xs) = Set{Symbol}(claims_name(x) for x in xs)
 byname(xs, n) = only(x for x in xs if claims_name(x) === n)
-claims_symbolic(e) = CLAIMS_S.unwrap(e) isa Potts.SymbolicUtils.BasicSymbolic
+claims_symbolic(e) = CLAIMS_S.unwrap(e) isa PottsDynamics.SymbolicUtils.BasicSymbolic
 # the operations an expression (or both sides of an equation) applies, and the names of the
 # variables it reads (`c` for `c(t, x, y)`), from its expression tree
 function claims_tree(ex, ops = Set{Any}(), names = Set{Symbol}())
-    SU = Potts.SymbolicUtils
+    SU = PottsDynamics.SymbolicUtils
     x = CLAIMS_S.unwrap(ex)
     if x isa CLAIMS_S.Equation
         claims_tree(x.lhs, ops, names)
@@ -92,10 +92,10 @@ end
 # an equation whose left side is `Differential(t)` of a call of the variable named `n`
 # (`D(c(t, x, y))` for `n = :c`)
 function claims_rate_of(e, n)
-    SU = Potts.SymbolicUtils
+    SU = PottsDynamics.SymbolicUtils
     l = CLAIMS_S.unwrap(e.lhs)
     (SU.iscall(l) && SU.operation(l) isa CLAIMS_S.Differential) || return false
-    isequal(SU.operation(l).x, CLAIMS_S.unwrap(Potts.t)) || return false
+    isequal(SU.operation(l).x, CLAIMS_S.unwrap(PottsDynamics.t)) || return false
     u = only(SU.arguments(l))
     return SU.iscall(u) && SU.operation(u) isa SU.BasicSymbolic &&
         nameof(SU.operation(u)) === n
@@ -116,13 +116,13 @@ end
 # Fixtures
 
 # a continuous MTK component with an algebraic alias (only `mtkcompile` removes `yal`)
-const CLAIMS_DC = let t = Potts.t
+const CLAIMS_DC = let t = PottsDynamics.t
     CLAIMS_M.@variables y(t) = 1.0 yal(t)
     CLAIMS_M.@parameters kc = 0.1
-    CLAIMS_M.System([Potts.D(y) ~ -kc * yal, yal ~ y], t; name = :dc)
+    CLAIMS_M.System([PottsDynamics.D(y) ~ -kc * yal, yal ~ y], t; name = :dc)
 end
 # a clocked Boolean network (the docs' tutorial 5 network, with the input fixed on)
-const GRN = let t = Potts.t, k = CLAIMS_M.ShiftIndex(Potts.t, 0)
+const GRN = let t = PottsDynamics.t, k = CLAIMS_M.ShiftIndex(PottsDynamics.t, 0)
     CLAIMS_M.@variables A(t)::Bool = false B(t)::Bool = true
     CLAIMS_M.@parameters on::Bool = true
     CLAIMS_M.System([A(k) ~ on & !B(k - 1), B(k) ~ A(k - 1)], t; name = :grn)
@@ -131,12 +131,12 @@ end
 # variables, a field PDE, an update, an initialization equation, two components
 # the field `c`, a plain MTK PDESystem coupled with `@fields`
 function field_pde()
-    t, L = Potts.t, Potts.LatticePDE
-    Potts.ModelingToolkitBase.@parameters x y Dc = 0.1
-    Potts.ModelingToolkitBase.@variables c(..)
+    t, L = PottsDynamics.t, PottsDynamics.LatticePDE
+    PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.1
+    PottsDynamics.ModelingToolkitBase.@variables c(..)
     C = c(t, x, y)
-    return Potts.ModelingToolkitBase.PDESystem(
-        [Potts.D(C) ~ Dc * L.laplacian(C) - 0.1 * C], [c(0, x, y) ~ 0.0],
+    return PottsDynamics.ModelingToolkitBase.PDESystem(
+        [PottsDynamics.D(C) ~ Dc * L.laplacian(C) - 0.1 * C], [c(0, x, y) ~ 0.0],
         L.lattice_domain(t, (x, y), (12, 8)), [t, x, y], [C], [Dc]; name = :claims_field
     )
 end
@@ -239,7 +239,7 @@ end
             sys = build()
             @test sys isa CLAIMS_M.AbstractSystem && sys isa PottsSystem
             @test !(sys isa CLAIMS_M.System)
-            cs = Potts.inner(sys)
+            cs = PottsDynamics.inner(sys)
             @test cs isa CLAIMS_M.System && CLAIMS_M.iscomplete(cs)
         end
         # control: an MTK System is both, so the detector can tell them apart
@@ -265,21 +265,21 @@ end
             @test !isempty(p) || !isempty(u)
             @test all(claims_symbolic, u) && all(claims_symbolic, p)
             @test nameof(sys) isa Symbol
-            @test claims_names(CLAIMS_M.unknowns(Potts.inner(sys))) == claims_names(u)
-            @test claims_names(CLAIMS_M.parameters(Potts.inner(sys))) == claims_names(p)
+            @test claims_names(CLAIMS_M.unknowns(PottsDynamics.inner(sys))) == claims_names(u)
+            @test claims_names(CLAIMS_M.parameters(PottsDynamics.inner(sys))) == claims_names(p)
         end
         sys = All(; name = :all)
         @test Set([:x, :xalias, :m, :gap, :acc, :rt]) ⊆ claims_names(CLAIMS_M.unknowns(sys))
         # the field `c` is in the PDESystem, not among the System's unknowns; `sys.c` names
         # it
-        @test !(:c in claims_names(CLAIMS_M.unknowns(sys))) && Potts.info(sys.c).name === :c
+        @test !(:c in claims_names(CLAIMS_M.unknowns(sys))) && PottsDynamics.info(sys.c).name === :c
         @test Set([:k, :r, :Dc]) ⊆ claims_names(CLAIMS_M.parameters(sys))
         # `extend` merges two models
         ext = extend(Extra(; name = :extra), sys)
         @test ext isa PottsSystem
         @test :κ in claims_names(CLAIMS_M.parameters(ext)) &&
             :k in claims_names(CLAIMS_M.parameters(ext))
-        @test length(Potts.hamiltonian(ext)) == 2
+        @test length(PottsDynamics.hamiltonian(ext)) == 2
     end
 end
 
@@ -297,7 +297,7 @@ end
         # an observed (algebraic) variable is indexed like a stored one
         @test SII.getu(sol, :xalias)(sol) == xs
         @test sol[:xalias] == sol[:x]
-        integ = Potts.SciMLBase.init(prob, SequentialCPM())
+        integ = PottsDynamics.SciMLBase.init(prob, SequentialCPM())
         SII.setp(integ, :k)(integ, 0.3)
         @test SII.getp(integ, :k)(integ) == 0.3
     end
@@ -313,33 +313,33 @@ end
         PottsSweepSpec metadata" begin
         @testset "$label" for (label, build) in ALL
             sys = build()
-            H = Potts.hamiltonian(sys)
+            H = PottsDynamics.hamiltonian(sys)
             @test H isa AbstractVector && !isempty(H)
             @test all(t -> t isa Pair && claims_symbolic(last(t)), H)
-            @test all(claims_symbolic, Potts.drives(sys))
+            @test all(claims_symbolic, PottsDynamics.drives(sys))
             @test CLAIMS_M.getmetadata(
-                Potts.inner(sys), Potts.PottsSweepSpec,
+                PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec,
                 nothing
             ).constraints isa
                 AbstractVector
             for s in (
-                    Potts.inner(sys), mtkcompile(sys),
-                    Potts.inner(getfield(mtkcompile(sys), :sys)),
+                    PottsDynamics.inner(sys), mtkcompile(sys),
+                    PottsDynamics.inner(getfield(mtkcompile(sys), :sys)),
                 )
-                @test CLAIMS_M.hasmetadata(s, Potts.PottsSweepSpec)
-                spec = CLAIMS_M.getmetadata(s, Potts.PottsSweepSpec, nothing)
-                @test spec isa Potts.PottsSweepSpec
+                @test CLAIMS_M.hasmetadata(s, PottsDynamics.PottsSweepSpec)
+                spec = CLAIMS_M.getmetadata(s, PottsDynamics.PottsSweepSpec, nothing)
+                @test spec isa PottsDynamics.PottsSweepSpec
                 @test length(spec.hamiltonian) == length(H)
                 @test all(isequal(last(a), last(b)) for (a, b) in zip(spec.hamiltonian, H))
             end
         end
         sys = All(; name = :all)
-        @test claims_names(CLAIMS_S.get_variables(last(only(Potts.hamiltonian(sys))))) ==
+        @test claims_names(CLAIMS_S.get_variables(last(only(PottsDynamics.hamiltonian(sys))))) ==
             Set([:volume])
         # N: a plain MTK System carries no sweep payload
-        @test !CLAIMS_M.hasmetadata(CLAIMS_DC, Potts.PottsSweepSpec)
-        @test CLAIMS_M.getmetadata(CLAIMS_DC, Potts.PottsSweepSpec, nothing) === nothing
-        @test !CLAIMS_M.hasmetadata(CLAIMS_M.mtkcompile(CLAIMS_DC), Potts.PottsSweepSpec)
+        @test !CLAIMS_M.hasmetadata(CLAIMS_DC, PottsDynamics.PottsSweepSpec)
+        @test CLAIMS_M.getmetadata(CLAIMS_DC, PottsDynamics.PottsSweepSpec, nothing) === nothing
+        @test !CLAIMS_M.hasmetadata(CLAIMS_M.mtkcompile(CLAIMS_DC), PottsDynamics.PottsSweepSpec)
     end
 end
 
@@ -349,12 +349,12 @@ end
     :pottsmodels, :acceptance,
 ] begin
     # --------------------------------------------------------------------------------------
-    # C4. Cell and model ODEs are MTK systems compiled by `mtkcompile`; Potts lowers the
+    # C4. Cell and model ODEs are MTK systems compiled by `mtkcompile`; PottsDynamics lowers the
     # result
     @testset "modelingtoolkit claims C4: cell and model ODEs through mtkcompile" begin
         cs = mtkcompile(All(; name = :all))
         for (scope, diff, alg, par) in ((:cell, :x, :xalias, :k), (:model, :m, :gap, :r))
-            o = Potts.ode_system(cs, scope)
+            o = PottsDynamics.ode_system(cs, scope)
             @test o isa CLAIMS_M.System
             # an `mtkcompile` result
             @test CLAIMS_M.iscomplete(o) && CLAIMS_M.isscheduled(o)
@@ -364,7 +364,7 @@ end
             @test par in claims_names(CLAIMS_M.parameters(o))
             @test length(CLAIMS_M.equations(o)) == 1
         end
-        # Potts lowers the simplified system: the eliminated variables are not stored
+        # PottsDynamics lowers the simplified system: the eliminated variables are not stored
         prob = claims_prob()
         @test :x in propertynames(prob.u0.cell) && !(:xalias in propertynames(prob.u0.cell))
         @test :m in propertynames(prob.u0.model) && !(:gap in propertynames(prob.u0.model))
@@ -386,7 +386,7 @@ end
         @test !CLAIMS_M.isscheduled(plain) && :yal in claims_names(CLAIMS_M.unknowns(plain))
         @test CLAIMS_M.isscheduled(CLAIMS_M.mtkcompile(CLAIMS_DC))
         # an uncompiled model has no ODE system (the message names mtkcompile)
-        @test clear(() -> Potts.ode_system(All(; name = :all), :cell), "mtkcompile")
+        @test clear(() -> PottsDynamics.ode_system(All(; name = :all), :cell), "mtkcompile")
     end
 end
 
@@ -441,21 +441,21 @@ end
     @testset "modelingtoolkit claims C6: update rules, not events" begin
         sys = All(; name = :all)
         for s in (sys, mtkcompile(sys))
-            us = Potts.updates(s)
+            us = PottsDynamics.updates(s)
             @test length(us) == 1
             u = only(us)
-            @test u.phase === :after_mcs && u.scope === :cell && u.every == Potts.Every(1)
+            @test u.phase === :after_mcs && u.scope === :cell && u.every == PottsDynamics.Every(1)
             @test u.eq isa CLAIMS_S.Equation
             @test claims_name(u.eq.lhs) === :acc
             r = CLAIMS_S.unwrap(u.eq.rhs)
             # `Pre(acc)` appears in MTK's own operator
             found = Ref(false)
             function walk(e)
-                Potts.SymbolicUtils.iscall(e) &&
+                PottsDynamics.SymbolicUtils.iscall(e) &&
                     (
-                    Potts.SymbolicUtils.operation(e) isa CLAIMS_M.Pre &&
+                    PottsDynamics.SymbolicUtils.operation(e) isa CLAIMS_M.Pre &&
                         (found[] = true);
-                    foreach(walk, Potts.SymbolicUtils.arguments(e))
+                    foreach(walk, PottsDynamics.SymbolicUtils.arguments(e))
                 )
                 return nothing
             end
@@ -464,10 +464,10 @@ end
         end
         @testset "$label" for (label, build) in ALL
             s = build()
-            @test Potts.updates(s) isa AbstractVector
-            @test all(u -> u.eq isa CLAIMS_S.Equation, Potts.updates(s))
-            @test isempty(CLAIMS_M.discrete_events(Potts.inner(s)))
-            @test isempty(CLAIMS_M.continuous_events(Potts.inner(s)))
+            @test PottsDynamics.updates(s) isa AbstractVector
+            @test all(u -> u.eq isa CLAIMS_S.Equation, PottsDynamics.updates(s))
+            @test isempty(CLAIMS_M.discrete_events(PottsDynamics.inner(s)))
+            @test isempty(CLAIMS_M.continuous_events(PottsDynamics.inner(s)))
         end
     end
 end
@@ -482,13 +482,13 @@ end
     @testset "modelingtoolkit claims C7: initialization through InitializationProblem, \
         per cell" begin
         cs = mtkcompile(All(; name = :all))
-        isys = Potts.initialization_system(cs, :cell)
+        isys = PottsDynamics.initialization_system(cs, :cell)
         @test isys isa CLAIMS_M.System && CLAIMS_M.iscomplete(isys)
         ieqs = CLAIMS_M.initialization_equations(isys)
         @test length(ieqs) == 1
         @test :rt in claims_names(CLAIMS_M.unknowns(isys))
-        @test Potts.initialization_system(cs, :model) === nothing
-        # Potts' per-cell values
+        @test PottsDynamics.initialization_system(cs, :model) === nothing
+        # PottsDynamics' per-cell values
         prob = claims_prob()
         vol = [16.0, 12.0]
         got = Vector{Float64}(Array(prob.u0.cell.rt))
@@ -507,33 +507,33 @@ end
                         1.0
                 )
             )
-            s = Potts.SciMLBase.solve(ip, Potts.SimpleNonlinearSolve.SimpleNewtonRaphson())
-            @test Potts.SciMLBase.successful_retcode(s)
+            s = PottsDynamics.SciMLBase.solve(ip, PottsDynamics.SimpleNonlinearSolve.SimpleNewtonRaphson())
+            @test PottsDynamics.SciMLBase.successful_retcode(s)
             @test isapprox(s[rt], got[i]; rtol = 1.0e-9)
         end
         # N: a plain System lists no initialization equations, so the detector can fail
         @test isempty(CLAIMS_M.initialization_equations(CLAIMS_DC))
         @test clear(
-            () -> Potts.initialization_system(All(; name = :all), :cell),
+            () -> PottsDynamics.initialization_system(All(; name = :all), :cell),
             "mtkcompile"
         )
     end
 end
 
-@testitem "modelingtoolkit claims C8: fields are Potts' own step, not MTK systems" setup = [
+@testitem "modelingtoolkit claims C8: fields are PottsDynamics' own step, not MTK systems" setup = [
     ModelingToolkitClaimsSetup,
 ] tags = [
     :pottsmodels, :acceptance,
 ] begin
     # --------------------------------------------------------------------------------------
     # C8. Fields are not compiled by MTK
-    @testset "modelingtoolkit claims C8: fields are Potts' own step, not MTK systems" begin
+    @testset "modelingtoolkit claims C8: fields are PottsDynamics' own step, not MTK systems" begin
         sys = All(; name = :all)
-        # the field PDE is an equation of the model's PDESystem (`Potts.fields`), not of the
+        # the field PDE is an equation of the model's PDESystem (`PottsDynamics.fields`), not of the
         # System MTK's `equations` reads (a System has one independent variable) ...
-        field_eqs = CLAIMS_M.equations(Potts.fields(sys))
+        field_eqs = CLAIMS_M.equations(PottsDynamics.fields(sys))
         @test any(e -> claims_symbolic(e.lhs) && claims_rate_of(e, :c), field_eqs)
-        @test any(e -> claims_applies(e, Potts.LatticePDE.laplacian), field_eqs)
+        @test any(e -> claims_applies(e, PottsDynamics.LatticePDE.laplacian), field_eqs)
         @test !any(e -> claims_rate_of(e, :c), CLAIMS_M.equations(sys))
         @test !any(e -> :c in claims_tree(e).names, CLAIMS_M.equations(sys))
         # controls: the detectors see the cell ODE `D(x) ~ …` the System does hold, and
@@ -541,23 +541,23 @@ end
         @test any(e -> claims_rate_of(e, :x), CLAIMS_M.equations(sys))
         @test !any(e -> claims_rate_of(e, :x), field_eqs)
         cs = mtkcompile(sys)
-        # ... but no MTK system Potts builds holds the field variable
+        # ... but no MTK system PottsDynamics builds holds the field variable
         for scope in (:cell, :model)
-            o = Potts.ode_system(cs, scope)
+            o = PottsDynamics.ode_system(cs, scope)
             @test !(:c in claims_names(CLAIMS_M.unknowns(o)))
             @test !(:c in claims_names(CLAIMS_M.parameters(o)))
             @test !any(
-                e -> claims_applies(e, Potts.LatticePDE.laplacian) ||
+                e -> claims_applies(e, PottsDynamics.LatticePDE.laplacian) ||
                     :c in claims_tree(e).names,
                 CLAIMS_M.equations(o)
             )
         end
         @test !(
             :c in
-                claims_names(CLAIMS_M.unknowns(Potts.initialization_system(cs, :cell)))
+                claims_names(CLAIMS_M.unknowns(PottsDynamics.initialization_system(cs, :cell)))
         )
-        @test clear(() -> Potts.ode_system(cs, :field), "field")
-        @test clear(() -> Potts.ode_system(cs, :site))
+        @test clear(() -> PottsDynamics.ode_system(cs, :field), "field")
+        @test clear(() -> PottsDynamics.ode_system(cs, :site))
         # Merks: field PDEs only, so no ODE system in either scope
         for build in (
                 () -> MerksVasculogenesis(; name = :merks, lattice = (8, 8)),
@@ -565,25 +565,25 @@ end
             )
             s = build()
             @test any(
-                e -> claims_applies(e, Potts.LatticePDE.laplacian),
-                CLAIMS_M.equations(Potts.fields(s))
+                e -> claims_applies(e, PottsDynamics.LatticePDE.laplacian),
+                CLAIMS_M.equations(PottsDynamics.fields(s))
             )
             c = mtkcompile(s)
-            @test Potts.ode_system(c, :cell) === nothing &&
-                Potts.ode_system(c, :model) === nothing
+            @test PottsDynamics.ode_system(c, :cell) === nothing &&
+                PottsDynamics.ode_system(c, :model) === nothing
         end
     end
 end
 
-@testitem "modelingtoolkit claims C9: the sweep is Potts.jl's; ODEProblem and JumpProblem \
+@testitem "modelingtoolkit claims C9: the sweep is PottsDynamics.jl's; ODEProblem and JumpProblem \
     refuse" setup = [ModelingToolkitClaimsSetup] tags = [
     :pottsmodels, :acceptance,
 ] begin
     # --------------------------------------------------------------------------------------
-    # C9. The lattice sweep is compiled by Potts.jl, not simulated by MTK
-    @testset "modelingtoolkit claims C9: the sweep is Potts.jl's; ODEProblem and \
+    # C9. The lattice sweep is compiled by PottsDynamics.jl, not simulated by MTK
+    @testset "modelingtoolkit claims C9: the sweep is PottsDynamics.jl's; ODEProblem and \
         JumpProblem refuse" begin
-        @test which(CLAIMS_M.mtkcompile, Tuple{PottsSystem}).module === Potts
+        @test which(CLAIMS_M.mtkcompile, Tuple{PottsSystem}).module === PottsDynamics
         @testset "$label" for (label, build) in ALL
             sys = build()
             c = mtkcompile(sys)

@@ -4,7 +4,7 @@
 @testsetup module RelationshipsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 using Statistics: mean
 @potts_model TwoSprings begin
     @kinds medium blob
@@ -82,6 +82,6 @@ end
             @energy links(bond) => distance
             @sweep Metropolis(; temperature = 1.0)
         end
-        @test mtkcompile(TwoSprings(; name = :two)) isa Potts.CompiledPottsSystem
+        @test mtkcompile(TwoSprings(; name = :two)) isa PottsDynamics.CompiledPottsSystem
     end
 end

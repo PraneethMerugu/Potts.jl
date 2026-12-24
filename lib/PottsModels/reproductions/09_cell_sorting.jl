@@ -17,7 +17,7 @@
 # partial sorting (PRE §III E) and symmetric contacts (no sorting). The protocol, every
 # verdict and the provenance are in the collapsed Details section at the end.
 
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using CairoMakie
 using Statistics: mean, std, var, cov, cor
 using Markdown
@@ -460,13 +460,13 @@ fig7 #hide
 # domains.
 #
 # ```@raw html
-# <video src="https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4" controls autoplay loop muted playsinline width="480"></video>
+# <video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4" controls autoplay loop muted playsinline width="480"></video>
 # ```
 #
 # Release assets:
-# [the full run's replicate 1](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4)
+# [the full run's replicate 1](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4)
 # and
-# [the eight temperatures of PRE Fig. 15](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
+# [the eight temperatures of PRE Fig. 15](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
 #
 # ### Verdicts
 
@@ -528,10 +528,10 @@ Markdown.parse(deviations_md) #hide
 #     (verdicts, time series, provenance), with the late-coarsening pass in
 #     `data/09/p6-1g-2026-10-06/`. The full run's replicate-1 video is the release
 #     asset
-#     [`09_cell_sorting_full-2026-10-05_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4).
+#     [`09_cell_sorting_full-2026-10-05_replicate1.mp4`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4).
 #     The temperature-regime record (V-PRE7) is `data/09/vpre7-2026-10-07/`; its video of
 #     replicate 1 at the eight temperatures is the release asset
-#     [`09_cell_sorting_vpre7-2026-10-07_temperatures.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
+#     [`09_cell_sorting_vpre7-2026-10-07_temperatures.mp4`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
 #
 # ### The model, term by term
 #
@@ -925,7 +925,7 @@ end
 #
 # The full run's replicate 1 (1000 cells, 2×10⁴ paper MCS) is the release
 # asset
-# [`09_cell_sorting_full-2026-10-05_replicate1.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4).
+# [`09_cell_sorting_full-2026-10-05_replicate1.mp4`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4).
 # The video draws no cell outlines.
 
 # #### Contrasting regimes and negative control
@@ -1129,7 +1129,7 @@ Markdown.parse(
 
 # Replicate 1 of the record at the eight temperatures (1000 cells, 100 log-spaced frames to
 # 10⁴ paper MCS; no cell outlines) is the release asset
-# [`09_cell_sorting_vpre7-2026-10-07_temperatures.mp4`](https://github.com/PraneethMerugu/Potts.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
+# [`09_cell_sorting_vpre7-2026-10-07_temperatures.mp4`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
 # Its frames equal the recorded trajectory at every frame that is also a save (record
 # README). "Gone" is counted on the raw state; in one replicate each at T = 40, 80 and 160
 # (review probe, `review_probe/`), the annealed copies give the same counts.

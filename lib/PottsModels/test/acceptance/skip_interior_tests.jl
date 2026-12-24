@@ -18,7 +18,7 @@
 #  1. API (D-198 items 1, 2). `SequentialCPM(; skip_interior = true)` is a `SequentialCPM`
 #     whose `skip_interior` is `true`; the default is `false`; the keyword composes with
 #     `acceptance` and `proposal`. `BoundarySiteCPM` is not defined in, nor exported by,
-#     CorePotts, Potts or PottsModels (no alias, no deprecation binding).
+#     CorePotts, PottsDynamics or PottsModels (no alias, no deprecation binding).
 #  2. The default is today's SequentialCPM (D-198 item 2, "the gate is unchanged"):
 #     `SequentialCPM(; kw...)` and `SequentialCPM(; skip_interior = false, kw...)` give the
 #     same trajectory, bitwise. The gate itself (`benchmark/gate.jl` `sequential`) and the
@@ -40,8 +40,8 @@
 
 @testsetup module SkipInteriorSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Test, Potts, PottsModels
-using Potts: CorePotts
+using Test, PottsDynamics, PottsModels
+using PottsDynamics: CorePotts
 using SHA: SHA
 # 2D foam, the 04 configuration on 64² (16 bricks of 16²): periodic x, closed y,
 # NeighborOrder(4) contacts and proposals, J = 3, Γ(a − A)², dry (no medium site)
@@ -233,7 +233,7 @@ end
             acceptance = Barker()
         )
         @test b.skip_interior === true && b.proposal == Moore(1) && b.acceptance == Barker()
-        for m in (CorePotts, Potts, PottsModels)
+        for m in (CorePotts, PottsDynamics, PottsModels)
             @test !isdefined(m, :BoundarySiteCPM)
             @test !Base.isexported(m, :BoundarySiteCPM)
         end

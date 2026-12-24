@@ -14,7 +14,7 @@
 #      fused run, so the comparison detects a double application. A device (POTTS_GPU
 #      set) or the CPU at more than one thread: the same, without the comparisons of two
 #      runs (D-271, D-403); each CPU run still divides.
-#  (b) `generated_code(sys)` shows the lifecycle as Potts builds it. Contract: the result
+#  (b) `generated_code(sys)` shows the lifecycle as PottsDynamics builds it. Contract: the result
 #      has a field `lifecycle`, `nothing` for a model without divisions, else a NamedTuple
 #      with at least `trigger` (the trigger's expression) and `before` (the expression of
 #      the fused cell update, or `nothing`). When the problem fuses
@@ -26,7 +26,7 @@
 
 @testsetup module LifecycleLaunchFusionSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 const ON_DEVICE = PottsDevices.on_device()
 @potts_model Counter begin
     @kinds medium A

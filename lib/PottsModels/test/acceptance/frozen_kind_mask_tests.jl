@@ -1,7 +1,7 @@
 # the frozen-kind mask is recomputed on lifecycle events.
 #
 # The defect. `@kinds … wall[frozen]` puts the sites of cells of frozen kinds into the
-# problem's `frozen` site mask once, at `PottsProblem` (`Potts._frozen_mask`), and the
+# problem's `frozen` site mask once, at `PottsProblem` (`PottsDynamics._frozen_mask`), and the
 # integrator builds its `MaskMobility` from it once, at `init`. A lifecycle transition that
 # changes a cell's kind leaves the mask as it was: a cell that becomes frozen keeps moving,
 # and a frozen cell that becomes a free kind stays pinned.
@@ -20,7 +20,7 @@
 #
 # The transition. The symbolic `@transition` is later work, so the kind change here is
 # CorePotts' own lifecycle transition (`Lifecycle(trigger; kind)`, `EVENT_TRANSITION`, the
-# public hand-written lifecycle API) installed on the Potts-generated model with
+# public hand-written lifecycle API) installed on the PottsDynamics-generated model with
 # `remake(prob; f = …)`. The model's `@divide` never fires; it is there so the state has
 # the moment trackers (a division needs them). The trigger is `mcs == S`, independent of
 # the state, so it holds with any margin (D-054).
@@ -35,8 +35,8 @@
 
 @testsetup module FrozenKindMaskSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.CorePotts: EVENT_NONE, EVENT_TRANSITION
+using PottsDynamics: CorePotts
+using PottsDynamics.CorePotts: EVENT_NONE, EVENT_TRANSITION
 const FROZEN_S = 20
 # the transition fires at the lifecycle of MCS 20
 const FROZEN_T1 = 60

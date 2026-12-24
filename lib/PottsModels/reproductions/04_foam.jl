@@ -29,7 +29,7 @@
 #     shear rates (see "Pinning at low shear rate" below). The others are listed with their
 #     suspected causes in the deviations table. The result is shipped as provisional.
 
-using Potts, PottsModels
+using PottsDynamics, PottsModels
 using PottsModels.Analysis: stored_energy, side_counts, topology_moments, cell_graph,
     t1_events
 using CairoMakie

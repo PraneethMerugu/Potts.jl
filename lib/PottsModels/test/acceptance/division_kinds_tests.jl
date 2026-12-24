@@ -4,7 +4,7 @@
 @testsetup module DivisionKindsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 include(joinpath(@__DIR__, "..", "shared", "selfcheck.jl"))
-using Potts: CorePotts
+using PottsDynamics: CorePotts
 @potts_model MixedDivision begin
     @kinds medium cytoplasm nucleus free
     @parameters begin
@@ -101,17 +101,17 @@ end
     @testset "division kinds: one kind cannot be divided by both a cell rule and a \
         cluster rule" begin
         base = MixedDivision(; name = :m)
-        @test_throws Potts.PottsCompileError mtkcompile(
-            Potts.PottsSystem(;
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            PottsDynamics.PottsSystem(;
                 name = :x, kinds = [:medium, :ka],
-                lattice = Potts.lattice_spec((8, 8)),
-                sweep = Potts.sweep_spec(:metropolis; temperature = 1.0),
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 divisions = [
-                    Potts.divide(Potts.cells(1); when = Potts.B.volume > 1),
-                    Potts.divide(Potts.clusters(1); when = Potts.B.volume > 1),
+                    PottsDynamics.divide(PottsDynamics.cells(1); when = PottsDynamics.B.volume > 1),
+                    PottsDynamics.divide(PottsDynamics.clusters(1); when = PottsDynamics.B.volume > 1),
                 ]
             )
         )
-        @test mtkcompile(base) isa Potts.CompiledPottsSystem
+        @test mtkcompile(base) isa PottsDynamics.CompiledPottsSystem
     end
 end

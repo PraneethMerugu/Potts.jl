@@ -23,9 +23,9 @@
 
 @testsetup module ComponentsRefusalsSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
-using Potts: CorePotts
-using Potts.ModelingToolkitBase: System, ShiftIndex, @variables, @parameters
-const MTKB = Potts.ModelingToolkitBase
+using PottsDynamics: CorePotts
+using PottsDynamics.ModelingToolkitBase: System, ShiftIndex, @variables, @parameters
+const MTKB = PottsDynamics.ModelingToolkitBase
 const SYSTEM = Ref{Any}(nothing)
 const ONE = (s = zeros(Int32, 10, 10); s[3:5, 3:5] .= 1; s)
 const REFUSAL_OP = [ownership => ONE, kind => [:A]]
@@ -58,7 +58,7 @@ function rejection(f, words...)
         f()
     catch e
         e isa LoadError && (e = e.error)
-        e isa Union{ArgumentError, Potts.PottsCompileError} ||
+        e isa Union{ArgumentError, PottsDynamics.PottsCompileError} ||
             return "not an ArgumentError: $(typeof(e)): $(first(sprint(showerror, e), 300))"
         isempty(words) || occursin(first(words), sprint(showerror, e)) ||
             return "message does not match $(first(words))"
@@ -87,28 +87,28 @@ refusal_names(c) = Regex("component `$c`|@components (?:cells|model)\\S* $c\\b")
 # 1. MTK tstops and assertions
 """The continuous component `comp7`: `D(y) ~ -k y`, `D(z) ~ -z`, plus `feature(y, z, k)`."""
 function refusal_continuous(feature = (y, z, k) -> (;))
-    t = Potts.t
+    t = PottsDynamics.t
     @variables y(t) = 1.0 z(t) = 0.0
     @parameters k = 0.3
     return System(
-        [Potts.D(y) ~ -k * y, Potts.D(z) ~ -z], t; name = :comp7,
+        [PottsDynamics.D(y) ~ -k * y, PottsDynamics.D(z) ~ -z], t; name = :comp7,
         feature(y, z, k)...
     )
 end
 """The discrete component `net7`: a counter `C(k) ~ C(k-1) + 1`, plus `feature(C)`."""
 function refusal_discrete(feature = C -> (;))
-    t = Potts.t
+    t = PottsDynamics.t
     k = ShiftIndex(t, 0)
     @variables C(t) = 0.0
     return System([C(k) ~ C(k - 1) + 1], t; name = :net7, feature(C)...)
 end
 """`comp7` holding a subsystem `inner` (`D(y) ~ -y`) that carries `feature(y)`."""
 function refusal_nested(feature = y -> (;))
-    t = Potts.t
+    t = PottsDynamics.t
     @variables y(t) = 1.0
-    inner = System([Potts.D(y) ~ -y], t; name = :inner, feature(y)...)
+    inner = System([PottsDynamics.D(y) ~ -y], t; name = :inner, feature(y)...)
     @variables z(t) = 0.0
-    return System([Potts.D(z) ~ -z], t; name = :comp7, systems = [inner])
+    return System([PottsDynamics.D(z) ~ -z], t; name = :comp7, systems = [inner])
 end
 # ---------------------------------------------------------------------------------------
 # 3. `x′` errors from inside a hand-written `@extend` base
@@ -329,8 +329,8 @@ end
     # 2. Binding rejections name the component
     @testset "components refusals 2: bindings of parameters build; bindings of unknowns \
         are rejected, naming the component ($scope)" for scope in (:(cells(A)), :model)
-        t = Potts.t
-        D = Potts.D
+        t = PottsDynamics.t
+        D = PottsDynamics.D
         function rejected(sys, comp, words...)
             return rejection(
                 () -> full(refusal_model(sys, comp; scope)),
@@ -343,7 +343,7 @@ end
             mtkcompile(m)
             return PottsProblem(m, REFUSAL_OP, (0, 1))
         end
-        first_value(prob, name) = first(vcat(Potts.observe(prob, name)))
+        first_value(prob, name) = first(vcat(PottsDynamics.observe(prob, name)))
         # positive controls: plain values, and plain values given as MTK initial conditions
         let
             @parameters k = 0.3
