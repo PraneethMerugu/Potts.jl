@@ -5,8 +5,11 @@
 # Runs on pushes to `main` that change a Project or package code (stale compile caches) or
 # this machinery, twice a week (new dependency releases, and GitHub evicts an entry that
 # nobody reads for 7 days), and on dispatch. A push updates the last depot. The other runs
-# build a new one (about 80 min), so the files of old dependency and Julia versions do not
+# build a new one (about 80–115 min), so the files of old dependency and Julia versions do not
 # pile up: on `main`, julia-actions/cache removes nothing from a depot.
+#
+# This workflow always resolves the newest dependency versions. The depot keeps the Manifest,
+# and the jobs that restore it start from those versions.
 #
 # Nothing deletes the older entries: over 10 GB, GitHub evicts the entry that was read least
 # recently, and jobs read only the newest.
@@ -83,6 +86,9 @@ jobs:
         run: |
           julia --startup-file=no --check-bounds=yes .github/ci/precompile.jl \
             lib/LatticeFields/test lib/CorePotts/test
+      - name: Keep the Manifest in the depot
+        # in `compiled`, because the cache action saves only certain directories
+        run: cp Manifest.toml ~/.julia/compiled/depot-Manifest.toml
       - name: Depot size
         run: |
           {
@@ -94,9 +100,8 @@ jobs:
 
   restore:
     name: Restore the depot on a second runner
-    # the way every other hosted job does, without a JULIA_CPU_TARGET. The precompile lines
-    # of the log give the packages that this runner's CPU had to rebuild (#238): none when
-    # the depot fits it.
+    # the way every other hosted job does, without a JULIA_CPU_TARGET. A depot that fits this
+    # runner's CPU (#238) and its own Manifest rebuilds no package.
     needs: warm
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -116,4 +121,10 @@ jobs:
               exit 1 ;;
           esac
       - name: Precompile the test and docs environments
-        run: julia --startup-file=no .github/ci/precompile.jl test docs
+        run: |
+          set -o pipefail
+          julia --startup-file=no .github/ci/precompile.jl test docs 2>&1 | tee precompile.log
+          if grep -q 'successfully precompiled' precompile.log; then
+            echo "::error::This runner rebuilt packages of the depot (see the log above)"
+            exit 1
+          fi

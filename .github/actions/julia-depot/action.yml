@@ -1,5 +1,6 @@
 # Set up Julia, restore the Julia depot of `main` and instantiate the workspace, for the
-# GitHub-hosted jobs. cache-warm.yml saves the depot with julia-actions/cache.
+# GitHub-hosted jobs. cache-warm.yml saves the depot with julia-actions/cache, and in it the
+# Manifest that it was built with (D-414).
 #
 # The jobs restore with actions/cache/restore, because julia-actions/cache cannot turn its
 # save off. A depot is about 1.5 GB and a pull request runs up to 23 jobs, so their saves
@@ -54,9 +55,16 @@ runs:
         key: julia-depot-${{ inputs.julia-version }};os=${{ runner.os }};run_id=${{ github.run_id }};run_attempt=${{ github.run_attempt }}
         restore-keys: julia-depot-${{ inputs.julia-version }};os=${{ runner.os }};
     - name: Runner CPU and instantiate
-      # The checkout has no Manifest, so `Pkg.instantiate` installs or updates the registry
-      # and resolves the Project files. `Pkg.resolve` does neither: it fails on a runner
-      # without a depot.
+      # The job starts from the Manifest that the depot was built with. Without it, each
+      # dependency release after the build makes the job compile the packages that use it.
+      #
+      # `Pkg.resolve` keeps those versions and applies a changed Project file.
+      # `Pkg.instantiate` alone only warns about such a change and keeps the old versions.
+      # When the versions do not fit (a raised compat entry, or a release that the registry of
+      # the depot does not have yet), `Pkg.resolve` throws, and the job resolves afresh.
+      #
+      # Without a Manifest, `Pkg.instantiate` installs or updates the registry and resolves
+      # the Project files.
       shell: bash
       env:
         MATCHED_KEY: ${{ steps.depot.outputs.cache-matched-key }}
@@ -64,4 +72,20 @@ runs:
         lscpu | grep -m1 'Model name' || true
         julia --startup-file=no -e 'println("Julia CPU: ", Sys.CPU_NAME)'
         echo "Depot: ${MATCHED_KEY:-none (cold start)}"
-        julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+        saved=~/.julia/compiled/depot-Manifest.toml
+        if [ -f "$saved" ] && [ ! -f Manifest.toml ]; then cp "$saved" Manifest.toml; fi
+        julia --startup-file=no --project=. -e '
+          using Pkg
+          if isfile("Manifest.toml")
+              try
+                  Pkg.resolve()
+                  println("Dependencies: the versions of the depot")
+              catch err
+                  println("::notice::The versions of the depot do not fit, resolving afresh: ",
+                      first(split(sprint(showerror, err), "\n")))
+                  rm("Manifest.toml")
+              end
+          else
+              println("Dependencies: resolved afresh")
+          end
+          Pkg.instantiate()'
