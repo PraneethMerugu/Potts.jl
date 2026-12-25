@@ -5,8 +5,8 @@ are pre-made in `DECISIONS.md`, (2) every milestone has command-checkable accept
 and (3) a standing authorization covers the actions needed.
 
 **Branch.** All work targets `main`. The rewrite branch `monorepo` was merged into `main`
-(D-095 cut-over) and is retired; it has no commits that `main` lacks. §4 and §5 record
-the rewrite-era authorization and cut-over, and keep `monorepo` as history.
+(D-095 cut-over) and is retired; it has no commits that `main` lacks. §4 records the
+rewrite-era authorization and keeps `monorepo` as history. §5 is the release checklist.
 
 ## 1. Loop
 
@@ -76,26 +76,30 @@ Everything else is decided and logged.
   repos, that push is the first and only GitHub action, and it happens only when the
   checklist passes. Force pushes remain forbidden (D-025).
 
-## 5. Cut-over checklist (pre-authorized when all pass)
+## 5. Release checklist
 
-- ROADMAP.md complete; CI green on `monorepo` for Core and QA; GPU group green locally.
-- Every published model passes its ordinary tests (D-048): brute-force ΔH, independent
-  drive and effect checks, invariants, and mechanism tests with negative controls.
-- Benchmarks: every model < 15 s build+first MCS on CPU with warm cache; `remake` zero
-  compile; warm step zero allocations.
-- Docs build.
-- Then: `legacy/*` tags pushed; `monorepo` fast-forwarded onto `main` via a merge commit
-  (no force push: `main` history stays reachable); other repos archived with a README
-  pointer; packages registered from subdirs.
+The checklist for the first registered release (v0.5) is issue #256. The phases and their exit
+criteria are in D-393, and the "v0.5" section of ROADMAP.md gives a summary.
 
-Status (2026-12-02): the merge into `main` is done. D-095 moved it ahead of this checklist.
-`monorepo` is an ancestor of `main` and is retired.
+- **Registration is not pre-authorized.** §4 covers the cut-over only, which is done; the "§5"
+  it names is the old cut-over checklist, not this one. Registering a package, tagging v0.5.0
+  and minting the DOI wait for the maintainer, who makes the final call (D-393 "Release gate").
+- **The old cut-over checklist is history.** This section held it until 2026-12-24. The merge
+  of `monorepo` into `main` is done; D-095 moved it ahead of the checklist. The branch is
+  retired, and CI runs on `main`.
+- **Its performance bars, as last recorded:**
+  - A warm `step!` allocates zero bytes at 1, 2, 4 and 8 threads (D-404).
+  - Build and first MCS under 15 s on the CPU: met by every measured model under
+    `SequentialCPM`. Under `CheckerboardCPM`, FortunaMigration takes 15.75 s (D-409).
+  - `remake` with zero compile: not met on the first call. For GranerGlazier the first
+    `remake` takes 0.055 s with `p` and 0.095 s with `u0` (D-409).
 
 ## 6. Reporting
 
-`PROGRESS.md` gets one dated entry per merged milestone: what, numbers, decisions
-added, open blockers. The maintainer can read it at any time; nothing else is required
-of them.
+Since 2026-10-15 the record of each merge is its GitHub PR, with the rulings in `DECISIONS.md`;
+`PROGRESS.md` is history. Before that, `PROGRESS.md` got one dated entry per merged milestone:
+what, numbers, decisions added, open blockers. The maintainer can read these at any time;
+nothing else is required of them.
 
 ## 7. Agent-driven development (D-053, 2026-09-30)
 
@@ -132,9 +136,11 @@ diffs.
 
 ```
 coordinator, each iteration:
-  1. pick the first unchecked Phase 6 item whose dependencies are merged and whose gate
-     (a maintainer or author answer) is not open; fill free implementer slots with
-     independent items
+  1. pick an open issue of the v0.5 milestones (D-393; the "v0.5" section of ROADMAP.md)
+     whose dependencies are merged and whose gate (a maintainer or author answer) is not
+     open; fill free implementer slots with independent issues. The feature freeze holds: do
+     not start or propose a new feature without a maintainer ruling. Paper-model items
+     (Phase 6) wait in the milestone "Paper models (toward 1.0)"
   2. FREEZE: create the worktree (`git worktree add ../PottsWorktrees/<item> -b feat/<item>
      main`); write the item's acceptance tests from its ROADMAP "Accept" line and, for
      a model, the spec's V-targets, under lib/PottsModels/test/acceptance/; they fail on

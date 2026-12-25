@@ -53,20 +53,27 @@ Pkg.add(["LatticePDE", "ModelingToolkitBase"])   # for fields with LatticePDE on
 `Pkg.add` compiles the packages for several minutes before it returns. To work on PottsDynamics.jl
 itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-GPU runs use any KernelAbstractions backend (Metal is tested): load the backend package and
-pass `backend = MetalBackend()` to `solve`.
+GPU runs use a KernelAbstractions backend: load the backend package and pass its backend to
+`solve`, for example `backend = ROCBackend()` with AMDGPU.jl. ROCm (AMD GPUs) is tested in CI.
+Metal (Apple GPUs) is supported through Metal.jl but not tested in CI.
 
 ## Documentation
 
-Build the documentation locally:
+The documentation covers getting started, tutorials, the modeling language, and the published
+models, each built step by step from its public constructor. CI hosts it on GitHub Pages:
+
+- [dev](https://praneethmerugu.github.io/PottsDynamics.jl/dev/): the `main` branch;
+- [stable](https://praneethmerugu.github.io/PottsDynamics.jl/stable/): the last release, from
+  the first registered release on.
+
+To build it locally, run
 
 ```bash
 julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 
-and open `docs/build/index.html`. It covers getting started, tutorials, the modeling
-language, and the published models, each built step by step from its public constructor.
+and open `docs/build/index.html`.
 
 ## History
 

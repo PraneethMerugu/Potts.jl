@@ -1,5 +1,9 @@
 # Progress log
 
+**Historical.** This log ends on 2026-10-15. For later work, read [DECISIONS.md](DECISIONS.md)
+(indexed in [DECISIONS-INDEX.md](DECISIONS-INDEX.md)) and the merged pull requests on GitHub.
+The current plan is in [ROADMAP.md](ROADMAP.md).
+
 
 ## 2026-09-29 — Phase 1 start (commit 7b0a81b)
 

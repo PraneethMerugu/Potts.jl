@@ -17,7 +17,7 @@ ownership(u)   # the cell number of each site; 0 is the medium
 volumes(u)     # [2, 1]
 ```
 
-Documentation: the PottsDynamics.jl docs, in particular the page "Problems, solvers and solutions"
-of the Manual. The docs are not hosted yet: build them with
-`julia --project=docs docs/make.jl` from the repository root, then open
-`docs/build/index.html`.
+Documentation: the PottsDynamics.jl docs ([stable](https://praneethmerugu.github.io/PottsDynamics.jl/stable/),
+[dev](https://praneethmerugu.github.io/PottsDynamics.jl/dev/)), in particular the page
+[Problems, solvers and solutions](https://praneethmerugu.github.io/PottsDynamics.jl/dev/manual/problems/)
+of the Manual.

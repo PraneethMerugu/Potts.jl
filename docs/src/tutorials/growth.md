@@ -212,6 +212,7 @@ fig
       vector: `normal = (1.0, 0.0)` cuts across the x axis.
     - State rules: `x => value` sets both daughters. `x => Halve()` halves the parent's
       value between them. Anything without a rule is copied.
+
     See [Lifecycle](@ref manual-lifecycle).
 
 ## What you learned
@@ -229,7 +230,11 @@ The benchmark's reference model, `OpenVTReferenceMonolayer` (Table S1), from one
 Main.paper_run("openvt_monolayer", "../../") # hide
 ```
 
-**See also:** [the OpenVT benchmark page](@ref model-openvt) for `OpenVTReferenceMonolayer`, the
-benchmark's reference model.
+**See also:**
+
+- [the OpenVT benchmark page](@ref model-openvt) for `OpenVTReferenceMonolayer`, the
+  benchmark's reference model;
+- [Tutorial 9](@ref tutorial-tumor-3d), a 3D tumor in which a nutrient controls growth and
+  death.
 
 Next, [Tutorial 4](@ref tutorial-layouts) builds initial states from layouts.

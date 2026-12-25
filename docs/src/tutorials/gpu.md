@@ -13,8 +13,10 @@ learn:
     the CPU, except the two blocks marked **GPU only**. These two blocks show the lines to
     add.
 
-GPU runs use any [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
-backend. PottsDynamics.jl is tested on Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl).
+GPU runs use a [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
+backend. ROCm (AMD GPUs, through [AMDGPU.jl](https://github.com/JuliaGPU/AMDGPU.jl)) is tested
+in CI. Metal (Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl)) is
+supported but not tested in CI.
 
 ## The checkerboard algorithm
 
@@ -153,5 +155,5 @@ The full run of the sorting model, as long as in the paper:
 Main.paper_run("graner_glazier", "../../") # hide
 ```
 
-You have finished the tutorials. The [Workshop](@ref workshop) has exercises to practice
-with, and the [Manual](@ref manual-models) describes every part of the model language.
+Next, [Tutorial 9](@ref tutorial-tumor-3d) builds a 3D tumor with a nutrient field, growth,
+division and death.
