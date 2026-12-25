@@ -185,7 +185,7 @@ function _download(name)
             page in one plain Julia file.",
         "",
         "    - **Run it** in a project that has the packages \
-            ([Installation](../index.md#Installation)): `julia --project=. $name.jl`. The \
+            ([Installation](../index.md#Quickstart)): `julia --project=. $name.jl`. The \
             movies go to the folder `$name`.",
         "    - **Open it as a notebook** in \
             [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once \
@@ -376,7 +376,7 @@ function _script_header(name, code)
         "This is $about the PottsDynamics.jl page <$(_page_url(name))>.",
         "",
         "- **Packages:** " * join(("`$p`" for p in pkgs), ", ") *
-            ". Install: <$DOCS_URL/#Installation>.",
+            ". Install: <$DOCS_URL/#Quickstart>.",
         "- **Run it:** `julia --project=. $name.jl`. Movies go to the folder `$name`. To",
         "  see the figures too, run it in an editor or a notebook.",
         "- **Open it as a notebook:** `slate $name.jl`, with KaimonSlate",

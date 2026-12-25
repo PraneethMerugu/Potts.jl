@@ -529,7 +529,7 @@ end
 #     try. It has the main results of the full run, but not the audit below.
 #
 #     - **Run it** in a project that has the packages
-#       ([Installation](../index.md#Installation)): `julia --project=. merks.jl`.
+#       ([Installation](../index.md#Quickstart)): `julia --project=. merks.jl`.
 #     - **Open it as a notebook** in
 #       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
 #       `pkg> app add KaimonSlate`, then run `slate merks.jl` in a terminal, in the same

@@ -159,7 +159,7 @@ the starting state and the solver settings of its model.
 
 Every *Script* link above is a model in one plain Julia file. Run it with
 `julia --project=. graner_glazier.jl`, in a project that has the packages
-([Installation](../index.md#Installation)). To open it as a notebook, install
+([Installation](../index.md#Quickstart)). To open it as a notebook, install
 [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl) once with
 `pkg> app add KaimonSlate`, and run `slate graner_glazier.jl` in a terminal.
 

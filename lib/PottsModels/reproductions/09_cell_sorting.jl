@@ -348,7 +348,7 @@ pottsplot(
 #     below.
 #
 #     - **Run it** in a project that has the packages
-#       ([Installation](../index.md#Installation)): `julia --project=. graner_glazier.jl`.
+#       ([Installation](../index.md#Quickstart)): `julia --project=. graner_glazier.jl`.
 #     - **Open it as a notebook** in
 #       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
 #       `pkg> app add KaimonSlate`, then run `slate graner_glazier.jl` in a terminal, in
