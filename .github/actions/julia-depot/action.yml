@@ -2,7 +2,7 @@
 # GitHub-hosted jobs. cache-warm.yml saves the depot with julia-actions/cache.
 #
 # The jobs restore with actions/cache/restore, because julia-actions/cache cannot turn its
-# save off. A depot is more than 2 GB and a pull request runs up to 23 jobs, so their saves
+# save off. A depot is about 1.5 GB and a pull request runs up to 23 jobs, so their saves
 # would push the depot of `main` out of the repository's 10 GB of caches.
 #
 # GitHub finds an entry only when `path` and the key prefix equal those of the save. `path`
