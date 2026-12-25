@@ -19,12 +19,14 @@ permissions:
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
+  # the same list as cache-warm.yml (#238)
+  JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
 
 jobs:
   potts-check-bounds:
     name: PottsDynamics check-bounds ${{ matrix.k }}/8
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: depot
-        name: Restore the lock and the main depot, resolve and instantiate
+        name: Set up Julia, restore the main depot, instantiate
         uses: ./.github/actions/julia-depot
       - name: Precompile test under --check-bounds=yes
         run: julia --startup-file=no --check-bounds=yes .github/ci/precompile.jl test

@@ -5001,6 +5001,8 @@ The Manifest is git-ignored (one per checkout), and the CI checkout removes it, 
 
 Amended by D-382 (CI plan PR 3): the lock is the newest `potts-lock-` cache entry. `ci.yml`'s `lock` job (ubuntu-latest) saves `potts-lock-ci-<sha>-<run>` only when the GPU job and the CI (CPU) run of the commit passed with the same Manifest; the next `ci.yml` run copies a `potts-lock-ci-` entry to the mirror `~/potts-ci/Manifest.toml`.
 
+Superseded by D-414 (proposed): CI keeps no lock, and every run resolves the Project files.
+
 ## D-273 Ensembles run their trajectories at once on a device too (2026-11-06; maintainer-approved: "lets do that. i have an amd strix halo with 64gb of vram available, ensembles seem like a smart idea")
 
 `solve(EnsembleProblem(prob), alg; backend)` without an ensemble algorithm now runs `EnsembleThreads()` on every backend; before, a device ran `EnsembleSerial()`. Each trajectory's task has its own device queue, so their kernels overlap. Nothing in the step path is shared between integrators (transfer counters are per integrator; the global `Ref`s are test switches and read-only settings), and kernels compiled inside concurrent trajectories without error.
@@ -7124,6 +7126,8 @@ Amended (2026-12-09, #173 PR 2): the 2D `eccentricity` is total on sums that no 
 
 Amended by D-413: the Hub flow, `pr-cpu-review.yml` and the `ci-notify.yml` alerts are removed. The rest stands.
 
+Amended by D-414 (proposed): the "Lock" item is retired. The rest stands.
+
 ## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-08; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
 
 Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`; the per-link reading (P-Z9) is a test reference only.
@@ -7867,3 +7871,18 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
   - Only GitHub's `schedule` (04:30 UTC) and `workflow_dispatch` start it (maintainer, 2026-12-24: "whatever is more idiomatic with julia CI"). GitHub starts scheduled runs hours late, so the start time varies.
   - A range that changes no package source, benchmark or `Project.toml` advances the last benchmarked commit without an A/B.
   - An unresolved range has one open issue. A later night with a new head or the other result comments on it, and so does a pass.
+
+## D-414 Standard Julia caching in CI: no dependency lock, one shared depot built for several CPUs (2026-12-24; #238; supersedes D-272; amends D-382 (Lock), D-411 (`lock_rename.sh`) and D-413 (the lock of the 1.12 lane))
+
+- **Status.** Proposed (maintainer rulings of 2026-12-24 on the direction: standard Julia caching, #238 on GitHub-hosted runners only, `docs.yml` stays on `rocm-pc` for now).
+- **No lock.** CI starts from no saved Manifest. Each job runs `Pkg.instantiate()` in a checkout without a Manifest: Pkg updates the registry and resolves the Project files. Removed: the `potts-lock-` cache entries, the `lock` job of `ci.yml`, the `seed-lock` job of `cache-warm.yml`, the `update_deps` inputs, the copies from `~/potts-ci/Manifest.toml`, `lock_rename.sh` and `manifest_diff.jl`.
+  - Reason: the lock had stopped working. The last entry that a green run saved is from 2026-12-10. After it, every run started from a hand-seeded entry of 2026-12-18.
+  - Cost: a new release of a dependency can break a green commit again, which is what D-272 prevented. The `[compat]` entries are the only bound. The CPU jobs and the GPU job upload the Manifest that they resolved, so two runs can be compared.
+- **One depot, saved only on `main`.** `cache-warm.yml` saves the Julia depot with `julia-actions/cache`. The other GitHub-hosted jobs restore it with `actions/cache/restore`, in `.github/actions/julia-depot`.
+  - Reason: `julia-actions/cache` v3.5.0 has no restore-only mode. A depot was 2.1 GB compressed, a pull request runs up to 23 jobs that need it, and GitHub keeps 10 GB of caches for the repository. Saves from pull requests would push out the depot of `main`.
+  - The action repeats the path list of `julia-actions/cache`, because GitHub matches an entry by its paths. `cache-warm.yml` pins the version, and its second job fails when it cannot restore the new depot.
+  - The 1.12 lane has no saved depot.
+- **`JULIA_CPU_TARGET` (#238).** Every GitHub-hosted workflow that tests the packages sets the target list of the official Julia binaries: `generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)`. The jobs on `rocm-pc` keep the native target.
+  - Reason: Julia rejects a compile cache that does not fit the CPU, and GitHub mixes AMD and Intel runners. In 14 docs jobs of pull requests (2026-12-23 to 2026-12-25), all with a restored depot, 9 rebuilt 515 to 554 packages in 1255 to 2006 s, and 5 rebuilt 2 to 13 packages in 401 to 726 s.
+  - Cost: each package compiles for four targets, also in a job that saves nothing. The pull request of this entry has the measured times.
+- **Open.** The docs build of `docs.yml` moves to `ubuntu-latest` in a later change, when the hosted docs job is fast enough with a restored depot.
