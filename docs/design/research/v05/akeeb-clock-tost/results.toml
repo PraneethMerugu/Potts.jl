@@ -1,0 +1,84 @@
+[band]
+hi = 618.9371947497542
+leader_front_is_outer = 200
+lo = 557.6128052502457
+mean = 588.275
+mean_seeds_1_4 = 582.25
+paper_578_inside = true
+sd = 17.521254142716735
+seeds = 200
+seeds_1_4_inside = true
+singles_150_300 = 200
+singles_max = 226.0
+singles_min = 174.0
+
+[continuity_d082_99x60.N]
+divisions_by_300 = 40.025
+no_division_by_200 = 59
+onset_mean = 199.025
+onset_sd = 21.24188920842158
+
+[continuity_d082_99x60.O]
+divisions_by_300 = 39.35
+no_division_by_200 = 58
+onset_mean = 198.375
+onset_sd = 20.500076859868212
+
+[control_pp045_divisions]
+delta = 6.0
+mean = -59.07355864811133
+n = 503
+pass = false
+sd = 24.795429083729424
+z = -48.00545308236003
+
+[means]
+C_clocked = 525.5387673956262
+C_divisions = 528.5765407554672
+N_clocked = 583.89662027833
+N_divisions = 587.0258449304175
+N_singles = 202.5944333996024
+O_clocked = 584.3697813121272
+O_divisions = 587.6500994035786
+O_singles = 203.47117296222663
+
+[pilot]
+delta_singles = 3.502338024036998
+n = 503
+n_divisions = 503
+n_singles = 205
+sd_d_divisions = 27.22403491261126
+sd_d_singles = 10.150123151962246
+seeds = 40
+sigma_singles = 9.465778443343238
+
+[provenance]
+alg = "SequentialCPM(; proposal = VonNeumann(1))"
+capacity = 4000
+commit = "cce940f718d8f6753a5654d95e3d6484240777a1"
+cpu = "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"
+design = "docs/design/research/v05/akeeb-defaults-design-2026-12-13.md §3.2-3.3"
+dirty_lib_src = false
+finished = "2026-12-24T18:30:19.051"
+host = "praneeth-NucBox-EVO-X2"
+julia = "1.13.4"
+lattice = [500, 300]
+started = "2026-12-24T18:26:11.907"
+threads = 12
+tmax = 700
+
+[tost_divisions]
+delta = 6.0
+mean = -0.6242544731610338
+n = 503
+pass = true
+sd = 24.734284482785302
+z = 4.874424446238599
+
+[tost_singles]
+delta = 3.502338024036998
+mean = -0.8767395626242545
+n = 503
+pass = true
+sd = 11.128223858316394
+z = 5.291593182903964

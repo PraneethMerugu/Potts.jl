@@ -1,6 +1,7 @@
 """
     AkeebInvasion(; name, lattice = (500, 300), λᵥ = 2.0, μ = 24.0, T = 10.0,
-        V_max = 20.0, clock_min = 75.0, clock_spread = 50.0, J = akeeb_contacts(2.0))
+        V_max = 20.0, clock_min = 75.0, clock_spread = 50.0, pp = 0.5,
+        J = akeeb_contacts(2.0))
 
 Build the Akeeb–Marcus–Jiang model of leader/follower collective invasion with
 proliferation, checked against the authors' CompuCell3D source.
@@ -15,16 +16,22 @@ proliferation, checked against the authors' CompuCell3D source.
   leader gains `−μ Δcue`: leaders climb the cue (CompuCell3D's default chemotaxis). The
   default `μ = 24` is the authors' reference sample (`(J_LF, λ, PP) = (2, 24, 0.5)`).
 - **Growth and division.** Every cell grows its target volume by its own `rate` per MCS
-  while the target is below `V_max`, whether or not it has a mitotic clock;
-  [`akeeb_state`](@ref) gives every follower `rate = 0.015` and every leader `rate = 0`, so
-  all followers grow and leaders do not. Only followers with a mitotic clock (`clock ≥ 0`)
-  divide: when larger than `V_max` and their clock exceeds
-  `clock_min + clock_spread · U(0, 1)`, with a fresh draw every MCS. The division plane is
-  random, the target volume is split, and clocks restart.
+  while the target is below `V_max`, whether or not it has a mitotic clock. By default
+  every follower has `rate = 0.015` and every leader `rate = 0`, so all followers grow and
+  leaders do not. Only followers with a mitotic clock (`clock ≥ 0`) divide: when larger
+  than `V_max` and their clock exceeds `clock_min + clock_spread · U(0, 1)`, with a fresh
+  draw every MCS. The division plane is random, the target volume is split, and clocks
+  restart.
+- **Initial clocks.** The default of `clock` gives each follower a mitotic clock with
+  probability `pp`, started uniformly in `0:74`; the others have `clock = -1`. It is drawn
+  once per cell when the state is built, from the problem's random stream
+  (`PottsProblem(…; seed)`), so the clocks are the same on every backend and differ
+  between seeds and ensemble trajectories ([Initial values](@ref manual-variables)).
 
 The lattice is periodic in `x` and closed in `y`, with Moore contacts and `VonNeumann(1)`
 copies. The cell variables are `V_target`, `clock` and `rate`, and the site variable is
-`cue`. Use [`akeeb_state`](@ref) for the published initial slab.
+`cue` (by default `position[2] − 1 = y − 1`). Use [`akeeb_state`](@ref) for the published
+initial slab.
 
 Faithful to the authors' CompuCell3D model in its mechanics. Where that code differs from
 the paper's text, this model follows the code:
@@ -49,6 +56,7 @@ the authors' metric code does.
 - `V_max = 20.0`: the volume above which a follower with a clock may divide, and the cap of
   target growth.
 - `clock_min = 75.0`, `clock_spread = 50.0`: the clock threshold of a division.
+- `pp = 0.5`: the probability that a follower starts with a mitotic clock (the paper's PP).
 - `J = akeeb_contacts(2.0)`: the contact energies over (medium, leader, follower).
 
 # Returns
@@ -79,6 +87,7 @@ See also [`akeeb_state`](@ref), [`akeeb_observables`](@ref), [`akeeb_phenotype`]
         V_max = 20.0
         clock_min = 75.0
         clock_spread = 50.0
+        pp = 0.5
         J[medium, medium] = 0.0
         J[medium, leader] = 2.0
         J[medium, follower] = 10.0
@@ -88,9 +97,10 @@ See also [`akeeb_state`](@ref), [`akeeb_observables`](@ref), [`akeeb_phenotype`]
     end
     @variables begin
         V_target(cell) = 10.0
-        clock(cell) = -1.0
-        rate(cell) = 0.0
-        cue(site) = 0.0
+        # a follower has a clock with probability pp, started uniformly in 0:74 (D-397)
+        clock(cell) = ifelse(kind == follower, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+        rate(cell) = ifelse(kind == follower, 0.015, 0.0)
+        cue(site) = position[2] - 1.0                   # y − 1
     end
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
     @neighborhoods proposal = VonNeumann(1)     # CC3D Potts NeighborOrder 1
@@ -229,31 +239,27 @@ function akeeb_layout(;
 end
 
 """
-    akeeb_state(; lattice = (500, 300), pp = 0.5, seed = 0x5cd2609, slab = 21,
-        seeding = :authors) -> Vector{Pair}
+    akeeb_state(; lattice = (500, 300), seed = 0x5cd2609, slab = 21, seeding = :authors)
+        -> Vector{Pair}
 
-Return the published initial state of [`AkeebInvasion`](@ref): the slab, the clocks, the
-growth rates and the cue.
+Return the published initial slab of [`AkeebInvasion`](@ref) as an operating point.
 
-- **Cells.** `σ` and `kinds` are `layout(akeeb_layout(; lattice, seed, slab, seeding),
-  lattice)` (see [`akeeb_layout`](@ref)): a follower slab of 3×3 tiles over `y ≤ slab`,
-  then one-site leaders inserted until leaders are a quarter of all cells, under the
-  authors' counting of missed draws (`seeding = :authors`) or with misses redrawn
-  (`:retry`).
-- **Clocks.** Each follower has a mitotic clock with probability `pp`, drawn uniformly
-  from `0:74`; the others have `clock = -1`. Followers have `rate = 0.015`, leaders 0.
-- **Cue.** `y − 1`.
+`σ` and `kinds` are `layout(akeeb_layout(; lattice, seed, slab, seeding), lattice)` (see
+[`akeeb_layout`](@ref)): a follower slab of 3×3 tiles over `y ≤ slab`, then one-site
+leaders inserted until leaders are a quarter of all cells, under the authors' counting of
+missed draws (`seeding = :authors`) or with misses redrawn (`:retry`). The leaders are
+drawn with `StableRNG(seed)` (inside `InsertUntil`), so the slab is the same on every Julia
+version.
 
-All draws use `StableRNG`, so the state is the same on every Julia version: the leaders
-use `StableRNG(seed)` (inside `InsertUntil`) and the clocks use
-`PottsDynamics.layer_rng(seed, :clock)`, a mixed sub-stream, so clocks at consecutive seeds are
-uncorrelated. The clocks are drawn one cell at a time in cell-number order (a leader draws
-nothing).
+The model's defaults give the rest of the published state: the mitotic clocks (drawn per
+follower with probability `pp`, a parameter of the model, from the problem's `seed`), the
+growth rates and the cue (D-397). Give `:pp => 0.3` in the operating point or in
+`remake(prob; p = [:pp => 0.3])` for another PP, and the same `seed` to the problem for the
+published pairing of slab and clocks.
 
 # Keywords
 - `lattice = (500, 300)`: the 2D lattice size. Its height must exceed `3cld(slab, 3)`.
-- `pp = 0.5`: the probability that a follower has a mitotic clock.
-- `seed = 0x5cd2609`: the seed of all draws.
+- `seed = 0x5cd2609`: the seed of the leader draws.
 - `slab = 21`: the slab height, in sites.
 - `seeding::Symbol = :authors`: `:authors` or `:retry`.
 
@@ -261,23 +267,22 @@ Throws an `ArgumentError` for another `seeding`, a lattice that is not 2D (throu
 [`akeeb_layout`](@ref)), or a lattice that is not taller than the slab.
 
 # Returns
-- `Vector{Pair}`: the operating point
-  `[ownership => σ, kind => kinds, :clock => clocks, :rate => rates, :cue => cue]`.
+- `Vector{Pair}`: the operating point `[ownership => σ, kind => kinds]`.
 
 # Examples
 ```julia
 using PottsModels, PottsDynamics
 prob = PottsProblem(AkeebInvasion(; name = :a), akeeb_state(; seed = 3), (0, 701);
-    capacity = 4000)
+    seed = 3, capacity = 4000)
 ```
 
 See also [`akeeb_layout`](@ref), [`AkeebInvasion`](@ref).
 """
 function akeeb_state(;
-        lattice = (500, 300), pp = 0.5, seed = 0x05cd2609, slab = 21,
+        lattice = (500, 300), seed = 0x05cd2609, slab = 21,
         seeding::Symbol = :authors
     )
-    X, Y = lattice
+    _, Y = lattice
     top = 3 * cld(slab, 3)                                   # the last tile row ends here
     Y > top ||
         throw(ArgumentError("akeeb_state: lattice height $Y must exceed the slab ($top \
@@ -285,18 +290,9 @@ function akeeb_state(;
     seeding in (:authors, :retry) ||
         throw(ArgumentError("akeeb_state: seeding must be :authors or :retry, got \
             :$seeding"))
-    l = akeeb_layout(; lattice, seed, slab, seeding)
     # the leader layer allows split followers: no warning
-    point = layout(l, lattice)
-    σ, kinds = point[1].second, point[2].second
-    rng = PottsDynamics.layer_rng(seed, :clock)
-    clocks = [
-        k === :leader || rand(rng) > pp ? -1.0 : Float64(rand(rng, 0:74))
-            for k in kinds
-    ]
-    rates = [k === :leader ? 0.0 : 0.015 for k in kinds]
-    cue = [Float64(y - 1) for x in 1:X, y in 1:Y]
-    return [ownership => σ, kind => kinds, :clock => clocks, :rate => rates, :cue => cue]
+    point = layout(akeeb_layout(; lattice, seed, slab, seeding), lattice)
+    return [ownership => point[1].second, kind => point[2].second]
 end
 
 """

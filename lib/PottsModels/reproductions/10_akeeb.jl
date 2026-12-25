@@ -57,14 +57,16 @@ nothing #hide
         V_max = 20.0                              # growth cap and division size
         clock_min = 75.0                          # division gate: clock > 75 + 50 U
         clock_spread = 50.0
+        pp = 0.5                                  # PP: P(a follower has a clock)
         # J_LF = 2; scan with akeeb_contacts
         J[kind, kind] = [0.0 2.0 10.0; 2.0 16.0 2.0; 10.0 2.0 5.0]
     end
     @variables begin
         V_target(cell) = 10.0
-        clock(cell) = -1.0                        # −1: the cell never divides
-        rate(cell) = 0.0                          # target growth per MCS (followers 0.015)
-        cue(site) = 0.0                           # c(x, y) = y − 1, set by akeeb_state
+        ## a follower has a clock (drawn from 0:74) with probability pp; −1: never divides
+        clock(cell) = ifelse(kind == follower, ifelse(rand() <= pp, rand(0:74), -1.0), -1.0)
+        rate(cell) = ifelse(kind == follower, 0.015, 0.0)  # target growth per MCS
+        cue(site) = position[2] - 1.0             # c(x, y) = y − 1 (coordinates from 1)
     end
     ## x periodic, y a closed wall; contacts over 8 neighbors, copies from the 4 nearest
     @lattice Lattice(lattice; boundary = (Periodic(), Closed()), neighborhood = Moore(1))
@@ -125,7 +127,8 @@ akeeb_observables(sol.u[end])
 
 # To scan, `remake` the problem with a contact table and a chemotaxis strength, for
 # example `remake(prob; p = [:J => akeeb_contacts(-2.0), :μ => 15.0])` for the bulk point
-# P4 (the paper's named bulk point, p.11), and set PP with `akeeb_state(; pp)`.
+# P4 (the paper's named bulk point, p.11), and set PP with the parameter `pp`
+# (`p = [:pp => 0.3]`). The clocks are drawn when the problem is built, from its `seed`.
 #
 # ## 3. Results
 #
@@ -562,7 +565,7 @@ Markdown.parse(join(dev_rows, "\n")) #hide
 # | contact term, 8 neighbors (`<NeighborOrder>2</NeighborOrder>`, X:59) | `contacts => J[kind, neighbor_kind]` on `Lattice((500, 300); boundary = (Periodic(), Closed()), neighborhood = Moore(1))` |
 # | volume term, λ_V = 2, target 10 (S:86–88) | `cells => λᵥ * (volume - V_target)^2` |
 # | chemotaxis: ΔH = −λ[c(target) − c(source)] when the copying or the replaced cell is a leader (CC3D 4.6.0 `ChemotaxisPlugin`, X:66–73) | `@drive copy => ifelse((kind[new] == leader) \|\| (kind[old] == leader), -μ * (cue[target] - cue[source]), 0.0)` |
-# | static cue c(x, y) = y (S:78–83; p.6) | the per-site variable `cue`, set to `y − 1` by `akeeb_state` (1-based) |
+# | static cue c(x, y) = y (S:78–83; p.6) | the per-site variable `cue`, the default `position[2] − 1` (coordinates from 1) |
 # | `Connectivity` penalty 10⁵ (X:29–31), which also keeps one-site cells alive | `@constraint connectivity(leader, follower)` and `@constraint no_extinction` |
 # | copies from the 4 nearest neighbors (`<NeighborOrder>1</NeighborOrder>`, X:17) | `@neighborhoods proposal = VonNeumann(1)` |
 # | Metropolis at T = 10, Eq. (2), p.4 | `@sweep Metropolis(; temperature = T)` |
@@ -598,7 +601,7 @@ parameters_md = """
 | f_grow | 0.015 | sites / MCS | follower target growth while < V_max | Table 1; S:20, S:111–115 | rate stated; cap and "all followers" code only |
 | V_max | $(par(:V_max)) | sites | growth cap and division size | p.6; S:113, S:143 | stated |
 | clock gate | > $(par(:clock_min)) + $(par(:clock_spread)) U, fresh U each MCS | MCS | division timer | S:143–146 (paper: U(25, 125), p.6) | code (D3) |
-| PP | 0.5 (default); scanned over 0…1 | — | P(follower has a clock), per follower | p.6, Table 1; S:131 | stated (paper: a fixed-size subset, D4) |
+| PP (`pp`) | $(par(:pp)) (default); scanned over 0…1 | — | P(follower has a clock), per follower | p.6, Table 1; S:131 | stated (paper: a fixed-size subset, D4) |
 | leaders | 25 % of the counted inventory | — | one-site leaders inserted into followers | p.5; S:64–75 | code (D1, MD-1) |
 | duration | 701 sweeps, measured as "MCS 700" | MCS | — | p.4, p.7; X:15 | stated; mapping from the data (spec 10 §5.3.2) |
 """
@@ -622,8 +625,9 @@ nothing #hide
 alg = SequentialCPM(; proposal = VonNeumann(1))
 function run_prob(point, seed; tmax = 701)
     return remake(
-        base; u0 = akeeb_state(; pp = point[3], seed),
-        p = [:μ => point[2], :J => akeeb_contacts(point[1])], seed, tspan = (0, tmax)
+        base; u0 = akeeb_state(; seed),
+        p = [:μ => point[2], :J => akeeb_contacts(point[1]), :pp => point[3]], seed,
+        tspan = (0, tmax)
     )
 end
 # warm-up (compilation)
@@ -809,8 +813,9 @@ Markdown.parse(
 # #### Ensembles
 #
 # Pre-registered seeds: run i at point Pk uses seed 10 000·k + i for both the start
-# (`akeeb_state(; pp, seed)`) and the Monte Carlo stream; the V-A0 runs use
-# 100 000 + i; run i at slice point j (J_LF-major order) uses 1 000 000 + 100·j + i.
+# (`akeeb_state(; seed)` and the clocks of the problem) and the Monte Carlo stream; the
+# V-A0 runs use 100 000 + i; run i at slice point j (J_LF-major order) uses
+# 1 000 000 + 100·j + i.
 # Every run is `SequentialCPM(; proposal = VonNeumann(1))`, saved at our MCS 1, 101,
 # 301, 501 and 701 (the authors' 0, 100, 300, 500 and 700).
 

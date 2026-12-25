@@ -70,7 +70,9 @@
 #   PottsDynamics.layer_rng(seed) / layer_rng(seed, stream)              (public, not exported)
 #       `StableRNG(UInt64(seed))` / `StableRNG(PottsDynamics._substream_seed(seed, stream))`
 #       (D-093's planned wrapper). PottsModels' `akeeb_state` draws its clocks from
-#       `PottsDynamics.layer_rng(seed, :clock)` with byte-identical output, and StableRNGs leaves
+#       `PottsDynamics.layer_rng(seed, :clock)` with byte-identical output (D-397: the clocks are
+#       now drawn by the engine's cell default of `AkeebInvasion`'s `clock`, from the
+#       problem's seed; `akeeb_state` returns the slab alone), and StableRNGs leaves
 #       PottsModels' [deps] and [compat] (it stays a PottsDynamics dependency); no PottsModels
 #       source names `StableRNG`. The files that called `PottsModels.StableRNG` import it
 #       from StableRNGs in the test environment under D-138 (`substream_seeds_tests.jl`,
@@ -483,13 +485,15 @@ end
         @test rand(PottsDynamics.layer_rng(1), 5) != rand(PottsDynamics.layer_rng(2), 5)
         @test_throws ArgumentError PottsDynamics.layer_rng(-1)
         @test_throws ArgumentError PottsDynamics.layer_rng(-1, :clock)
-        # akeeb_state's clock column is a draw from that seed's :clock stream: other seeds
-        # differ
+        # the built problem's clock column is a draw from that seed's stream (D-397): other
+        # seeds differ
         clocks = [
-            only(
-                p.second
-                    for p in akeeb_state(; lattice = (99, 60), seed, pp = 0.5)
-                    if isequal(p.first, :clock)
+            Array(
+                PottsProblem(
+                    AkeebInvasion(; name = :akeeb, lattice = (99, 60)),
+                    akeeb_state(; lattice = (99, 60), seed), (0, 1);
+                    seed, capacity = 1000
+                ).u0.cell.clock
             )
                 for seed in 1:2
         ]

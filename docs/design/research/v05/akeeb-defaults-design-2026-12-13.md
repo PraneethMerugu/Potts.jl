@@ -277,6 +277,10 @@ reading clocks, `pp`, rates or the cue. They keep working:
   - The reproduction page's SMOKE numbers in the docs build.
   - Akeeb's fingerprint: one more parameter and the new defaults, so old Akeeb
     checkpoints stop loading (none are stored).
+    **Correction (2026-12-24):** the fingerprint did not change. It hashes the generated
+    code, which is the same. A checkpoint of `main` at `2c560f599` (no `pp`) loads: its
+    state comes from the checkpoint and its parameters from the problem. Checkpoints from
+    before the `PottsDynamics` rename do not load, for another reason (D-411).
   - Akeeb's generated kernels: only the parameter object gains `pp` (to confirm with the
     code hash).
 - **Do not move:**

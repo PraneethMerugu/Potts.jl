@@ -21,15 +21,15 @@
 #     leaders under :authors, D-068), `counted` = the CC3D inventory (390 at 500 × 300,
 #     occasionally 391 or 392 under :authors). Bad `seeding` throws an ArgumentError.
 #
-#   akeeb_state(; lattice, pp, seed, slab, seeding)
-#       -> [ownership => σ, kind => kinds, :clock => …, :rate => …, :cue => …]
-#     Keys and order unchanged (papers_tests.jl reads `o[2].second`). `σ` and `kinds`
-#     are exactly `layout(akeeb_layout(; lattice, seed, slab, seeding), lattice)`.
-#     Clocks are drawn from `StableRNG(PottsDynamics._substream_seed(seed, :clock))`
-#     (`substream_seeds_tests.jl`, D-093), one cell at a time in id order: a leader draws
-#     nothing (clock −1); a follower draws u = rand(rng), and its clock is −1 if u > pp,
-#     else Float64(rand(rng, 0:74)). This is today's recipe with MersenneTwister replaced by
-#     StableRNG (D-075: StableRNG only), so the state is the same on every Julia version.
+#   akeeb_state(; lattice, seed, slab, seeding) -> [ownership => σ, kind => kinds]
+#     (D-397; papers_tests.jl reads `o[2].second`). `σ` and `kinds` are exactly
+#     `layout(akeeb_layout(; lattice, seed, slab, seeding), lattice)`, drawn with StableRNG
+#     (D-075), so the slab is the same on every Julia version. The clocks, rates and cue
+#     are `AkeebInvasion`'s defaults, set when the problem is built: `rate` 0.015 for a
+#     follower and 0 for a leader, `cue` y − 1, and `clock` −1 for a leader; a follower's
+#     clock is −1 if u₀ > pp, else Float64(floor(75 u₁)), where u_k is draw k of the
+#     default of `clock` for the cell, `draw(RNGKey(seed, replica, repeat), 0,
+#     cell_entity(id, 1), stream_id("Potts.init.clock"), k)` at the problem's key.
 #     `akeeb_state` logs no warning: several leaders inside one follower can cut it, which
 #     `overlay` warns about, but that is the published slab, not a user error.
 #
@@ -75,14 +75,18 @@ function oracle(X, slab, seed, misses)
         )
     )
 end
-# The clock recipe on the `:clock` sub-stream (D-093) over the kinds as returned (id order).
-function inventory_clocks(
-        kinds, pp, seed;
-        rng = StableRNG(PottsDynamics._substream_seed(seed, :clock))
-    )
+# The clock law of `AkeebInvasion`'s default (D-397) over the kinds as returned (id
+# order), at the problem's stream address
+function inventory_clocks(kinds, pp, seed; replica = 0, repeat = 0)
+    key = CorePotts.RNGKey(seed, replica, repeat)
+    s = CorePotts.stream_id("Potts.init.clock")
+    function u(c, k)
+        w = CorePotts.draw(key, 0, CorePotts.cell_entity(c, 1), s, k)[1]
+        return CorePotts.uniform(Float64, w)
+    end
     return [
-        k === :leader || rand(rng) > pp ? -1.0 : Float64(rand(rng, 0:74))
-            for k in kinds
+        k === :follower && u(c, 0) <= pp ? Float64(min(floor(Int, 75u(c, 1)), 74)) : -1.0
+            for (c, k) in enumerate(kinds)
     ]
 end
 # Equal partitions up to relabelling the followers, and identical leader ids and sites.
@@ -111,12 +115,15 @@ end
         @test PottsModels.akeeb_layout(; lattice = (99, 60), seed = 1) isa
             PottsDynamics.AbstractLayout
         o = akeeb_state(; lattice = (99, 60), seed = 1)
-        @test length(o) == 5 && isequal(first(o[1]), ownership) &&
+        @test length(o) == 2 && isequal(first(o[1]), ownership) &&
             isequal(first(o[2]), kind)
-        @test [first(p) for p in o[3:5]] == [:clock, :rate, :cue]
         @test o[1].second isa Matrix{Int32} && o[2].second isa Vector{Symbol}
-        @test o[3].second isa Vector{Float64} && o[4].second isa Vector{Float64} &&
-            o[5].second isa Matrix{Float64}
+        # the clocks, rates and cue are the model's defaults (D-397)
+        u = PottsProblem(
+            AkeebInvasion(; name = :akeeb, lattice = (99, 60)), o, (0, 1); seed = 1
+        ).u0
+        @test u.cell.clock isa Vector{Float64} && u.cell.rate isa Vector{Float64} &&
+            u.site.cue isa Matrix{Float64}
         doc = string(@doc akeeb_state)
         @test occursin("StableRNG", doc) && !occursin("MersenneTwister", doc)
         @test_throws ArgumentError akeeb_state(; seeding = :other)
@@ -232,20 +239,24 @@ end
                 ((500, 300), 0x05cd2609, 0.5), ((99, 60), 2, 0.5),
                 ((99, 60), 4, 0.9), ((99, 60), 4, 0.0),
             )
-            a = quiet(() -> akeeb_state(; lattice = lat, seed, pp))
-            b = quiet(() -> akeeb_state(; lattice = lat, seed, pp))
-            @test all(i -> isequal(a[i], b[i]), 1:5)
+            a = quiet(() -> akeeb_state(; lattice = lat, seed))
+            b = quiet(() -> akeeb_state(; lattice = lat, seed))
+            @test all(i -> isequal(a[i], b[i]), 1:2)
             ks = inventory_get(a, kind)
-            clocks = inventory_get(a, :clock)
-            # the clock stream is the `:clock` sub-stream (D-093) in id order
+            n = length(ks)
+            # the clocks, rates and cue are the defaults of the built problem (D-397)
+            sys = AkeebInvasion(; name = :akeeb, lattice = lat)
+            u0(op) = PottsProblem(sys, [op; :pp => pp], (0, 1); seed).u0
+            u = u0(a)
+            clocks = Array(u.cell.clock)[1:n]
+            @test Array(u0(b).cell.clock)[1:n] == clocks
+            # the clock law at the problem's key, in id order
             @test clocks == inventory_clocks(ks, pp, seed)
-            # negative control: the oracle depends on the stream (another StableRNG seed
-            # differs)
+            # negative control: the oracle depends on the key (another seed differs)
             pp > 0 && @test inventory_clocks(ks, pp, seed) !=
-                inventory_clocks(ks, pp, seed; rng = StableRNG(seed + 2))
-            @test inventory_get(a, :rate) == [k === :leader ? 0.0 : 0.015 for k in ks]
-            @test inventory_get(a, :cue) ==
-                [Float64(y - 1) for x in 1:lat[1], y in 1:lat[2]]
+                inventory_clocks(ks, pp, seed + 2)
+            @test Array(u.cell.rate)[1:n] == [k === :leader ? 0.0 : 0.015 for k in ks]
+            @test Array(u.site.cue) == [Float64(y - 1) for x in 1:lat[1], y in 1:lat[2]]
             pp == 0 && @test all(==(-1.0), clocks)
         end
         # distinct seeds give distinct slabs

@@ -264,17 +264,17 @@ end
                 μ = 24.0, jlf = 2.0, pp = 0.5, nmcs = 150,
                 seeds = 1:4, W = 99, H = 90, capacity = 1000
             )
-            o0 = akeeb_state(; lattice = (W, H), pp, seed = 1)
+            o0 = akeeb_state(; lattice = (W, H), seed = 1)
             base = PottsProblem(
                 AkeebInvasion(; name = :a, lattice = (W, H)),
-                [o0; :μ => μ; :J => akeeb_contacts(jlf)], (0, nmcs); capacity
+                [o0; :μ => μ; :pp => pp; :J => akeeb_contacts(jlf)], (0, nmcs); capacity
             )
             ens = EnsembleProblem(
                 base;
                 prob_func = (q, ctx) -> begin
                     seed_i = seeds[ctx.sim_id]
                     return remake(
-                        q; u0 = akeeb_state(; lattice = (W, H), pp, seed = seed_i),
+                        q; u0 = akeeb_state(; lattice = (W, H), seed = seed_i),
                         seed = seed_i
                     )
                 end,
@@ -311,13 +311,15 @@ end
         # (D-071)
         @test mean(m -> m.singles, weak) > mean(m -> m.singles, mid) > 0
         # the published sample (500x300, J_LF = 2, mu = 24, 700 MCS): 578 divisions in the
-        # paper. Ensemble (D-068, seeds 1:40): mean 585.0, between-seed SD sigma = 16.4.
-        # With n = 4 seeds (SE = 8.2) and z_crit = 3.5 (two-sided alpha = 4.65e-4, keeping
-        # family-wise alpha <= 1e-3), the band [556.3, 613.7] holds the paper's 578 and
-        # gives power >= 0.9 against a shift delta >= (3.5 + 1.2816) * 8.2 = 39.2 divisions.
+        # paper. Ensemble (D-397, seeds 1:200, clocks from the model's default): mean 588.3,
+        # between-seed SD sigma = 17.5 (docs/design/research/v05/akeeb-clock-tost; before,
+        # D-068's 585.0 and 16.4). With n = 4 seeds (SE = 8.75) and z_crit = 3.5 (two-sided
+        # alpha = 4.65e-4, keeping family-wise alpha <= 1e-3), the band [557.7, 618.9] holds
+        # the paper's 578 and gives power >= 0.9 against a shift
+        # delta >= (3.5 + 1.2816) * 8.75 = 41.8 divisions.
         n_full = 4
-        se_div = 16.4 / sqrt(n_full)
-        band = (585.0 - 3.5 * se_div, 585.0 + 3.5 * se_div)
+        se_div = 17.5 / sqrt(n_full)
+        band = (588.3 - 3.5 * se_div, 588.3 + 3.5 * se_div)
         @test band[1] <= 578 <= band[2]
         full_runs = sim_batch(;
             μ = 24.0, W = 500, H = 300, nmcs = 700, capacity = 4000, seeds = 1:n_full

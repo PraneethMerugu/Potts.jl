@@ -22,7 +22,8 @@ function problem(pt, seed)
     p = POINTS[pt]
     return PottsProblem(
         AkeebInvasion(; name = :akeeb, J = akeeb_contacts(p[1]), μ = p[2]),
-        akeeb_state(; pp = p[3], seed = 0x05cd2609 + seed), (0, 701); capacity = 4000, seed
+        [akeeb_state(; seed = 0x05cd2609 + seed); :pp => p[3]], (0, 701); capacity = 4000,
+        seed
     )
 end
 function run_one(pt, alg, gpu, seed)
@@ -59,7 +60,7 @@ for pt in PTS, (a, (name, alg, gpu)) in enumerate(ARMS)
         prob_func = (q, ctx) -> begin
             s = seed(ctx.sim_id)
             return remake(
-                q; u0 = akeeb_state(; pp = POINTS[pt][3], seed = 0x05cd2609 + s), seed = s
+                q; u0 = akeeb_state(; seed = 0x05cd2609 + s), seed = s
             )
         end,
         output_func

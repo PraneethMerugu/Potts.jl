@@ -984,7 +984,9 @@ end
         end
         # after each MCS: running clocks tick, target volumes grow by `rate` below V_max; no
         # clock can pass clock_min within 10 MCS from ≤ 64, so nothing divides yet
-        c0, r0 = op[3].second, op[4].second
+        ncell = length(op[2].second)                   # the live cells; empty slots do not tick
+        c0 = Array(prob.u0.cell.clock)[1:ncell]
+        r0 = Array(prob.u0.cell.rate)[1:ncell]
         early = findall(c -> c <= 64, c0)
         u = solve(prob, SequentialCPM(; proposal = VonNeumann(1))).u[end]
         @test all(c -> u.cell.clock[c] == (c0[c] >= 0 ? c0[c] + 10 : c0[c]), early)
@@ -992,15 +994,15 @@ end
         # mechanism: leaders climb the cue and lead the invasion; without the cue they stay
         # in the slab. Proliferation needs mitotic clocks (pp = 0: no division).
         function invade(μ; pp = 0.5, nmcs = 200)
-            o0 = akeeb_state(; lattice = (99, 60), pp, seed = 1)
+            o0 = akeeb_state(; lattice = (99, 60), seed = 1)
             base = PottsProblem(
-                AkeebInvasion(; name = :a, lattice = (99, 60)), [o0; :μ => μ], (0, nmcs);
-                capacity = 1000
+                AkeebInvasion(; name = :a, lattice = (99, 60)),
+                [o0; :μ => μ; :pp => pp], (0, nmcs); capacity = 1000
             )
             ens = EnsembleProblem(
                 base;
                 prob_func = (q, ctx) -> remake(
-                    q; u0 = akeeb_state(; lattice = (99, 60), pp, seed = ctx.sim_id),
+                    q; u0 = akeeb_state(; lattice = (99, 60), seed = ctx.sim_id),
                     seed = ctx.sim_id
                 ),
                 output_func = (sol, ctx) -> begin
@@ -1024,14 +1026,14 @@ end
         # non-convex follower into pieces, as in CC3D
         nop_base = PottsProblem(
             AkeebInvasion(; name = :a, lattice = (99, 60)),
-            akeeb_state(; lattice = (99, 60), seed = 1, pp = 0.0), (0, 200);
+            [akeeb_state(; lattice = (99, 60), seed = 1); :pp => 0.0], (0, 200);
             capacity = 1000
         )
         nop_ens = solve(
             EnsembleProblem(
                 nop_base;
                 prob_func = (q, ctx) -> remake(
-                    q; u0 = akeeb_state(; lattice = (99, 60), seed = ctx.sim_id, pp = 0.0),
+                    q; u0 = akeeb_state(; lattice = (99, 60), seed = ctx.sim_id),
                     seed = ctx.sim_id
                 )
             ),
