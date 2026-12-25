@@ -21,6 +21,7 @@ maintained. `DECISIONS.md` and the merged PRs hold the rulings that followed.
 | `ensemble-hw-queue-cap-2026-12-22.md` | `GPU_MAX_HW_QUEUES` and the cap of 8 trajectories | D-407, #329 |
 | `ttfx-probe-2026-12-23.md` | Compile and load times before #334 | #266, #334 |
 | `coming-from-audit.md` | Source lines for every grade in `docs/src/coming_from.md`, at pinned revisions | #255, #358 |
+| `walkthrough-2-2026-12-25.md` | Friction log of the second walkthrough, the v0.5 release gate, at `a73a35cc4` | D-393, #256, #374 |
 
 ## Issue drafts
 
