@@ -1,0 +1,53 @@
+# TagBot: after a version is merged into the General registry, creates its git tag and its
+# GitHub release. Each of the five packages has one step. The root package gets `v0.5.0`. A
+# package in a subdirectory gets a prefixed tag, such as `CorePotts-v0.3.0`. A step whose
+# package is not registered yet does nothing.
+#
+# Two limits of GITHUB_TOKEN:
+# - It cannot tag a commit that changes a file in `.github/workflows/`. Register a commit that
+#   changes none.
+# - A tag that it pushes starts no workflow. Add a deploy key as the secret DOCUMENTER_KEY, or
+#   dispatch `docs.yml` on the tag `v*` by hand.
+#
+# TagBot asks for the default permissions: do not add a `permissions` block.
+name: TagBot
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+jobs:
+  TagBot:
+    if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag LatticeFields
+        uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
+          subdir: lib/LatticeFields
+      - name: Tag CorePotts
+        uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
+          subdir: lib/CorePotts
+      - name: Tag LatticePDE
+        uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
+          subdir: lib/LatticePDE
+      - name: Tag PottsDynamics
+        uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
+      - name: Tag PottsModels
+        uses: JuliaRegistries/TagBot@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          ssh: ${{ secrets.DOCUMENTER_KEY }}
+          subdir: lib/PottsModels

@@ -1,6 +1,6 @@
 name = "CorePotts"
 uuid = "047998c1-3edd-4edf-b561-cee99549c5a6"
-version = "0.3.0-DEV"
+version = "0.3.0"
 authors = ["Praneeth Merugu <merugufam@gmail.com>"]
 
 [deps]
