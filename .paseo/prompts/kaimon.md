@@ -1,6 +1,6 @@
 # Julia test runs on `rocm-pc`: Kaimon and the gate
 
-The one rule for test runs on the PC. `implementer.md` and the triggers point here.
+The one rule for test runs on the PC. `AGENTS.md` and `CLAUDE.md` point here.
 `test/README.md` describes the runner, the profiles and the gate in full.
 
 - **Register** the worktree: `~/potts-queue/kaimon-register.sh add "$(pwd)"`, and `remove`
@@ -18,8 +18,8 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   ROCm: `project_path=<wt>/lib/<Pkg>, profile="gpu", pattern="<regex>"` or
   `project_path=<wt>, profile="GPU", pattern="<regex>"`. A `pattern="group=..."` throws.
 - **One `check_tests` per run**, after the reported `~eta`; do Runic, `ExplicitImports` and
-  docs meanwhile. A Kaimon job notice does not replace it: notices do not reach Paseo and
-  Hub agents.
+  docs meanwhile. A Kaimon job notice does not replace it: notices do not reach Paseo
+  agents.
 - **Heavy suites** (`All`, `GPU` and `PottsModels` at the root; `All` and `core` of
   `lib/PottsModels`) run under Kaimon only with a pattern. A whole heavy suite, or more than
   one suite, runs only as the gate.
@@ -33,8 +33,8 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   `summary.txt` is written. The A/B, CI and lock waits count against the 2 h. A gate waits
   for A/B windows and CI and holds `gate.lock` exclusively; Kaimon test runs share the lock,
   so the two never overlap. Kaimon `run_tests(project_path=<wt>, profile="Gate",
-  pattern="<lanes>")` runs the same gate, but its end does not wake an idle agent, so Hub
-  runs use `gate.sh`.
+  pattern="<lanes>")` runs the same gate, but its end does not wake an idle agent, so agents
+  use `gate.sh`.
 - **A gate that can pass 2 h** (`GPU` in the lanes: its two lanes took 40 and 48 min,
   and the whole gate 50 min, on 2026-12-04 (`D-375`); or an A/B window or CI run in
   progress) runs as a pueue `suites` task: `pueue add -p -g suites --
@@ -47,10 +47,10 @@ The one rule for test runs on the PC. `implementer.md` and the triggers point he
   change affects, run on PRs on GitHub-hosted runners; post-merge on `main`, `ci-cpu.yml`
   runs every CPU suite on GitHub (for a push that a test can see) and `ci.yml` the ROCm
   `GPU` group on this PC):
-  Under Hub triggers (`D-374`, 1h token cap), no trigger runs CPU `gate.sh` lanes: the review
-  starts when the PR's "CPU tests" check ends (`pr-cpu-review.yml` adds `needs-review`) and
-  reads it, and `github-pr-gate-gpu.yml` runs package/targeted ROCm suites. A local CPU gate is optional; for local/manual gates,
-  when `src/` or `lib/*/src/` changes run `Libs|PottsDynamics`, add `PottsModels` when `src/` or
-  `lib/PottsModels` changes, and add `GPU` when device or kernel code changes.
+  the review reads the PR's "CPU tests" check, so a local CPU gate is optional. No workflow
+  runs ROCm on a PR: when device or kernel code changes, run the targeted ROCm profiles of
+  the touched packages here before the merge. For local gates, when `src/` or `lib/*/src/`
+  changes run `Libs|PottsDynamics`, add `PottsModels` when `src/` or `lib/PottsModels`
+  changes, and add `GPU` when device or kernel code changes.
 - Direct Julia runs go through `~/potts-queue/julia-scoped.sh` inside `timeout -s KILL
   <secs>`. Never use `kill`, `pkill`, `pgrep -f` or `pkill -f`.

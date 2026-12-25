@@ -1,7 +1,8 @@
-# The PottsDynamics suite under --check-bounds=yes, weekly on the self-hosted runner. It takes
-# about 26 minutes, too long for every push; CorePotts and LatticeFields run under the flag in
-# the push CI. Scheduled workflows fire from the default branch (`main`). Run it by hand
-# with workflow_dispatch.
+# The PottsDynamics suite under --check-bounds=yes, weekly on GitHub-hosted runners, in 8 file
+# shards. It is too long for every push; CorePotts and LatticeFields run under the flag in
+# pr-tests.yml and ci-cpu.yml. The depot of `main` has no check-bounds caches of this test
+# environment, so each job builds them. Scheduled workflows fire from the default branch
+# (`main`). Run it by hand with workflow_dispatch.
 name: Check bounds (PottsDynamics, weekly)
 
 on:
@@ -18,27 +19,37 @@ permissions:
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
-  PIN: taskset -c 0-11,16-27
 
 jobs:
   potts-check-bounds:
-    name: PottsDynamics under --check-bounds=yes
-    runs-on: [self-hosted, Linux, X64, rocm]
+    name: PottsDynamics check-bounds ${{ matrix.k }}/8
+    runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
+      - id: depot
+        name: Restore the lock and the main depot, resolve and instantiate
+        uses: ./.github/actions/julia-depot
+      - name: Precompile test under --check-bounds=yes
+        run: julia --startup-file=no --check-bounds=yes .github/ci/precompile.jl test
+      - name: Test
+        env:
+          OUT: ${{ runner.temp }}/out
+          NAME: PottsDynamics check-bounds ${{ matrix.k }}/8
+          GROUP_NAME: PottsDynamics
+          BOUNDS: 'yes'
+          SHARD: ${{ matrix.k }}/8
+          WORKERS: '2'
+          DEPOT_KEY: ${{ steps.depot.outputs.depot-matched-key }}
+        run: bash .github/ci/cpu_job.sh
+      - name: Upload the log, pass log and result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
         with:
-          ref: main
-      - name: Julia on PATH
-        run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
-      - name: Resolve, instantiate and precompile from the last green CI Manifest
-        run: |
-          LOCK="$HOME/potts-ci/Manifest.toml"
-          if [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
-          bash .github/ci/lock_rename.sh Manifest.toml
-          $PIN julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
-          $PIN julia --check-bounds=yes --project=test -e 'using Pkg; Pkg.precompile()'
-      - name: PottsDynamics under --check-bounds=yes
-        # 1557 s with 4 workers on the PC (13 835 passes, 6 broken); the flag reaches the
-        # group's process and its workers
-        run: GROUP=PottsDynamics POTTS_CHECK_BOUNDS_LANE=true $PIN julia --check-bounds=yes --project=test test/runtests.jl
+          name: check-bounds-${{ matrix.k }}-of-8
+          path: ${{ runner.temp }}/out/
+          retention-days: 14

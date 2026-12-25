@@ -62,9 +62,9 @@ jobs:
               continue
             fi
 
-            blocking=$(echo "$labels" | jq -r '[.[] | select(. == "needs-human" or . == "manual-merge" or . == "blocked" or . == "needs-gate" or . == "needs-gpu-gate" or . == "needs-review" or . == "bench:ab" or . == "bench:ab-rocm")] | length')
+            blocking=$(echo "$labels" | jq -r '[.[] | select(. == "needs-human" or . == "manual-merge" or . == "blocked")] | length')
             if [ "$blocking" != "0" ]; then
-              echo "PR #$num has blocking/pending labels; skipping."
+              echo "PR #$num has a blocking label; skipping."
               continue
             fi
 

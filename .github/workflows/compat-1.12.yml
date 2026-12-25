@@ -1,6 +1,12 @@
-# Scoped Julia 1.12 compatibility lane on the self-hosted runner (H6).
+# The PottsDynamics and PottsModels suites on Julia 1.12, on GitHub-hosted runners.
 # Runs only on manual dispatch and a weekly schedule, never on push (the compat floor in
 # Project.toml is julia = "1.12", so 1.10 LTS is out of range; see DECISIONS.md).
+#
+# The jobs are the PottsDynamics and PottsModels rows of .github/ci/affected.jl. They start
+# from the dependency lock of `main` (.github/actions/julia-depot), which Julia 1.13
+# resolved: on 1.12 `Pkg.resolve` changes only the standard libraries and their JLLs. The
+# depot that cache-warm.yml saves is for Julia 1.13, so each job downloads and precompiles
+# the packages itself. The jobs save nothing.
 name: Compat (Julia 1.12)
 
 on:
@@ -9,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       update_deps:
-        description: Resolve dependencies afresh, not from the last green 1.12 Manifest
+        description: Resolve the dependencies afresh, not from the lock
         type: boolean
         default: false
 
@@ -22,67 +28,48 @@ permissions:
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
-  PIN: taskset -c 0-11,16-27
 
 jobs:
-  compat-1-12:
-    name: PottsDynamics and PottsModels on Julia 1.12
-    runs-on: [self-hosted, Linux, X64, rocm]
-    timeout-minutes: 240
+  test:
+    name: ${{ matrix.group }} ${{ matrix.shard }} (Julia 1.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [PottsDynamics]
+        shard: ['1/5', '2/5', '3/5', '4/5', '5/5']
+        envdir: [test]
+        workers: ['2']
+        include:
+          - {group: PottsModels, shard: '1/4', envdir: lib/PottsModels/test, threads: '4'}
+          - {group: PottsModels, shard: '2/4', envdir: lib/PottsModels/test, threads: '4'}
+          - {group: PottsModels, shard: '3/4', envdir: lib/PottsModels/test, threads: '4'}
+          - {group: PottsModels, shard: '4/4', envdir: lib/PottsModels/test, threads: '4'}
     steps:
       - uses: actions/checkout@v7
-      - name: Julia on PATH
-        run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
-      - name: Select Julia 1.12 toolchain
-        run: |
-          if julia +1.12 --version >/dev/null 2>&1; then
-            echo "JULIA_112_FLAG=+1.12" >> "$GITHUB_ENV"
-          else
-            julia +1.12.6 --version
-            echo "JULIA_112_FLAG=+1.12.6" >> "$GITHUB_ENV"
-          fi
-      - name: Resolve, instantiate and precompile workspace for Julia 1.12
+      - id: depot
+        name: Restore the lock, resolve and instantiate on Julia 1.12
+        uses: ./.github/actions/julia-depot
+        with:
+          julia-version: '1.12'
+          update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
+      - name: Precompile ${{ matrix.envdir }}
+        run: julia --startup-file=no .github/ci/precompile.jl "${{ matrix.envdir }}"
+      - name: Test
         env:
-          UPDATE_DEPS: ${{ inputs.update_deps }}
-        run: |
-          julia "$JULIA_112_FLAG" --version
-          LOCK="$HOME/potts-ci/Manifest-1.12.toml"
-          if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
-          bash .github/ci/lock_rename.sh Manifest.toml
-          $PIN julia "$JULIA_112_FLAG" --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate(); Pkg.precompile()'
-          if [ -f "$LOCK" ]; then
-            echo "Dependency changes against the last green 1.12 run:"
-            julia "$JULIA_112_FLAG" .github/ci/manifest_diff.jl "$LOCK" Manifest.toml
-          fi
-          for p in test lib/PottsModels/test; do
-            $PIN julia "$JULIA_112_FLAG" --project=$p -e 'using Pkg; Pkg.precompile()'
-          done
-      - name: PottsDynamics suite on Julia 1.12
-        run: GROUP=PottsDynamics $PIN julia "$JULIA_112_FLAG" --project=test test/runtests.jl
-      - name: PottsModels suite on Julia 1.12 (3 shards)
-        env:
-          LOGS: ${{ runner.temp }}/potts-1.12-logs
-        run: |
-          set -u
-          rm -rf "$LOGS"; mkdir -p "$LOGS"
-          for k in 1 2 3; do
-            cpus=$(( 2 * (k - 1) ))-$(( 2 * k - 1 )),$(( 2 * (k - 1) + 16 ))-$(( 2 * k + 15 ))
-            (
-              start=$(date +%s)
-              taskset -c "$cpus" env POTTS_TEST_SHARD="$k/3" GROUP=PottsModels \
-                julia "$JULIA_112_FLAG" -t 4 --project=test test/runtests.jl > "$LOGS/shard-$k.log" 2>&1
-              echo "$? $(( $(date +%s) - start ))" > "$LOGS/shard-$k.exit"
-            ) &
-          done
-          wait
-          failed=0
-          for k in 1 2 3; do
-            read -r code secs < "$LOGS/shard-$k.exit" || { code=99; secs=0; }
-            echo "::group::PottsModels-$k-of-3 (Julia 1.12) - exit $code, $(( secs / 60 )) min $(( secs % 60 )) s"
-            cat "$LOGS/shard-$k.log"
-            echo "::endgroup::"
-            [ "$code" = 0 ] || { failed=1; echo "::error::PottsModels-$k-of-3 failed (exit $code)"; }
-          done
-          exit $failed
-      - name: Keep this Manifest as the Julia 1.12 dependency lock
-        run: mkdir -p "$HOME/potts-ci" && cp Manifest.toml "$HOME/potts-ci/Manifest-1.12.toml"
+          OUT: ${{ runner.temp }}/out
+          NAME: ${{ matrix.group }} ${{ matrix.shard }} (Julia 1.12)
+          GROUP_NAME: ${{ matrix.group }}
+          SHARD: ${{ matrix.shard }}
+          WORKERS: ${{ matrix.workers }}
+          THREADS: ${{ matrix.threads }}
+          DEPOT_KEY: ${{ steps.depot.outputs.depot-matched-key }}
+        run: bash .github/ci/cpu_job.sh
+      - name: Upload the log, pass log and result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: compat-1.12-${{ matrix.group }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 14

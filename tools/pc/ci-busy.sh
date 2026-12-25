@@ -5,7 +5,8 @@
 # between two jobs of one run, when no Runner.Worker exists for a minute. A run whose
 # self-hosted jobs are done does not count: ci.yml's `lock` job waits up to 2 h for CI (CPU)
 # on ubuntu-latest after the GPU group, with the PC free. Cloud workflows (CI (CPU), PR CPU
-# Tests, PR Fast Checks, Code stats, Dependabot Updates) never use this PC.
+# Tests, PR Fast Checks, Code stats, Compat (Julia 1.12), Check bounds, CompatHelper,
+# Dependabot Updates) never use this PC.
 #
 # Three REST calls per check, whatever the number of workflows: the runs that are
 # `in_progress`, the runs that are `queued` (100 each, so older runs of busy cloud
@@ -17,7 +18,7 @@
 # run of its concurrency group, which the first call counts. If gh fails (no network, no
 # auth, rate limit), it says so on stderr and only the Runner.Worker check counts.
 CI_REPO=${POTTS_CI_REPO:-PraneethMerugu/PottsDynamics.jl}
-CI_PC_WORKFLOWS=${POTTS_CI_PC_WORKFLOWS:-"ci.yml docs.yml determinism-nightly.yml compat-1.12.yml check-bounds-weekly.yml cache-warm.yml compathelper.yml main-sync.yml"}
+CI_PC_WORKFLOWS=${POTTS_CI_PC_WORKFLOWS:-"ci.yml docs.yml determinism-nightly.yml nightly-bench.yml cache-warm.yml main-sync.yml"}
 ci_busy() {
     pgrep -x Runner.Worker > /dev/null && return 0
     local wf list q out ids id n err

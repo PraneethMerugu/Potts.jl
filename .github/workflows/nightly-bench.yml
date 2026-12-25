@@ -1,0 +1,81 @@
+# The nightly paired A/B of `main` on rocm-pc (D-390): the last benchmarked commit
+# (~/potts-ci/last-benchmarked-main.txt) against the head, on every gate case, on the CPU and,
+# when package source changed, on ROCm; then benchmark/graner.jl. tools/pc/nightly-bench.sh
+# has the steps, the results and the reason that the A/B runs inside this job and not as a
+# pueue task.
+#
+# A pass advances the last benchmarked commit. A disturbed run or a busy machine leaves it, so
+# the next night times the range again. A regression or an unreadable result leaves it too and
+# files an issue, one per unresolved range.
+#
+# The cron is 03:00 EST (04:00 EDT). GitHub starts scheduled runs late: the runs of
+# determinism-nightly.yml (04:00 UTC) started 5.5 to 7.5 h late on 2026-12-17 to 2026-12-24.
+# The job holds the runner and the pueue lanes, so CI, gates and Kaimon test runs wait for it.
+# tools/pc/ci-busy.sh lists this file by name.
+name: Nightly Bench
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: "0"
+
+jobs:
+  bench:
+    name: Paired A/B of main since the last benchmarked commit
+    runs-on: [self-hosted, Linux, X64, rocm]
+    timeout-minutes: 480
+    env:
+      NIGHTLY_OUT: ${{ github.workspace }}/.nightly-bench
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Julia on PATH
+        run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
+      - id: bench
+        name: Time the range
+        run: |
+          unset HSA_OVERRIDE_GFX_VERSION
+          bash tools/pc/nightly-bench.sh run
+      - name: Release the pueue lanes
+        # `run` releases them itself; this covers a run that was cancelled or killed
+        if: always()
+        run: bash tools/pc/nightly-bench.sh release
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: cat "$NIGHTLY_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-bench
+          path: ${{ env.NIGHTLY_OUT }}/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: File an issue
+        if: steps.bench.outputs.result == 'regression' || steps.bench.outputs.result == 'unreadable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.bench.outputs.result }}
+          BASE: ${{ steps.bench.outputs.base }}
+          HEAD: ${{ steps.bench.outputs.head }}
+        run: bash tools/pc/nightly-bench.sh issue
+      - name: Fail when a step of the benchmark failed
+        if: steps.bench.outputs.failed == 'true'
+        run: |
+          echo "::error::The nightly benchmark had an error (see the summary and the logs)"
+          exit 1

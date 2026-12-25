@@ -25,6 +25,8 @@ $P add -g heavy-models -l sweep1 -- ~/potts-queue/heavy-model.sh "$PWD" 7200 - "
 - **The gate lock:** a run never waits while it holds `gate.lock` (`wait_and_lock` in `potts-wait.sh`). When an A/B, CI or a `suites` task starts while it waits for the lock, it releases the lock and waits again. A wait under the lock can deadlock: a queued `gate.sh` is a running `suites` task that waits for the lock. Linux `flock` does not favor a waiting writer, so a gate that waits for the exclusive lock can wait for as long as shared Kaimon runs keep overlapping. Stop starting Kaimon runs to let it start.
 - **Holding lanes by hand:** `pueue pause --group suites --wait && pueue pause --group heavy-models --wait`, touch `~/potts-ci/lane-s.hold`, and remove it + `pueue start --group suites && pueue start --group heavy-models` when done.
 
+- **The nightly A/B:** `nightly-bench.sh` runs only inside its CI job (`.github/workflows/nightly-bench.yml`). It pauses the three lanes and creates `lane-s.hold` for the time of the job, runs `ab.sh` directly, and releases them at the end. It gives up when the machine is not idle after an hour, or when the hold file is there already.
+
 ## Setup
 
 `setup.sh` configures `~/.config/pueue/pueue.yml`, enables `pueued.service`, and creates `suites`, `ab`, and `heavy-models` with parallelism 1.

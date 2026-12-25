@@ -5,8 +5,8 @@
 # one table of CPU jobs, and its path rules); each selected job runs one shard of one group
 # without coverage, and LatticeFields and CorePotts also run under --check-bounds=yes when
 # selected (plan §7.3). The "CPU tests" job is the one check that the rest of the flow reads:
-# pr-auto-merge.yml requires it, and the Hub review trigger waits for it on the PR's HEAD. It
-# succeeds when every selected job succeeded, or when the change selected none.
+# pr-auto-merge.yml requires it, and a review reads it on the PR's HEAD. It succeeds when
+# every selected job succeeded, or when the change selected none.
 #
 # The workflow has no `paths-ignore`, so "CPU tests" exists on every PR. The jobs restore
 # the lock and the depot that cache-warm.yml saves on `main` and save nothing (plan §7.4).

@@ -1,21 +1,26 @@
-name: Sync Hub & Queue on Main
+# Copies the queue scripts of `main` (tools/pc) to ~/potts-queue on rocm-pc, after a
+# fast-forward of the primary checkout there. It does nothing when that checkout is not a
+# clean `main`.
+name: Queue Sync on Main
 
 on:
   push:
     branches: [main]
     paths:
-      - '.paseo/triggers/**'
       - 'tools/pc/**'
 
 concurrency:
   group: main-host-sync
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   sync:
     runs-on: [self-hosted, Linux, X64, rocm]
     steps:
-      - name: Fast-forward primary checkout & sync queue/triggers
+      - name: Fast-forward the primary checkout and sync the queue scripts
         run: |
           set -euo pipefail
           REPO_DIR="/home/praneeth/PottsEcosystem/PottsMonorepo"
@@ -37,8 +42,3 @@ jobs:
             install -m 755 "$f" "$QUEUE_DIR/$base"
           done
           chmod 644 "$QUEUE_DIR/README.md" 2>/dev/null || true
-
-          if [ -x /opt/Paseo/resources/bin/paseo ]; then
-            cd "$REPO_DIR"
-            /opt/Paseo/resources/bin/paseo hub deploy
-          fi

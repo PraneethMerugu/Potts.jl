@@ -6951,6 +6951,8 @@ Amended by D-389 (2026-12-09): the read sets do not stay. `CPMFunction.reads` an
 
 Amended by D-382 (CI plan PR 3): `needs-gate` leaves the flow. The review reads the GitHub check "CPU tests"; build and fix turns add `needs-gpu-gate`, or `needs-review` once "CPU tests" of the pushed head completed (`pr-cpu-review.yml` adds it when they post a wait marker).
 
+Amended by D-413: the Hub triggers, their labels, `issue-unblock.yml` and `ci-notify.yml` are removed. `pr-auto-merge.yml` stays.
+
 ## D-375 The gate runs GPU in two lanes, checks device IR coverage once, and runs 6 lanes at once (2026-12-04; issue #162 and user answers on it; amends D-232 for the gate only)
 
 - **Two GPU lanes.** The `[Gate]` lane `GPU` (67 min on the 2026-12-03 gate, 2× every
@@ -7848,3 +7850,13 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
   - D-254 set its end at the paper. Registration comes first (D-393), so the rule now ends there.
   - Unchanged: the experimental names (D-397). Their docstring note says that they can change or be removed in any 0.x release, without deprecation.
 - **`EnsembleBatched` is an exception to the feature freeze (maintainer, 2026-12-23, in PR #330; amends D-393).** D-408 adds an exported, experimental name during the freeze. It records the maintainer's approval but not the exception, and D-393 asks for one DECISIONS line for each exception. This is that line. It covers `EnsembleBatched` as D-408 describes it. Batched ensembles v2 (#350) is v0.7 work and is not covered.
+
+## D-413 No Hub automation: CPU schedules run on GitHub-hosted runners, and the nightly A/B is a workflow on `rocm-pc` (2026-12-24; retires the Hub part of D-374; amends D-382 (Hub flow), D-390 (the nightly batch) and AUTONOMY §7)
+
+- **Status.** Proposed in the PR that makes the change. Its merge by the maintainer approves it.
+- **Removed.** `.paseo/triggers/`, the Hub prompts `implementer.md` and `reviewer.md`, `ci-notify.yml` (Discord alerts), `pr-cpu-review.yml` and `issue-unblock.yml`. No label or comment starts an agent. A coordinator session dispatches the work, the targeted ROCm checks and the A/Bs.
+- **Auto-merge stays.** `pr-auto-merge.yml` still needs `ready-to-merge`, an approving review on the head and the required checks. Only `needs-human`, `manual-merge` and `blocked` stop it. The stage labels of the Hub (`needs-gate`, `needs-gpu-gate`, `needs-review`, `bench:ab`, `bench:ab-rocm`) no longer do.
+- **Hosted schedules.** `compat-1.12.yml` and `check-bounds-weekly.yml` run in shards on `ubuntu-latest`. The 1.12 lane starts from the shared lock of D-272 instead of its own Manifest on the PC.
+- **Nightly A/B.** `nightly-bench.yml` runs the batch of D-390 on `rocm-pc` with `tools/pc/nightly-bench.sh`. The cases, the backends' rule and the exit codes of D-390 do not change. The A/B runs inside the CI job, not in the pueue `ab` lane, because `ab.jl` waits for every CI job but its own ancestor. The job pauses the lanes meanwhile.
+  - A range that changes no package source, benchmark or `Project.toml` advances the last benchmarked commit without an A/B.
+  - An unresolved range has one open issue. A later night with a new head comments on it.

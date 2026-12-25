@@ -4,7 +4,8 @@
 # ci-cpu.yml ("CI (CPU)") on `main`, pr-tests.yml on PRs.
 # Runs only on pushes to `main` and on manual dispatch, never on pull requests: the
 # runner is a personal machine and the repository is public (PRs get their checks on
-# ubuntu-latest, while trusted lab PRs run ROCm gates via Paseo Hub).
+# ubuntu-latest; targeted ROCm checks of a PR run by hand on the PC, see
+# .paseo/prompts/kaimon.md).
 # Jobs on the PC are pinned to logical CPUs 0-11,16-27; cores 12-15 (28-31) are reserved for
 # benchmarks. The `lock` job waits for CI (CPU) on ubuntu-latest, so the PC is free (and
 # tools/pc/ci-busy.sh sees no CI run) once the GPU group ends.
