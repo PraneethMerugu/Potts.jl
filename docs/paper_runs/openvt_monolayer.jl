@@ -105,14 +105,8 @@ merge!(
             1400² lattice the colony never reaches (edge guard). The model's readings \
                 are on its model page.",
         "caption" =>
-            "Paper run — OpenVTReferenceMonolayer (the manuscript's Table S1: A*(0) = " *
-            "50, λ = 2, T = 20, α = 50/775 per MCS, J_cc = 20, J_cM = 10, X ~ N(2, " *
-            "0.4)), the manuscript's case (b) (β = γ = 0, no contact inhibition): one " *
-            "cell to N = $N cells at MCS $T_STOP ($(round(T_STOP / CYCLE; digits = 2)) " *
-            "cell cycles of 775 MCS) on a closed $(L)×$(L) lattice, seed $SEED, \
-                SequentialCPM(; proposal = Moore(1)), one frame every $EVERY MCS. Each \
-                cell has its own color. " *
-            rendered_on()
+            "One cell grows and divides until its colony has 10 000 cells, here without \
+            contact inhibition."
     )
 )
 write_sidecar("openvt_monolayer", info)

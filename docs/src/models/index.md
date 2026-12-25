@@ -95,7 +95,7 @@ Checked against the paper: no comparison on the page. [Script](scripts/openvt.jl
 
 ```@raw html
 <div>
-<video controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"><source src="foam/boundary_shear.mp4#t=5" type="video/mp4"><source src="../published/04_foam_boundary_ordered.mp4#t=5" type="video/mp4"></video>
+<video src="../published/04_foam_boundary_ordered.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Foam under shear](@ref model-foam)** (Jiang et al. 1999)
 
@@ -155,9 +155,9 @@ per run.
 Keywords change the lattice and the parameters: `GranerGlazier(; T = 5.0)`. Each page has
 the starting state and the solver settings of its model.
 
-## Take a page with you
+## Take a model with you
 
-Every *Script* link above is a page as one plain Julia file. Run it with
+Every *Script* link above is a model in one plain Julia file. Run it with
 `julia --project=. graner_glazier.jl`, in a project that has the packages
 ([Installation](../index.md#Installation)). To open it as a notebook, install
 [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl) once with

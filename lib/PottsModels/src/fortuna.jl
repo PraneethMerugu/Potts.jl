@@ -34,7 +34,7 @@ nucleus and a lamellipodium on a flat substrate, driven by an F-actin field that
 lamellipodium makes where it touches the substrate.
 
 - **Lattice.** `lattice = (L, L, L_z)`, periodic in x and y, closed in z, with a frozen
-  `substrate` plane at z = 1 and a frozen `lid` plane at z = L_z. Contacts reach the 32
+  `substrate` plane at `z = 1` and a frozen `lid` plane at `z = L_z`. Contacts reach the 32
   neighbors of the fourth shell (`NeighborOrder(4)`); copies go between face neighbors
   (`VonNeumann(1)`). [`fortuna_dims`](@ref) gives the lattice size of a radius `R` and a
   lamellipodium fraction `φ_l`.

@@ -16,7 +16,7 @@ metadata:
 - Related: [[potts-rewrite-plan]], [[parallel-items]]
 
 **Docs deploy (2026-10-08).**
-- Build on the PC with `POTTS_DOCS_PUBLISHED=true` from main.
+- Build on the PC from main.
 - rsync `docs/build` to the Mac, replace `dev/` in a gh-pages worktree, then commit "Deploy dev docs from main <sha>" and push.
 - The build copies `published/.gitignore` and `models/.gitignore` (`*`) into the output. Delete every `.gitignore` under `dev/` before `git add`, or the published pages are silently left out.
 - Grep the build for `docs/references`, private-sheet words, hostnames and IPs before pushing (D-183).

@@ -162,10 +162,3 @@ function write_sidecar(name, info)
     @info "$name: wrote $(name).mp4 ($(info["video_mb"]) MB)"
     return info
 end
-
-"""The caption's provenance clause: machine, backend, threads and commit of this render."""
-function rendered_on()
-    return "Rendered on $(strip(Sys.cpu_info()[1].model)), CPU backend, " *
-        "$(Threads.nthreads() == 1 ? "one thread" : "$(Threads.nthreads()) threads"), \
-            commit $(git_commit())."
-end

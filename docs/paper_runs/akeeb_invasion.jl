@@ -44,19 +44,15 @@ paper_run(
     meta = Dict{String, Any}(
         "model" => "AkeebInvasion",
         "caption" =>
-            "Paper run — AkeebInvasion (Akeeb, Marcus & Jiang 2026), the authors' \
-                multimodal sample: J = akeeb_contacts(2.0) (J_LF = 2), default μ = 24, PP \
-                = 0.5, other constructor defaults; akeeb_state(; lattice = (500, 300)), \
-                500×300, 701 MCS (paper: 701 CC3D steps, MCS 0–700), seed 1, \
-                SequentialCPM, one frame every 3 MCS. Leaders red, followers green. " *
-            rendered_on(),
+            "Leader cells (red) climb a chemical cue out of a tumor slab and pull \
+            followers (green) behind them as fingers, clusters and single cells.",
         "paper" => "Akeeb, Marcus & Jiang, PLoS Comput. Biol. (2026), Fig. 4 bottom row, \
             S2 Video (D); authors' Sample/Multimodal_invasion (2, 24, 0.5)",
         "initial_state" => "akeeb_state(; lattice = (500, 300)) (default layout seed \
             0x5cd2609, seeding = :authors); clocks drawn by the model's default with pp = \
-            0.5 and the run's seed (D-397)",
+            0.5 and the run's seed",
         "parameters" => "J = akeeb_contacts(2.0); constructor defaults otherwise, \
-            including μ = 24 (D-142)",
+            including μ = 24",
         "save_every_mcs" => EVERY,
         "notes" => "Hollow red rings inside the follower slab are real: trapped leaders \
             that grew into a ring around a follower. The local one-arc connectivity rule \

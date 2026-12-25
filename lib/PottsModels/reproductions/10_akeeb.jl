@@ -319,6 +319,21 @@ akeeb_observables(sol.u[end])
 # The followers' clocks are drawn when the problem is built, from its `seed`. The authors'
 # "MCS 700" is our state after 701 MCS.
 #
+# !!! tip "Take this model with you"
+#     **[Download the script `akeeb.jl`](../models/scripts/akeeb.jl)**: a short tour of
+#     this model in one plain Julia file, with a quickstart, the model's source and more to
+#     try. It has the main results of the full run, but not the audit below.
+#
+#     - **Run it** in a project that has the packages
+#       ([Installation](../index.md#Installation)): `julia --project=. akeeb.jl`.
+#     - **Open it as a notebook** in
+#       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
+#       `pkg> app add KaimonSlate`, then run `slate akeeb.jl` in a terminal, in the same
+#       project folder.
+#     - **Work on it with an agent.** With
+#       [Kaimon](https://github.com/kahliburke/Kaimon.jl) running, an agent can read, edit
+#       and run the cells of the open notebook.
+#
 # ```@docs
 # AkeebInvasion
 # akeeb_state

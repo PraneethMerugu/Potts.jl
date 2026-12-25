@@ -39,9 +39,11 @@ paper_run(
     ),
     meta = Dict{String, Any}(
         "model" => "WortelAct",
-        "caption" => "Paper run — Niculescu et al. (2015) Act model, amoeboid cell (λ_act \
-            = 200, max_act = 20): 200×200 torus, 30 000 MCS (paper: same), seed 1. \
-                Initial shape: 23×23 square (unstated in the paper).",
+        "caption" =>
+            "A single cell crawls persistently, because the sites that it gained last \
+            push its front forward.",
+        "parameters" =>
+            "WortelAct defaults, the amoeboid cell: λ_act = 200, max_act = 20",
         "paper" => "Niculescu, Textor & de Boer, PLoS Comput. Biol. 11, e1004280 (2015), \
             single-cell runs (Figs. 2-4, 30 000 MCS); Wortel et al., Biophys. J. 120, \
                 2609 (2021)",

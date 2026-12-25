@@ -1349,10 +1349,7 @@ end
         @test occursin(r"readdir\(REPRODUCTIONS\)", make) &&
             occursin("Literate.markdown(joinpath(REPRODUCTIONS", make)
         if get(ENV, "POTTS_DOCS_BUILD", "false") == "true"
-            cmd = addenv(
-                `$(Base.julia_cmd()) --project=docs docs/make.jl`,
-                "POTTS_DOCS_PUBLISHED" => "true"
-            )
+            cmd = `$(Base.julia_cmd()) --project=docs docs/make.jl`
             @test success(pipeline(Cmd(cmd; dir = ROOT); stdout = stdout, stderr = stderr))
             built = joinpath(ROOT, "docs", "build", "published", "01_merks", "index.html")
             @test isfile(built)

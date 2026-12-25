@@ -109,7 +109,7 @@ fig
 #         J = 3.0                                    # wall energy per unlike pair (p.5823)
 #         Γ = 1.0                                    # area constraint (p.5823);
 #                                                    # Γ = 0 coarsens
-#         T = 1.0e-6                                 # T → 0⁺ (DV2)
+#         T = 1.0e-6                                 # T → 0⁺
 #         γ0 = 0.0                                   # boundary shear amplitude (Eq. 6)
 #         β = 0.0                                    # bulk shear rate (Eq. 7)
 #         bulk = 0.0                                 # 1: Eq. 7, else Eq. 6
@@ -457,6 +457,21 @@ lat = Lattice(L; boundary = (Periodic(), Closed()))
 # remake(prob; p = [:γ0 => 24.0, :periodic => 1.0])              # oscillating shear
 # remake(prob; p = [:bulk => 1.0, :β => 0.05])                   # steady bulk shear
 # ```
+#
+# !!! tip "Take this model with you"
+#     **[Download the script `foam.jl`](../models/scripts/foam.jl)**: a short tour of
+#     this model in one plain Julia file, with a quickstart, the model's source and more to
+#     try. It has the main results of the full run, but not the audit below.
+#
+#     - **Run it** in a project that has the packages
+#       ([Installation](../index.md#Installation)): `julia --project=. foam.jl`.
+#     - **Open it as a notebook** in
+#       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
+#       `pkg> app add KaimonSlate`, then run `slate foam.jl` in a terminal, in the same
+#       project folder.
+#     - **Work on it with an agent.** With
+#       [Kaimon](https://github.com/kahliburke/Kaimon.jl) running, an agent can read, edit
+#       and run the cells of the open notebook.
 #
 # ```@docs
 # ShearedFoam

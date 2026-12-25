@@ -1,5 +1,5 @@
-# Renders the model pages of the "Paper models" section: every Literate script
-# `docs/models/<name>.jl` becomes
+# Renders the model pages of the "Paper models" section and their downloads. Each Literate
+# script `docs/models/<name>.jl` becomes
 #
 # - the page `docs/src/models/<name>.md`, executed later by Documenter;
 # - the download `docs/src/models/scripts/<name>.jl`: the same code and prose as one plain
@@ -12,10 +12,10 @@
 #     model_pages = render_models() # ["models/graner_glazier.md", …], relative to docs/src
 #     pages = [..., "Paper models" => [...; model_pages], ...]
 #
-# When the reproduction pages are built (`POTTS_DOCS_PUBLISHED=true`), a model whose paper
-# has a reproduction page is not rendered; `render_model_stub` writes a short page at its
-# old URL that links to the reproduction page (D-185). Its script is written all the same,
-# because the gallery `docs/src/models/index.md` (hand-written, committed) links to it.
+# A model with a reproduction page (`REPRODUCTION_PAGES`) has no model page of its own:
+# `render_model_stub` writes a short page at its old URL that links to the reproduction page
+# (D-185). Its script is written all the same: the reproduction page and the gallery
+# `docs/src/models/index.md` (hand-written, committed) link to it.
 #
 # The placeholders of the scripts, each alone on a markdown line:
 #
@@ -43,12 +43,24 @@ using TOML: TOML
 const MODEL_PAGES = [
     "graner_glazier", "merks", "foam", "akeeb", "wortel_act", "openvt", "fortuna",
 ]
+# the models whose page is a reproduction, `lib/PottsModels/reproductions/<stem>.jl`,
+# built at `published/<stem>/`
+const REPRODUCTION_PAGES = Dict(
+    "merks" => "01_merks", "foam" => "04_foam", "graner_glazier" => "09_cell_sorting",
+    "akeeb" => "10_akeeb"
+)
 const MODELS_DIR = @__DIR__
 const PAPER_RUNS = joinpath(dirname(MODELS_DIR), "src", "assets", "paper_runs")
 const MODEL_PAGES_OUT = joinpath(dirname(MODELS_DIR), "src", "models")
 const SHIPPED_SRC = joinpath(dirname(dirname(MODELS_DIR)), "lib", "PottsModels", "src")
 # where the downloads point back to: the docs of `main`, which always exist
 const DOCS_URL = "https://praneethmerugu.github.io/PottsDynamics.jl/dev"
+
+# the web address of a model's page
+function _page_url(name)
+    haskey(REPRODUCTION_PAGES, name) || return "$DOCS_URL/models/$name/"
+    return "$DOCS_URL/published/$(REPRODUCTION_PAGES[name])/"
+end
 
 _is_marker(line) = startswith(lstrip(line), "#>") || startswith(lstrip(line), "#<")
 
@@ -224,7 +236,7 @@ function _expand(content, name; script = false)
             )
             push!(out, "# ```")
         elseif m[1] == "paper_run"
-            url = "$DOCS_URL/models/$name/"
+            url = _page_url(name)
             append!(
                 out,
                 script ? ["# The video of the paper run is on the [model page]($url)."] :
@@ -256,15 +268,19 @@ end
 # the web address of a page `@id`, for the pages this section links to; `nothing` for others
 function _ref_url(id)
     startswith(id, "model-") &&
-        return "$DOCS_URL/models/$(replace(id[7:end], "-" => "_"))/"
+        return _page_url(replace(id[7:end], "-" => "_"))
     id == "fortuna-polarization" && return "$DOCS_URL/models/fortuna/#$id"
     id == "paper-status" && return "$DOCS_URL/status/"
     return nothing
 end
 
 # Markdown for readers other than Documenter: `$…$` math, web links for `@ref`s and for the
-# sections of the page at the address `page`, plain headings
+# sections of the page at the address `page`, plain headings. The results of a script with a
+# reproduction page are under that page's "Does it match?".
 function _plain_markdown(text, page)
+    if occursin("/published/", page)
+        text = replace(text, r"\]\(#Results-[^)]*\)" => "]($page#Does-it-match?)")
+    end
     text = replace(text, "](#" => "]($page#")
     text = replace(text, r"\[([^\]]*)\]\(@id [^)]*\)" => s"\1")
     text = replace(
@@ -353,9 +369,11 @@ function _script_header(name, code)
     for m in eachmatch(r"^using (\w+)[.:]"m, code)
         m[1] in pkgs || push!(pkgs, m[1])
     end
+    short = haskey(REPRODUCTION_PAGES, name)
+    about = short ? "a short tour of the model on" : "the script of"
     return [
         "",
-        "This is the script of the PottsDynamics.jl model page <$DOCS_URL/models/$name/>.",
+        "This is $about the PottsDynamics.jl page <$(_page_url(name))>.",
         "",
         "- **Packages:** " * join(("`$p`" for p in pkgs), ", ") *
             ". Install: <$DOCS_URL/#Installation>.",
@@ -395,7 +413,7 @@ function model_script(name)
     out = String[]
     titled = false
     for (prose, body) in blocks
-        body = prose ? _plain_prose(body, "$DOCS_URL/models/$name/") : _plain_code(body)
+        body = prose ? _plain_prose(body, _page_url(name)) : _plain_code(body)
         isempty(body) && continue
         if prose && !titled
             titled = true
@@ -454,23 +472,19 @@ function render_models(; outdir = MODEL_PAGES_OUT, names = MODEL_PAGES)
 end
 
 """
-    render_model_stub(name, target, title; id = nothing, outdir = docs/src/models) -> String
+    render_model_stub(name, target, title; outdir = docs/src/models) -> String
 
 Write `docs/src/models/<name>.md` as a short page that links to `target` (a page path
 relative to `docs/src`, e.g. `"published/01_merks.md"`), for a Models page whose content
-moved to its paper's page. Its URL, `models/<name>/`, keeps working. `id` is the
-page's `@id` (normally `nothing`: the moved page carries `model-<name>`). The stub has no
-`@docs` block. The page's downloads are written too. Returns the stub's path relative to
-`docs/src`.
+moved to its paper's page. Its URL, `models/<name>/`, keeps working. The stub has no `@id`
+(the paper's page carries `model-<name>`) and no `@docs` block. The page's downloads are
+written too. Returns the stub's path relative to `docs/src`.
 """
-function render_model_stub(
-        name, target, title; id = nothing, outdir = MODEL_PAGES_OUT
-    )
+function render_model_stub(name, target, title; outdir = MODEL_PAGES_OUT)
     _write_downloads(name, outdir)
-    heading = id === nothing ? "# $title (moved)" : "# [$title (moved)](@id $id)"
     write(
         joinpath(outdir, name * ".md"), """
-        $heading
+        # $title (moved)
 
         !!! note "This page has moved"
             This model is now documented on its paper's page, \

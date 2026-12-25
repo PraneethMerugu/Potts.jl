@@ -76,7 +76,7 @@ See also [`sheared_foam_state`](@ref).
         J = 3.0                                    # wall energy per unlike pair (p.5823)
         # area constraint (p.5823); Γ = 0 coarsens
         Γ = 1.0
-        T = 1.0e-6                                 # T → 0⁺ (DV2)
+        T = 1.0e-6                                 # T → 0⁺
         γ0 = 0.0                                   # boundary shear amplitude (Eq. 6)
         β = 0.0                                    # bulk shear rate (Eq. 7)
         bulk = 0.0                                 # 1: Eq. 7, else Eq. 6

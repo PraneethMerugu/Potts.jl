@@ -341,6 +341,27 @@ pottsplot(
 # `graner_glazier_aggregate(1000; seed = 1)` gives a starting state of the papers' size, and
 # `contactmap(demo)` draws the boundary length between every two kinds.
 #
+# !!! tip "Take this model with you"
+#     **[Download the script `graner_glazier.jl`](../models/scripts/graner_glazier.jl)**:
+#     a short tour of this model in one plain Julia file, with a quickstart, the model's
+#     source and more to try. It has the main results of the full run, but not the audit
+#     below.
+#
+#     - **Run it** in a project that has the packages
+#       ([Installation](../index.md#Installation)): `julia --project=. graner_glazier.jl`.
+#     - **Open it as a notebook** in
+#       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
+#       `pkg> app add KaimonSlate`, then run `slate graner_glazier.jl` in a terminal, in
+#       the same project folder.
+#     - **Work on it with an agent.** With
+#       [Kaimon](https://github.com/kahliburke/Kaimon.jl) running, an agent can read, edit
+#       and run the cells of the open notebook.
+#
+#     **Experimental: [download the interactive notebook
+#     `graner_glazier_slate.jl`](../models/scripts/graner_glazier_slate.jl)**, with sliders.
+#     Open it with `slate graner_glazier_slate.jl`. It needs KaimonSlate, also to run as a
+#     script.
+#
 # ```@docs
 # GranerGlazier
 # graner_glazier_state
