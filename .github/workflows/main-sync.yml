@@ -1,13 +1,14 @@
-# Copies the queue scripts of `main` (tools/pc) to ~/potts-queue on rocm-pc, after a
+# Installs the scripts of `main` (tools/pc) in ~/potts-queue on rocm-pc, after a
 # fast-forward of the primary checkout there. It does nothing when that checkout is not a
 # clean `main`.
-name: Queue Sync on Main
+name: PC Script Sync on Main
 
 on:
   push:
     branches: [main]
     paths:
       - 'tools/pc/**'
+  workflow_dispatch:
 
 concurrency:
   group: main-host-sync
@@ -20,7 +21,7 @@ jobs:
   sync:
     runs-on: [self-hosted, Linux, X64, rocm]
     steps:
-      - name: Fast-forward the primary checkout and sync the queue scripts
+      - name: Fast-forward the primary checkout and install the scripts
         run: |
           set -euo pipefail
           REPO_DIR="/home/praneeth/PottsEcosystem/PottsMonorepo"
@@ -38,7 +39,11 @@ jobs:
           for f in "$REPO_DIR"/tools/pc/*.sh "$REPO_DIR"/tools/pc/README.md; do
             [ -e "$f" ] || continue
             base=$(basename "$f")
-            [ "$base" = "setup.sh" ] && continue
+            [ "$base" = "nightly-bench.sh" ] && continue # runs from its checkout
             install -m 755 "$f" "$QUEUE_DIR/$base"
           done
-          chmod 644 "$QUEUE_DIR/README.md" 2>/dev/null || true
+          chmod 644 "$QUEUE_DIR/README.md"
+          # the scripts of the pueue lanes, which are gone
+          for f in item gate heavy-model lane-julia lane-status potts-wait setup ci-busy; do
+            rm -f "$QUEUE_DIR/$f.sh"
+          done

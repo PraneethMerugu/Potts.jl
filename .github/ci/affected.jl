@@ -23,9 +23,9 @@
 # 4. `lib/<P>/test/**`: the jobs of `<P>`; `test/makie/**`: Makie; the rest of `test/**`:
 #    PottsDynamics and Multithreaded.
 #    A file of a package that the change removes: every job.
-# 5. `benchmark/**`, `docs/design/**`, `docs/agent-memory/**`, `.paseo/**`, and `*.md`
-#    outside `docs/`: only the readers below. (The QA items read `docs/src` and
-#    `docs/models`, so those fall to rule 6.)
+# 5. `benchmark/**`, `docs/design/**`, `docs/agent-memory/**`, and `*.md` outside
+#    `docs/`: only the readers below. (The QA items read `docs/src` and `docs/models`, so
+#    those fall to rule 6.)
 # 6. Anything else: every job.
 #
 # Rules 4 and 5 add the readers of the path: the jobs of every test directory with a `.jl`
@@ -215,7 +215,7 @@ function affected(root, path, files = sources(root))
     elseif startswith(path, "test/")
         return union(owners(path), readers(root, path, files)), "a test file of PottsDynamics"
     elseif startswith(path, "benchmark/") || startswith(path, "docs/design/") ||
-            startswith(path, "docs/agent-memory/") || startswith(path, ".paseo/") ||
+            startswith(path, "docs/agent-memory/") ||
             (endswith(path, ".md") && !startswith(path, "docs/"))
         return readers(root, path, files), "the tests that read it"
     end

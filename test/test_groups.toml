@@ -114,8 +114,7 @@ kaimon = "pattern"
 # so the short lanes fill the cores that the long ones leave. The pattern of a run selects
 # lanes by their `set` (a full match): none runs the lanes whose `default` is true. On ROCm,
 # when every selected lane of `rocm_check_set` passed, `rocm_check` runs once on the device
-# IR that those lanes wrote to <logs>/device-ir. On the PC, tools/pc/kaimon-julia.sh and
-# gate.sh give each slot its cores, and each lane process its memory scope (test/README.md).
+# IR that those lanes wrote to <logs>/device-ir. CI runs the set GPU this way (ci.yml).
 [Gate]
 max_lanes = 6
 lane_timeout = 5400
