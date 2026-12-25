@@ -409,7 +409,9 @@ end
 ] begin
     using PottsDynamics
     using PottsDynamics: CorePotts, PottsCompileError
-    @test_throws "capacity is 2" PottsDynamics.relationship(:chain; ordered = true, capacity = 3)
+    @test_throws "capacity is 2" PottsDynamics.relationship(
+        :chain; ordered = true, capacity = 3
+    )
     nbad = Ref(0)
     mk(body) = eval(
         :(

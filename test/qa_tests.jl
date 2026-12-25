@@ -149,8 +149,8 @@ using ExplicitImports: ExplicitImports, check_no_implicit_imports,
 using DynamicQuantities: DynamicQuantities
 
 const POTTS_NONPUBLIC_QUALIFIED = (
-    # (PottsDynamics -> CorePotts: the interface PottsDynamics generates code against is public,
-    # `CorePotts.MODEL_COMPILER_INTERFACE`)
+    # (PottsDynamics -> CorePotts: the interface PottsDynamics generates code against is
+    # public, `CorePotts.MODEL_COMPILER_INTERFACE`)
     # --- PottsDynamics -> Base: no public equivalent
     Symbol("@__doc__"),   # attaching docstrings to macro-generated components
     :setindex,            # non-mutating tuple `setindex`
@@ -161,8 +161,9 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     :rename,              # Symbolics.rename: renames a component system (`k.x` is `k₊x`)
     # what `PottsDynamics.kind ∈ (1, 2)` builds: a binding of it is refused by name
     :VarDomainPairing,
-    # --- PottsDynamicQuantitiesExt -> PottsDynamics: the extension is part of PottsDynamics and gives
-    # PottsDynamics's own symbolic operators their unit rules, so it reads PottsDynamics internals.
+    # --- PottsDynamicQuantitiesExt -> PottsDynamics: the extension is part of PottsDynamics
+    # and gives PottsDynamics's own symbolic operators their unit rules, so it reads
+    # PottsDynamics internals.
     :at, :at2, :history_lag, :cell_integral, :Δ, :cell_centroid, :copy_displacement,
     :random_uniform, :gather, :population,   # operators whose `get_unit` rules it defines
     :_check_units,        # the unit-check hook `mtkcompile` calls, defined by the extension
@@ -170,11 +171,12 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     :_p,                  # reads a PottsSystem's payload field (its `part`)
     # --- PottsDynamicQuantitiesExt -> MTK
     :get_unit,            # MTK's unit-inference function the extension extends; not public
-    # --- PottsDynamics -> CorePotts: the relation a proposal law draws from, which the problem
-    # fingerprint names (the law is public, its relation accessor is not)
+    # --- PottsDynamics -> CorePotts: the relation a proposal law draws from, which the
+    # problem fingerprint names (the law is public, its relation accessor is not)
     :_proposal_relation,
-    # --- PottsDynamics -> CorePotts: the model's names in CorePotts's error about an unknown name
-    # (`sol[:x]`, `setp`; #265 F23), the seam its `NamedTuple` parameter objects use too
+    # --- PottsDynamics -> CorePotts: the model's names in CorePotts's error about an
+    # unknown name (`sol[:x]`, `setp`; #265 F23), the seam its `NamedTuple` parameter
+    # objects use too
     :_names_hint,
     # --- PottsDynamics -> CorePotts: how a PottsDynamics phase runs in a batched ensemble
     # (`EnsembleBatched`): an adaptive ODE refuses a batch, a gated phase runs per replica
@@ -188,17 +190,18 @@ const POTTS_NONPUBLIC_QUALIFIED = (
     # container, which has no index cache; the owned method forwards it to the inner System
     # instead.
     :ParameterIndex,
-    # --- PottsDynamics -> MTKBase: `description(sys)` is MTK's documented accessor of a system's
-    # description (`@description`); MTKBase does not declare it public. PottsDynamics forwards it.
+    # --- PottsDynamics -> MTKBase: `description(sys)` is MTK's documented accessor of a
+    # system's description (`@description`); MTKBase does not declare it public.
+    # PottsDynamics forwards it.
     :description,
-    # --- PottsDynamics -> SciMLBase: the error `CheckInit()` throws, as SciML's own initializations
-    # do; SciMLBase does not declare it public
+    # --- PottsDynamics -> SciMLBase: the error `CheckInit()` throws, as SciML's own
+    # initializations do; SciMLBase does not declare it public
     :CheckInitFailureError,
 )
 
 # Names imported with `using M: x` that are not public in `M`.
 const POTTS_NONPUBLIC_EXPLICIT = (
-    :Halve, :info,                # ext -> PottsDynamics internals (system splitting, model info)
+    :Halve, :info,  # ext -> PottsDynamics internals (system splitting, model info)
     :get_unit, :ValidationError,  # ext -> MTK's unit-inference API; not declared public
 )
 
@@ -389,7 +392,8 @@ end
             @test isempty(
                 JET.get_reports(
                     Base.invokelatest(
-                        JET.report_opt, fn, types; target_modules = (CorePotts, PottsDynamics)
+                        JET.report_opt, fn, types;
+                        target_modules = (CorePotts, PottsDynamics)
                     )
                 )
             )
@@ -485,7 +489,8 @@ end
             @test isempty(
                 JET.get_reports(
                     Base.invokelatest(
-                        JET.report_opt, fn, types; target_modules = (CorePotts, PottsDynamics)
+                        JET.report_opt, fn, types;
+                        target_modules = (CorePotts, PottsDynamics)
                     )
                 )
             )
@@ -549,7 +554,8 @@ end
     end
 end
 
-@testitem "QA: Docs and extensions (PottsDynamics)" setup = [QaSetup] tags = [:potts, :qa] begin
+@testitem "QA: Docs and extensions (PottsDynamics)" setup =
+    [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: Docs and extensions (PottsDynamics)" begin
         qa_api_docs(
             PottsDynamics;
@@ -622,7 +628,8 @@ end
 end
 
 # JET's error analysis of the whole package: undefined names and fields (D-298)
-@testitem "QA: JET package analysis (PottsDynamics)" setup = [QaSetup] tags = [:potts, :qa] begin
+@testitem "QA: JET package analysis (PottsDynamics)" setup =
+    [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: JET package analysis (PottsDynamics)" begin
         qa_jet_package(
             PottsDynamics;
@@ -678,8 +685,8 @@ end
 # our exported names do not clash with each other or with the upstream packages users load
 # alongside: Makie, Symbolics, ModelingToolkitBase (ModelingToolkit re-exports it), the
 # OrdinaryDiffEq solver libraries with SciMLBase and DiffEqBase, which OrdinaryDiffEq
-# re-exports (D-298), and FillArrays (`Fill`; Layouts' `Fill` is not exported by PottsDynamics,
-# D-395 N17)
+# re-exports (D-298), and FillArrays (`Fill`; Layouts' `Fill` is not exported by
+# PottsDynamics, D-395 N17)
 @testitem "QA: exported names do not clash" setup = [QaSetup] tags = [:potts, :qa] begin
     @testset "QA: exported names do not clash" begin
         pkg(name, uuid) = Base.require(Base.PkgId(Base.UUID(uuid), name))

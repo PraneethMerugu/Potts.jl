@@ -4,8 +4,8 @@
 # equation and each condition a condition of the payload (`bcs`). The fields then compile,
 # group and run as the fields of `@fields` in `@potts_model`. A component's quantities are
 # namespaced, `name₊c` and `name₊k`, as those of an MTK component are. A model wrapped with
-# its own PDESystem (`PottsDynamics.wrap_system(name, sys, pdesys, part)`) has its fields moved the
-# same way at `mtkcompile`, under their own names.
+# its own PDESystem (`PottsDynamics.wrap_system(name, sys, pdesys, part)`) has its fields
+# moved the same way at `mtkcompile`, under their own names.
 
 # The model a PDESystem's fields join: a `PottsSystem`, or (for `@fields`, while the model
 # is being built) a NamedTuple `(; name, lattice, parameters, variables)` of what is
@@ -43,12 +43,12 @@ end
 function _cell_quantity_text(n::Symbol, k = :cell)
     n === :time &&
         return "`time`, the model's time; a PDESystem reads its own time: write its " *
-        "independent variable `t` (`PottsDynamics.t`), which is the model's `time` where the \
-            PDESystem is coupled"
+        "independent variable `t` (`PottsDynamics.t`), which is the model's `time` where \
+            the PDESystem is coupled"
     n === :mcs &&
         return "`mcs`, the model's MCS number; a PDESystem reads it from its own time: " *
-        "write `step_index(t)` of its independent variable `t` (`PottsDynamics.t`), which is the " *
-        "model's `mcs` where the PDESystem is coupled"
+        "write `step_index(t)` of its independent variable `t` (`PottsDynamics.t`), " *
+        "which is the model's `mcs` where the PDESystem is coupled"
     return string(
         "`", n,
         "`, a quantity of the CPM; a PDESystem cannot read cell quantities (`kind`, \
@@ -57,11 +57,13 @@ function _cell_quantity_text(n::Symbol, k = :cell)
             `src(t, x, y)` in the ",
         "equation, and bind it where the PDESystem is coupled, `@fields c = sys (src => \
             kind == ", k,
-        ")` or `PottsDynamics.couple(model, sys; inputs = [src => PottsDynamics.is_kind(model, :", k, ")])`"
+        ")` or `PottsDynamics.couple(model, sys; \
+            inputs = [src => PottsDynamics.is_kind(model, :",
+        k, ")])`"
     )
 end
-# `LatticePDE.pdesystem` refuses a built-in of a model (its `potts_entity` is a PottsDynamics
-# `Entity`)
+# `LatticePDE.pdesystem` refuses a built-in of a model (its `potts_entity` is a
+# PottsDynamics `Entity`)
 function LatticePDE.pdesystem_refusal(i::Entity, x)
     if i.role === :builtin
         return "the equations read " * _cell_quantity_text(i.name)
@@ -140,8 +142,9 @@ function _pde_content(
         )
     end
     # the spatial domain is the lattice's in the model's length unit: axis `d` spans
-    # `[0, dims[d] · spacing[d]]`, which is also the domain `PottsDynamics.fields` gives. An axis
-    # the PDESystem gives no interval for takes the lattice's; a given one must match it.
+    # `[0, dims[d] · spacing[d]]`, which is also the domain `PottsDynamics.fields` gives. An
+    # axis the PDESystem gives no interval for takes the lattice's; a given one must match
+    # it.
     dom = ModelingToolkitBase.get_domain(f)
     for e in dom
         v = _unwrap(e.variables)
@@ -201,8 +204,8 @@ function _pde_content(
                     what, ": ", pname, " declares ", what2, " `", n, "`, and `",
                     _hostname(sys), "` already has ", taken[q], " `", q,
                     "`; give one of them another name, or compose the PDESystem ",
-                    "as a component, `compose(model, [PottsDynamics.component(:name, pdesys, \
-                        model)])`, whose quantities are ",
+                    "as a component, `compose(model, [PottsDynamics.component(:name, \
+                        pdesys, model)])`, whose quantities are ",
                     "namespaced (`name₊", n, "`)"
                 )
             )
@@ -290,7 +293,8 @@ function _pde_content(
     # the dependent variables: fields, and inputs the CPM fills by their word
     fmap, imap = Dict{Any, Any}(), Dict{Any, Any}()
     fields = Any[]
-    # (input name, CPM expression, element type, PDESystem name), for `PottsDynamics.field_inputs`
+    # (input name, CPM expression, element type, PDESystem name), for
+    # `PottsDynamics.field_inputs`
     filled = Tuple{Symbol, Any, Type, Symbol}[]
     for dv in ModelingToolkitBase.get_dvs(f)
         u = _unwrap(dv)
@@ -317,9 +321,9 @@ function _pde_content(
         )
         op = operation(u)
         if haskey(bound, op)
-            # an input bound by the coupling (`PottsDynamics.couple(…; inputs)`, `@fields`): the CPM
-            # expression, filled per site by the field compiler as any CPM read of a field
-            # equation
+            # an input bound by the coupling (`PottsDynamics.couple(…; inputs)`, `@fields`):
+            # the CPM expression, filled per site by the field compiler as any CPM read of a
+            # field equation
             imap[op] = bound[op]
             push!(
                 filled, (
@@ -349,8 +353,8 @@ function _pde_content(
                             "expression, `@fields … (", nameof(op), " => kind == ", k,
                             ")` in the model, or `inputs = [", nameof(op),
                             " => PottsDynamics.is_kind(model, :", k,
-                            ")]` in `PottsDynamics.couple`; or name it by a word the CPM fills \
-                                (`[input = ",
+                            ")]` in `PottsDynamics.couple`; or name it by a word the CPM \
+                                fills (`[input = ",
                             "true, lattice_input_name = \"kind\"]` for the kind of each \
                                 site; the words are ",
                             join(("`$x`" for x in _SITE_WORDS), ", "),
@@ -668,8 +672,9 @@ function _input_bindings(sys, f, inputs, what, pname)
         # a constant term is its value: in a vector that also holds a symbolic binding,
         # Julia promotes `false` to `Num(false)`, which must meet the same check as `false`
         e = _unwrap_number(ex)
-        # `PottsDynamics.kind == :A` is Julia's `==` of a symbol and a Symbol: the constant `false`,
-        # built before any symbolic term exists, so the kind name cannot be recovered here
+        # `PottsDynamics.kind == :A` is Julia's `==` of a symbol and a Symbol: the constant
+        # `false`, built before any symbolic term exists, so the kind name cannot be
+        # recovered here
         k = _example_kind(sys)
         if e isa Bool
             fields_form = if what == "@fields"
@@ -684,8 +689,9 @@ function _input_bindings(sys, f, inputs, what, pname)
                     ". Two tests are `false` in ",
                     "Julia (no symbolic term is built): `kind` against a kind name, \
                         `PottsDynamics.kind == :", k, "`, and a membership ",
-                    "test, `PottsDynamics.kind ∈ Set(…)`; write `PottsDynamics.is_kind(model, :", k,
-                    ")` (several kinds: `PottsDynamics.is_kind(model, :",
+                    "test, `PottsDynamics.kind ∈ Set(…)`; write \
+                        `PottsDynamics.is_kind(model, :",
+                    k, ")` (several kinds: `PottsDynamics.is_kind(model, :",
                     k, ", …)`)", fields_form
                 )
             end
@@ -701,7 +707,8 @@ function _input_bindings(sys, f, inputs, what, pname)
                 )
             )
         end
-        # `PottsDynamics.kind ∈ (a, b)`: Symbolics builds an interval pairing, not a membership test
+        # `PottsDynamics.kind ∈ (a, b)`: Symbolics builds an interval pairing, not a
+        # membership test
         ex isa Symbolics.VarDomainPairing && throw(
             ArgumentError(
                 string(
@@ -829,8 +836,8 @@ function _bare_cell_reads(e)
 end
 
 # the right side `X` of `kind == X` in an `@fields` binding (`f() = X`): a kind number, else
-# an `ArgumentError` listing the model's kinds (`kind == cells` reads PottsDynamics' `cells` and is
-# `false`)
+# an `ArgumentError` listing the model's kinds (`kind == cells` reads PottsDynamics' `cells`
+# and is `false`)
 function _binding_kind(f, name::Symbol, kinds)
     v = try
         f()
@@ -1055,8 +1062,8 @@ end
 # `part` with the PDESystem `f` as fields, its quantities named `prefix₊n`
 function _with_pde(sys::PottsSystem, part::PottsPart, f, prefix, what; inputs = ())
     c = _pde_content(_staged(nameof(sys), part), f, prefix, what; inputs)
-    # the inputs of the moved fields by name, kept for `PottsDynamics.field_inputs` (never in code
-    # or fingerprint)
+    # the inputs of the moved fields by name, kept for `PottsDynamics.field_inputs` (never
+    # in code or fingerprint)
     md = part.metadata
     isempty(c.inputs) || (
         md = Base.ImmutableDict(
@@ -1170,8 +1177,8 @@ function _fields_name(c, n::Symbol, f)
     )
 end
 # the build record of a model with the inputs of its `@fields` PDESystems
-# (`PottsDynamics.field_inputs`), the PDESystem each of its conditions came from and the fields they
-# brought
+# (`PottsDynamics.field_inputs`), the PDESystem each of its conditions came from and the
+# fields they brought
 function _with_field_inputs(md, ins, origins = (), coupled = ())
     return _with_coupled(
         _with_bcs_origins(
@@ -1189,9 +1196,9 @@ function _with_field_inputs(md, ins, origins = (), coupled = ())
 end
 
 # payload metadata key: the names of the fields that coupled PDESystems brought (`@fields`,
-# `PottsDynamics.couple`, `compose`, `PottsDynamics.wrap_system`). Their equations are the model's field
-# equations; any other equation of a field is refused (`_check_field_lines`). An extension
-# keeps its bases' entries (`_merged_metadata`).
+# `PottsDynamics.couple`, `compose`, `PottsDynamics.wrap_system`). Their equations are the
+# model's field equations; any other equation of a field is refused (`_check_field_lines`).
+# An extension keeps its bases' entries (`_merged_metadata`).
 struct _CoupledFields end
 _coupled_names(vars) = Symbol[info(x).name for x in vars]
 function _with_coupled(md, names)
@@ -1230,8 +1237,8 @@ function _no_field_line(eq::Equation, text = nothing)
                 "` is an equation of the field",
                 length(ns) == 1 ? " " : "s ", _field_names_text(ns),
                 "; `@equations` holds cell and model equations. Write the ",
-                "field as a PDESystem (`using PottsDynamics.Fields`) and couple it into the model \
-                    with `@fields ", first(ns),
+                "field as a PDESystem (`using PottsDynamics.Fields`) and couple it into \
+                    the model with `@fields ", first(ns),
                 " = pdesys (input => expression)`"
             )
         )
@@ -1253,8 +1260,8 @@ function _check_field_lines(part::PottsPart)
                     "` is an equation of the field",
                     length(ns) == 1 ? " " : "s ", _field_names_text(ns),
                     ", which no coupled PDESystem brought; a model's fields are ",
-                    "a PDESystem coupled into it: `PottsDynamics.couple(model, pdesys; inputs = \
-                        [input => expression])`"
+                    "a PDESystem coupled into it: `PottsDynamics.couple(model, pdesys; \
+                        inputs = [input => expression])`"
                 )
             )
         )
@@ -1263,8 +1270,8 @@ function _check_field_lines(part::PottsPart)
 end
 
 # payload metadata key: `condition => PDESystem name` for the conditions and the field
-# equations a PDESystem brought (`@fields`, `PottsDynamics.couple`), so a refusal of one names the
-# PDESystem. An
+# equations a PDESystem brought (`@fields`, `PottsDynamics.couple`), so a refusal of one
+# names the PDESystem. An
 # extension keeps its bases' entries (`_merged_metadata` keeps every entry; this reads them
 # all).
 struct _BcsOrigins end

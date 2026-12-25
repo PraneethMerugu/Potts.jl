@@ -3,7 +3,8 @@
 
 @testsetup module MTKInterfaceSetup
 using Test, PottsDynamics, PottsModels
-using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase, System, @variables, @parameters
+using PottsDynamics.ModelingToolkitBase: ModelingToolkitBase, System, @variables,
+    @parameters
 using PottsDynamics.SymbolicIndexingInterface: SymbolicIndexingInterface as SII
 include(joinpath(@__DIR__, "shared", "qa_common.jl"))
 
@@ -111,7 +112,8 @@ end
     @test err isa ArgumentError
     # the metadata is the inner System's: the sweep is there, and a value set stays through
     # mtkcompile
-    @test M.getmetadata(gg, PottsDynamics.PottsSweepSpec, nothing) isa PottsDynamics.PottsSweepSpec
+    @test M.getmetadata(gg, PottsDynamics.PottsSweepSpec, nothing) isa
+        PottsDynamics.PottsSweepSpec
     tagged = M.setmetadata(gg, MTKInterfaceKey, :tagged)
     @test M.getmetadata(PottsDynamics.inner(tagged), MTKInterfaceKey, nothing) === :tagged
     @test M.getmetadata(mtkcompile(tagged), MTKInterfaceKey, nothing) === :tagged

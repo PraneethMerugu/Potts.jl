@@ -51,7 +51,8 @@ See also [`openvt_chain`](@ref), [`openvt_release`](@ref), [`spring_dashpot_widt
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 @potts_model OpenVTChain begin
     @structural_parameters begin
@@ -110,7 +111,8 @@ See also [`OpenVTChain`](@ref), [`openvt_release`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function openvt_chain(n::Integer = 11)
     n in (11, 21) || throw(ArgumentError("openvt_chain: n must be 11 or 21, got $n"))
@@ -150,7 +152,8 @@ See also [`OpenVTChain`](@ref), [`openvt_chain`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function openvt_release(at::Integer = 100)
     # a parameter write: the state is unchanged, so no save of its own (`saveat` saves MCS
@@ -206,7 +209,8 @@ See also [`OpenVTChain`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function spring_dashpot_width(
         t::Real; n::Integer = 11, rate::Real = 18.2816647214633,

@@ -168,7 +168,8 @@ See also [`CPMState`](@ref), [`PottsProblem`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function initial_state(
         σ::AbstractArray{<:Integer}, kinds::AbstractVector{<:Integer};
@@ -235,7 +236,8 @@ See also [`CPMFunction`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Proposal{N}
     target::Int
@@ -279,7 +281,8 @@ See also [`CPMFunction`](@ref), [`CheckerboardCPM`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 Base.@kwdef struct Footprint
     read::Int = 1
@@ -310,8 +313,8 @@ The model, as plain Julia functions: the numerical analogue of `ODEFunction`.
 
 The per-copy functions take `(st, p, prop, ctx)`: the state, the parameters, the
 [`Proposal`](@ref) and the context, which holds the lattice and the relations. Symbolic
-models (`PottsDynamics.PottsProblem`) generate these functions; hand-written functions work the
-same way. Under [`CheckerboardCPM`](@ref) the copy-step functions and `track` run in a
+models (`PottsDynamics.PottsProblem`) generate these functions; hand-written functions work
+the same way. Under [`CheckerboardCPM`](@ref) the copy-step functions and `track` run in a
 kernel on every backend, the CPU included: they take plain data, constant globals, or `p`,
 and must not capture a host object or change host state.
 
@@ -366,7 +369,8 @@ See also [`PottsProblem`](@ref), [`Footprint`](@ref), [`Phases`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct CPMFunction{DH, CM, CN, TT, BI, PH, LC, AC, SYS, TK, CO}
     delta_H::DH

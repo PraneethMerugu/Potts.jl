@@ -1,13 +1,13 @@
 # `BackwardEuler` in a model. A field group with
 # `field_solver = BackwardEuler()` steps through the same runtime as standalone fields
 # (`Problems.GroupRuntime`, the implicit cache), bound to the state's site arrays: with σ
-# frozen the model equals B (`PottsDynamics.fields` → `discretize`) bitwise; a moving σ enters the
-# next window's solve through the CPM's own input array; a parameter write rebinds in place
-# (`reset!`: the hierarchy is rebuilt); a solve that fails ends the run. Before the fix
-# (437a84ef): `BackwardEuler` is not defined in PottsDynamics (every testset errors). Negative
-# control (mutation): `install_launches!` without `reset!` keeps the stale hierarchy and
-# `jac:` arrays after a parameter write, and FiStill's run differs from a fresh problem's
-# (FiMix passes: its mask reads `e`, so it rebuilds every window anyway).
+# frozen the model equals B (`PottsDynamics.fields` → `discretize`) bitwise; a moving σ
+# enters the next window's solve through the CPM's own input array; a parameter write
+# rebinds in place (`reset!`: the hierarchy is rebuilt); a solve that fails ends the run.
+# Before the fix (437a84ef): `BackwardEuler` is not defined in PottsDynamics (every testset
+# errors). Negative control (mutation): `install_launches!` without `reset!` keeps the stale
+# hierarchy and `jac:` arrays after a parameter write, and FiStill's run differs from a
+# fresh problem's (FiMix passes: its mask reads `e`, so it rebuilds every window anyway).
 
 # Parametric coupling table split per solver family for 4-worker concurrency, covering
 # BackwardEuler, CrankNicolson, BDF2, QuasiSteady, hexagonal lattices, moving masks,
@@ -96,7 +96,9 @@ end
         bp = PottsDynamics.LatticePDE.discretize(
             PottsDynamics.fields(FiHexF(; name = :f)),
             PottsDynamics.LatticePDE.LatticeDiscretization(
-                PottsDynamics.LatticePDE.Grid(dims; geometry = PottsDynamics.LatticeFields.IR.HEX);
+                PottsDynamics.LatticePDE.Grid(
+                    dims; geometry = PottsDynamics.LatticeFields.IR.HEX
+                );
                 T = Float64
             ); u0 = [:c => zeros(dims)], tspan = (0, k), inputs = [:kind => fi_kin(dims)]
         )
@@ -395,7 +397,9 @@ end
         bp = PottsDynamics.LatticePDE.discretize(
             PottsDynamics.fields(FiHexFace(; name = :f)),
             PottsDynamics.LatticePDE.LatticeDiscretization(
-                PottsDynamics.LatticePDE.Grid(dims; geometry = PottsDynamics.LatticeFields.IR.HEX);
+                PottsDynamics.LatticePDE.Grid(
+                    dims; geometry = PottsDynamics.LatticeFields.IR.HEX
+                );
                 T = Float64
             ); u0 = [:c => zeros(dims)], tspan = (0, k), inputs = []
         )

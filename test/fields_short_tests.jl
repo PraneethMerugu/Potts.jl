@@ -5,12 +5,13 @@
 # `[0, dims · spacing]`. A given interval must still match. Oracle: Merks (the PDESystem
 # form of docs/models/src/merks_model.jl, its PDESystem built in a function of the lattice
 # with `lattice_domain`) against the same PDESystem with no domain, bitwise.
-# `PottsDynamics.is_kind(model, :A, …)` is `kind == code` (one name) or a membership test (several);
-# an unknown name is refused. Oracle: bitwise against `PottsDynamics.kind == PottsDynamics.lookup(model,
-# :A)` and `ismember(PottsDynamics.kind, (1, 2))`. The same Merks field from `LatticePDE.pdesystem`
-# (no lists, no domain), bitwise. Negative controls: before this feature, with the base
-# system.jl, "gives no interval for `x`" and "`is_kind` not defined"; at 4ca38af7
-# `PottsDynamics.Fields` and `pdesystem` do not exist.
+# `PottsDynamics.is_kind(model, :A, …)` is `kind == code` (one name) or a membership test
+# (several); an unknown name is refused. Oracle: bitwise against `PottsDynamics.kind ==
+# PottsDynamics.lookup(model, :A)` and `ismember(PottsDynamics.kind, (1, 2))`. The same
+# Merks field from `LatticePDE.pdesystem` (no lists, no domain), bitwise.
+# Negative controls: before this feature, with the base system.jl, "gives no interval for
+# `x`" and "`is_kind` not defined"; at 4ca38af7 `PottsDynamics.Fields` and `pdesystem` do
+# not exist.
 
 @testitem "an axis a coupled PDESystem leaves out takes the lattice's interval" setup = [
     CoupleSetup,
@@ -40,7 +41,10 @@
         e = cp_msg(
             () -> PottsDynamics.couple(
                 host, FsMerks.chemoattractant((40, 30));
-                inputs = [FsMerks.cell => PottsDynamics.kind == 1, FsMerks.ecm => PottsDynamics.kind == 0]
+                inputs = [
+                    FsMerks.cell => PottsDynamics.kind == 1,
+                    FsMerks.ecm => PottsDynamics.kind == 0,
+                ]
             )
         )
         @test occursin("spans `x ∈ [0, 40]`", e) && occursin("axis 1 of the lattice", e) ||
@@ -54,7 +58,9 @@
             ],
             [FsMerks.Dc, FsMerks.σc, FsMerks.δc]; name = :one
         )
-        ins = [FsMerks.cell => PottsDynamics.kind == 1, FsMerks.ecm => PottsDynamics.kind == 0]
+        ins = [
+            FsMerks.cell => PottsDynamics.kind == 1, FsMerks.ecm => PottsDynamics.kind == 0,
+        ]
         @test PottsDynamics.couple(host, one; inputs = ins) isa PottsDynamics.PottsSystem
         bad = PottsDynamics.ModelingToolkitBase.PDESystem(
             [FsMerks.eq()], [], [FsMerks.y ∈ PottsDynamics.LatticePDE.Interval(0.0, 5.0)],
@@ -72,7 +78,10 @@ end
 @testitem "PottsDynamics.is_kind" setup = [CoupleSetup] tags = [:potts, :fields_short] begin
     @testset "PottsDynamics.is_kind" begin
         host = CpHost(; name = :m)
-        @test isequal(PottsDynamics.is_kind(host, :A), PottsDynamics.kind == PottsDynamics.lookup(host, :A))
+        @test isequal(
+            PottsDynamics.is_kind(host, :A),
+            PottsDynamics.kind == PottsDynamics.lookup(host, :A)
+        )
         @test isequal(PottsDynamics.is_kind(host, :medium), PottsDynamics.kind == 0)
         ma = PottsDynamics.couple(
             host, CpPDE.sys2(); inputs = [
@@ -96,7 +105,9 @@ end
                 CpPDE.endo => PottsDynamics.is_kind(host, :A), CpPDE.vol => vol,
             ]
         )
-        @test count(==(1), PottsDynamics.field_inputs(PottsProblem(mv, cp_op(), (0, 1)))[:kind]) ==
+        @test count(
+            ==(1), PottsDynamics.field_inputs(PottsProblem(mv, cp_op(), (0, 1)))[:kind]
+        ) ==
             32   # (the kind numbers)
         # several kinds: a membership test, bitwise against `ismember`
         h2 = CrHost2(; name = :m)
@@ -112,12 +123,20 @@ end
         )
         mi = PottsDynamics.couple(
             h2, CpPDE.sys2();
-            inputs = [CpPDE.endo => PottsDynamics.LatticePDE.ismember(PottsDynamics.kind, (1, 2))]
+            inputs = [
+                CpPDE.endo => PottsDynamics.LatticePDE.ismember(PottsDynamics.kind, (1, 2)),
+            ]
         )
-        mA = PottsDynamics.couple(h2, CpPDE.sys2(); inputs = [CpPDE.endo => PottsDynamics.is_kind(h2, :A)])
-        @test count(in((1, 2)), PottsDynamics.field_inputs(PottsProblem(mk, op2, (0, 1)))[:kind]) ==
+        mA = PottsDynamics.couple(
+            h2, CpPDE.sys2(); inputs = [CpPDE.endo => PottsDynamics.is_kind(h2, :A)]
+        )
+        @test count(
+            in((1, 2)), PottsDynamics.field_inputs(PottsProblem(mk, op2, (0, 1)))[:kind]
+        ) ==
             32
-        @test count(==(1), PottsDynamics.field_inputs(PottsProblem(mA, op2, (0, 1)))[:kind]) == 16
+        @test count(
+            ==(1), PottsDynamics.field_inputs(PottsProblem(mA, op2, (0, 1)))[:kind]
+        ) == 16
         @test cp_same(
             cp_run(mk, ExplicitEuler(); op = op2),
             cp_run(mi, ExplicitEuler(); op = op2)

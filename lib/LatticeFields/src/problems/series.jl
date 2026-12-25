@@ -119,7 +119,8 @@ function field_series(sol, sym)
             )
         )
     )
-    # another solution (PottsDynamics per-MCS states): the grid of each save through SII's getter
+    # another solution (PottsDynamics per-MCS states): the grid of each save through SII's
+    # getter
     g = SII.getsym(sol, sym)
     nt = length(sol.t)
     nt == 0 && throw(ArgumentError("field_series: the solution has no saves"))

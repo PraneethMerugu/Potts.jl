@@ -25,11 +25,11 @@
 # files guard every use with `isdefined(Main, :PottsDevices) &&
 # Main.PottsDevices.on_device()`; the module below is that `Main.PottsDevices`.
 #
-# One `PottsDevices` per process. Every `@testsetup` of the PottsDynamics suite includes this file,
-# and a module defined once per setup gave each setup its own binding: an item that declares
-# two setups then has two exported `PottsDevices` and resolves neither (`export_visible.jl`
-# exports both). So the module is defined once, in `Main`, and every setup imports that one
-# binding.
+# One `PottsDevices` per process. Every `@testsetup` of the PottsDynamics suite includes
+# this file, and a module defined once per setup gave each setup its own binding: an item
+# that declares two setups then has two exported `PottsDevices` and resolves neither
+# (`export_visible.jl` exports both). So the module is defined once, in `Main`, and every
+# setup imports that one binding.
 if !isdefined(Main, :PottsDevices)
     Core.eval(Main, :(module PottsDevices end))
     # the binding is newer than this block's world: read it in the latest world

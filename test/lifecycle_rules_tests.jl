@@ -177,7 +177,8 @@ end
         LRCadence(; name = :cd), [ownership => lr_blocks(3), kind => [:A, :B, :A]], (0, 6)
     )
     @test !haskey(prob.u0.cell, :m1)
-    @test lr_solve(prob, SequentialCPM()).retcode == PottsDynamics.SciMLBase.ReturnCode.Success
+    @test lr_solve(prob, SequentialCPM()).retcode ==
+        PottsDynamics.SciMLBase.ReturnCode.Success
     # a model with a division keeps them
     rt = PottsProblem(
         LRRetire(; name = :rt), [ownership => lr_blocks(4), kind => [:A, :A, :A, :B]],
@@ -520,7 +521,8 @@ end
     @test PottsDynamics.transition(PottsDynamics.cells(1) => 2; when = true).to === 2
     # a rule without its condition
     for f in (
-            () -> PottsDynamics.transition(PottsDynamics.cells(1) => 2), () -> PottsDynamics.remove(PottsDynamics.cells(1)),
+            () -> PottsDynamics.transition(PottsDynamics.cells(1) => 2),
+            () -> PottsDynamics.remove(PottsDynamics.cells(1)),
             () -> PottsDynamics.divide(PottsDynamics.cells(1)),
         )
         @test_throws ArgumentError f()

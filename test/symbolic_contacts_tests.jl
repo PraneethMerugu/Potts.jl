@@ -293,12 +293,15 @@ end
     @testset "x′ outside contact terms is rejected" begin
         function bad(E)
             return PottsDynamics.PottsSystem(;
-                name = :bad, kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
+                name = :bad, kinds = [:medium, :A],
+                lattice = PottsDynamics.lattice_spec((8, 8)),
                 variables = [c], energies = [PottsDynamics.energy(E)],
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
             )
         end
-        c = PottsDynamics.variable(only(PottsDynamics.Symbolics.@variables c(PottsDynamics.t)), :site)
+        c = PottsDynamics.variable(
+            only(PottsDynamics.Symbolics.@variables c(PottsDynamics.t)), :site
+        )
         @test_throws PottsDynamics.PottsCompileError mtkcompile(
             bad(
                 PottsDynamics.SITES =>
@@ -366,7 +369,9 @@ end
         @test site_selfcheck(nowrite, Moore(1)) < 1.0e-9 &&
             site_selfcheck(noclear, Moore(1)) < 1.0e-9
         # a write at the source changes pairs away from the target: rejected
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(SourceWriteContacts(; name = :sw))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            SourceWriteContacts(; name = :sw)
+        )
     end
 end
 
@@ -472,7 +477,8 @@ end
             @test length(PottsDynamics._p(sys, :energies)) == 3
             @test site_selfcheck(prob, Moore(1)) < 1.0e-9
         end
-        @test PottsDynamics.lookup(SiteContactsBase(; name = :b), :v′) isa PottsDynamics.QuantityVector
+        @test PottsDynamics.lookup(SiteContactsBase(; name = :b), :v′) isa
+            PottsDynamics.QuantityVector
         # not a site variable
         @test_throws ArgumentError PottsDynamics.lookup(SiteContactsBase(; name = :b), :J′)
     end
@@ -506,7 +512,9 @@ end
             PottsDynamics.PottsSystem(;
                 name = :bad,
                 kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
-                energies = [PottsDynamics.energy(PottsDynamics.CONTACTS => PottsDynamics.B.target)],
+                energies = [
+                    PottsDynamics.energy(PottsDynamics.CONTACTS => PottsDynamics.B.target),
+                ],
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
             )
         )
@@ -666,8 +674,8 @@ end
 
 # Component bindings (an MTK value given as an expression): an expression of the component's
 # parameters is evaluated at build (test/mtk_native.jl); any other binding is rejected by
-# name only where PottsDynamics reads it; a binding of a continuous observed variable (its equation
-# gives its value) stays ignored
+# name only where PottsDynamics reads it; a binding of a continuous observed variable (its
+# equation gives its value) stays ignored
 
 @testitem "a gather in an on-copy update's index: numbered, in the footprint, same as \
     named" setup = [SymbolicSetup] tags = [

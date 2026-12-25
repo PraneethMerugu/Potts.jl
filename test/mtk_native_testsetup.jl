@@ -251,7 +251,9 @@ end
     @sweep Metropolis(; temperature = 1.0)
 end
 
-const _MN_DEFAULT_COMP = MTKB.System(PottsDynamics.Equation[], PottsDynamics.t; name = :comp)
+const _MN_DEFAULT_COMP = MTKB.System(
+    PottsDynamics.Equation[], PottsDynamics.t; name = :comp
+)
 
 @potts_model ComponentRoute begin
     @structural_parameters comp_sys = _MN_DEFAULT_COMP

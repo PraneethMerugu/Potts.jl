@@ -126,7 +126,8 @@ end
     @sweep Metropolis(; temperature = 4.0)
 end
 
-# a model that reads no moments: `sol[PottsDynamics.B.eccentricity]` is refused after the run
+# a model that reads no moments: `sol[PottsDynamics.B.eccentricity]` is refused after the
+# run
 @potts_model ShapeNone begin
     @structural_parameters lattice = (16, 16)
     @kinds medium A
@@ -315,7 +316,7 @@ end
         sol3 = solve(p3, SequentialCPM())
         e = refusal(() -> sol3[PottsDynamics.B.orientation])
         @test e isa ArgumentError && occursin("2D lattices only", sprint(showerror, e))
-        @test refusal(() -> sol3[PottsDynamics.B.eccentricity]) === nothing          # control
+        @test refusal(() -> sol3[PottsDynamics.B.eccentricity]) === nothing  # control
         # a descriptor indexed by a site
         msg = refusal_text(() -> shape_problem(ShapeAtSite, (16, 16)))
         @test occursin("needs a cell", msg) && occursin("owner[s]", msg)
@@ -339,6 +340,6 @@ end
         @test e isa ArgumentError
         msg = sprint(showerror, e)
         @test occursin("no moment trackers", msg) && occursin("@observed", msg)
-        @test refusal(() -> sol[PottsDynamics.B.volume]) === nothing                 # control
+        @test refusal(() -> sol[PottsDynamics.B.volume]) === nothing  # control
     end
 end

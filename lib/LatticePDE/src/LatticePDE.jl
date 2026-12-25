@@ -179,7 +179,8 @@ See also [`Upwind1`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 abstract type AbstractAdvectionScheme end
 """
@@ -455,7 +456,8 @@ See also [`get_lattice_placement`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticePlacement end
 """
@@ -467,7 +469,8 @@ See also [`get_lattice_storage`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticeStorage end
 """
@@ -479,7 +482,8 @@ See also [`get_lattice_level`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticeLevel end
 """
@@ -572,7 +576,8 @@ grid; the tag, not the name, marks it.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticeSpacing end
 """
@@ -585,7 +590,8 @@ that generates its input variables (PottsDynamics' `kind__in`) sets it to the us
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticeInputName end
 """
@@ -618,7 +624,8 @@ The `lattice_placement` metadata of the symbolic variable `x`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 get_lattice_placement(x) = _meta(x, LatticePlacement)
 """
@@ -634,7 +641,8 @@ The `lattice_storage` metadata of the symbolic variable `x`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 get_lattice_storage(x) = _meta(x, LatticeStorage)
 """
@@ -650,7 +658,8 @@ The `lattice_level` metadata of the symbolic variable `x`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 get_lattice_level(x) = _meta(x, LatticeLevel)
 """
@@ -666,7 +675,8 @@ The `lattice_spacing` metadata of the parameter `x`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 get_lattice_spacing(x) = _meta(x, LatticeSpacing)
 """
@@ -682,7 +692,8 @@ The `lattice_input_name` metadata of the input `x`, or of its operation.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function get_lattice_input_name(x)
     n = _meta(x, LatticeInputName)
@@ -728,7 +739,8 @@ See also [`check_vocabulary`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 vocabulary_issues(sys::PDESystem) = vocabulary_issues(get_eqs(sys), get_bcs(sys))
 function vocabulary_issues(eqs, bcs = Equation[])
@@ -756,7 +768,8 @@ Check the system against the LatticePDE surface.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function check_vocabulary(args...)
     issues = vocabulary_issues(args...)

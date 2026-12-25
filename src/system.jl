@@ -1,6 +1,6 @@
 # `PottsSystem`: the authored model, an MTK `AbstractSystem` wrapping a complete inner
-# `System` (a light container: PottsDynamics keeps its own payload next to it). `mtkcompile` turns
-# it into a `CompiledPottsSystem` (compile.jl).
+# `System` (a light container: PottsDynamics keeps its own payload next to it). `mtkcompile`
+# turns it into a `CompiledPottsSystem` (compile.jl).
 
 """
     DiscreteBlock
@@ -115,8 +115,8 @@ Base.@kwdef struct PottsPart
     structural::NamedTuple = (;)
     # term → where it was written
     sources::IdDict{Any, LineNumberNode} = IdDict{Any, LineNumberNode}()
-    # PottsDynamics' own build record (`_BuiltFeatures`, draws.jl); never MTK metadata, never in
-    # code or fingerprint. MTK's metadata (`PottsSweepSpec`) is the inner System's.
+    # PottsDynamics' own build record (`_BuiltFeatures`, draws.jl); never MTK metadata,
+    # never in code or fingerprint. MTK's metadata (`PottsSweepSpec`) is the inner System's.
     metadata::Base.ImmutableDict{DataType, Any} = Base.ImmutableDict{DataType, Any}()
     bindings::Vector{FieldBinding} = FieldBinding[]
 end
@@ -146,8 +146,8 @@ MTK's accessors read the inner System:
   namespaced `dc₊y`.
 - `unknowns(sys)`: the declared variables of every scope plus each component's unknowns.
   It never lists the lattice ownership, kinds, built-in cell properties or a field. The
-  fields and their equations are in [`PottsDynamics.fields`](@ref)`(sys)`, a `PDESystem`, and
-  `sys.c` still names the field `c`.
+  fields and their equations are in [`PottsDynamics.fields`](@ref)`(sys)`, a `PDESystem`,
+  and `sys.c` still names the field `c`.
 - `parameters(sys)`, `observed(sys)` (one `name ~ expr` per `@observed` quantity),
   `initial_conditions(sys)` (each parameter's value: its default, or the keyword that
   overrides it), `bindings(sys)`, `guesses(sys)`, `inputs(sys)`, `outputs(sys)`,
@@ -187,8 +187,9 @@ that names the route. So does `toggle_namespacing`. Every SciMLBase problem cons
 (`ODEProblem`, `JumpProblem`, …) throws an `ArgumentError` that names `PottsProblem`.
 Other ModelingToolkitBase functions (`get_eqs`, …) are asked of `PottsDynamics.inner(sys)`.
 [`PottsDynamics.lattice`](@ref)`(sys)` is the model's lattice, and
-[`PottsDynamics.declared_parameters`](@ref)`(sys)` and [`PottsDynamics.declared_variables`](@ref)`(sys)`
-are its own declarations. The fields of the struct are not public.
+[`PottsDynamics.declared_parameters`](@ref)`(sys)` and
+[`PottsDynamics.declared_variables`](@ref)`(sys)` are its own declarations. The fields of
+the struct are not public.
 
 # Examples
 ```julia
@@ -197,7 +198,8 @@ sorting.λ                      # the declared symbol λ
 csys = mtkcompile(sorting)
 ```
 
-See also [`@potts_model`](@ref), [`CompiledPottsSystem`](@ref), [`PottsDynamics.inner`](@ref).
+See also [`@potts_model`](@ref), [`CompiledPottsSystem`](@ref),
+[`PottsDynamics.inner`](@ref).
 """
 struct PottsSystem <: ModelingToolkitBase.AbstractSystem
     name::Symbol                                          # equals nameof(inner)
@@ -243,10 +245,10 @@ Return the complete (flattened) ModelingToolkitBase `System` of a model.
 The System holds the parameters, the cell, model and site variables, their `@equations`,
 the `@observed` quantities and the components. The fields and their equations are not in
 it, because an MTK `System` has one independent variable, the time. They are in
-[`PottsDynamics.fields`](@ref)`(sys)`, a `PDESystem`. Generic MTK code takes the System where it
-needs one: `mtkcompile(PottsDynamics.inner(sys); inputs = …)` compiles the cell and model ODEs
-alone. For a compiled system it is the System of the model as `mtkcompile` lowered it: an
-algebraic variable that it eliminated is among its observed equations.
+[`PottsDynamics.fields`](@ref)`(sys)`, a `PDESystem`. Generic MTK code takes the System
+where it needs one: `mtkcompile(PottsDynamics.inner(sys); inputs = …)` compiles the cell and
+model ODEs alone. For a compiled system it is the System of the model as `mtkcompile`
+lowered it: an algebraic variable that it eliminated is among its observed equations.
 
 # Arguments
 - `sys::PottsSystem` or `csys::CompiledPottsSystem`: the model.
@@ -258,7 +260,8 @@ See also [`PottsDynamics.fields`](@ref), [`PottsDynamics.PottsSweepSpec`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 inner(sys::PottsSystem) = getfield(sys, :inner)
 
@@ -267,8 +270,8 @@ inner(sys::PottsSystem) = getfield(sys, :inner)
 
 Return the Potts payload of a model (kinds, lattice, energies, sweep, …).
 
-A component for `compose` is built with [`PottsDynamics.component`](@ref), which takes the model's
-kinds and lattice and none of its statements.
+A component for `compose` is built with [`PottsDynamics.component`](@ref), which takes the
+model's kinds and lattice and none of its statements.
 
 # Arguments
 - `sys::PottsSystem`: the model.
@@ -285,8 +288,8 @@ part(sys::PottsSystem) = getfield(sys, :part)
 
 Return the MTK `System` `sys` as a component of `model`, for `compose`.
 
-The result is `PottsDynamics.wrap_system(name, sys, nothing, part)`. Its payload has the kinds, the
-lattice and the sweep settings of `model` and no statements (no energies, drives,
+The result is `PottsDynamics.wrap_system(name, sys, nothing, part)`. Its payload has the
+kinds, the lattice and the sweep settings of `model` and no statements (no energies, drives,
 constraints, …), which is what a composed component may carry. A Catalyst reaction
 network `rn` is
 `PottsDynamics.component(name, Catalyst.ode_model(complete(rn)), model)`.
@@ -316,19 +319,19 @@ end
 
 Return the `PDESystem` `pdesys` as fields of `model`, for `compose`.
 
-`compose(model, [PottsDynamics.component(:drug, pdesys, model)])` adds each dependent variable `c`
-as the field `drug₊c`, each parameter `k` as the parameter `drug₊k` (with its value), each
-equation as a field equation and each condition as a condition of the model. So the fields
-run as the fields of `@fields` do: with the default field solver, or by name in
+`compose(model, [PottsDynamics.component(:drug, pdesys, model)])` adds each dependent
+variable `c` as the field `drug₊c`, each parameter `k` as the parameter `drug₊k` (with its
+value), each equation as a field equation and each condition as a condition of the model. So
+the fields run as the fields of `@fields` do: with the default field solver, or by name in
 `FieldGroups(:drug₊c => …)`. A condition at the start time, `c(0, x, y) ~ v`, is the
 field's initial value. Its time interval is not read (the problem's `tspan` is).
 
 The spatial domain is the lattice's, in the model's length unit: axis `d` spans
 `[0, dims[d] · spacing[d]]` (`[0, dims[d]]` without `@lattice spacing`), the domain that
-`PottsDynamics.fields(model)` gives. Another interval throws an `ArgumentError` that names both.
-The CPM fills an input variable (`[input = true]`) by its `lattice_input_name`, or else by
-its own name. `"kind"` is the kind of each site (0 for the medium), and the name of a field
-or site variable of the model reads that variable.
+`PottsDynamics.fields(model)` gives. Another interval throws an `ArgumentError` that names
+both. The CPM fills an input variable (`[input = true]`) by its `lattice_input_name`, or
+else by its own name. `"kind"` is the kind of each site (0 for the medium), and the name of
+a field or site variable of the model reads that variable.
 
 # Arguments
 - `name::Symbol`: the component name; `pdesys` must have this name.
@@ -368,8 +371,8 @@ extends the result reads them by name (`@extend c = base = …`, then
 The field compiler fills each binding per site every MCS, as it fills the CPM reads of a
 field equation. So `pdesys` itself holds only plain input fields (0/1 or numbers), never a
 Potts quantity. An input left unbound is filled by its `lattice_input_name` (or its name),
-as in [`PottsDynamics.component`](@ref): `kind`, `owner`, `position`, `site`, `mcs`, `time`, or a
-field or site variable of the model.
+as in [`PottsDynamics.component`](@ref): `kind`, `owner`, `position`, `site`, `mcs`, `time`,
+or a field or site variable of the model.
 
 The spatial domain of `pdesys` is the lattice's, in the model's length unit (axis `d`
 spans `[0, dims[d] · spacing[d]]`). An axis that `pdesys` gives no interval for takes that
@@ -377,9 +380,10 @@ one; a given interval must equal it. Its time interval is not read (the problem'
 is). A name that `model` already has throws an `ArgumentError`: compose `pdesys` as a
 component to namespace it. `pdesys` stays a plain MTK system.
 [`PottsDynamics.fields`](@ref)`(model)` is the PDESystem of the coupled model's fields (each
-binding written in as its CPM input), and [`PottsDynamics.field_inputs`](@ref) gives the current
-values of its inputs. So
-`discretize(PottsDynamics.fields(model), disc; inputs = collect(PottsDynamics.field_inputs(integ)))`
+binding written in as its CPM input), and [`PottsDynamics.field_inputs`](@ref) gives the
+current values of its inputs. So
+`discretize(PottsDynamics.fields(model), disc;
+inputs = collect(PottsDynamics.field_inputs(integ)))`
 solves the fields with any SciML solver at the CPM state of an integrator, and
 `PottsDynamics.field_inputs(integ, pdesys)` gives the inputs of `pdesys` itself.
 
@@ -397,22 +401,27 @@ model and are reached by name only (`sol[:c]`).
 # Keywords
 - `inputs = ()`: bindings `input => expr` of each input of `pdesys` (a dependent variable
   declared `[input = true]`) to a CPM expression at a site, for example
-  `[endo => PottsDynamics.is_kind(model, :A), vol => PottsDynamics.at(PottsDynamics.B.volume, PottsDynamics.B.owner)]`. A
-  key is the input variable (`endo` or `endo(t, x, y)`) or its name. A `Bool` input
+  `[endo => PottsDynamics.is_kind(model, :A),
+  vol => PottsDynamics.at(PottsDynamics.B.volume, PottsDynamics.B.owner)]`.
+  A key is the input variable (`endo` or `endo(t, x, y)`) or its name. A `Bool` input
   (`endo(..)::Bool`) takes a truth value. A kind is compared by its number
-  ([`PottsDynamics.is_kind`](@ref), or `PottsDynamics.kind == PottsDynamics.lookup(model, :A)`):
-  `PottsDynamics.kind == :A` is Julia's constant `false`, and a binding to a constant truth value
-  throws an `ArgumentError` that says so.
+  ([`PottsDynamics.is_kind`](@ref), or
+  `PottsDynamics.kind == PottsDynamics.lookup(model, :A)`): `PottsDynamics.kind == :A` is
+  Julia's constant `false`, and a binding to a constant truth value throws an
+  `ArgumentError` that says so.
 
 # Returns
 - `PottsSystem`: the coupled model.
 
 # Examples
 ```julia
-coupled = PottsDynamics.couple(model, pdesys; inputs = [endo => PottsDynamics.is_kind(model, :A)])
+coupled = PottsDynamics.couple(
+    model, pdesys; inputs = [endo => PottsDynamics.is_kind(model, :A)]
+)
 ```
 
-See also [`PottsDynamics.is_kind`](@ref), [`PottsDynamics.fields`](@ref), [`PottsDynamics.field_inputs`](@ref).
+See also [`PottsDynamics.is_kind`](@ref), [`PottsDynamics.fields`](@ref),
+[`PottsDynamics.field_inputs`](@ref).
 """
 function couple(model::PottsSystem, pdesys::ModelingToolkitBase.PDESystem; inputs = ())
     what = "PottsDynamics.couple"
@@ -429,11 +438,11 @@ end
 Return the test that a site's kind is `name` (or one of `name, names…`), for a binding of
 [`PottsDynamics.couple`](@ref).
 
-One name gives `PottsDynamics.kind == PottsDynamics.lookup(model, name)`. Several names give a membership
-test, `ismember(PottsDynamics.kind, (a, b))`. The first kind (the medium, normally `:medium`) is
-number 0.
-`PottsDynamics.kind == :A` is Julia's constant `false`; `is_kind` is the way to compare a kind by
-name.
+One name gives `PottsDynamics.kind == PottsDynamics.lookup(model, name)`. Several names give
+a membership test, `ismember(PottsDynamics.kind, (a, b))`. The first kind (the medium,
+normally `:medium`) is number 0.
+`PottsDynamics.kind == :A` is Julia's constant `false`; `is_kind` is the way to compare a
+kind by name.
 
 # Arguments
 - `model::PottsSystem`: the model whose kinds are named.
@@ -452,7 +461,8 @@ See also [`PottsDynamics.couple`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function is_kind(model::PottsSystem, names::Symbol...)
     ks = _p(model, :kinds)
@@ -464,8 +474,8 @@ function is_kind(model::PottsSystem, names::Symbol...)
         k === nothing && throw(
             ArgumentError(
                 string(
-                    "PottsDynamics.is_kind: `", n, "` is not a kind of `", nameof(model), "`; its ",
-                    "kinds are ", join(("`$k`" for k in ks), ", ")
+                    "PottsDynamics.is_kind: `", n, "` is not a kind of `", nameof(model),
+                    "`; its ", "kinds are ", join(("`$k`" for k in ks), ", ")
                 )
             )
         )
@@ -492,11 +502,11 @@ end
 
 Return the `PDESystem` of a model's fields.
 
-A model built by `@potts_model`, `PottsDynamics.couple` or `compose` has its PDESystem built from
-the field variables, equations and conditions of its coupled PDESystems. A compiled model
-returns the one that `mtkcompile` built. A hand-wrapped PDESystem
-([`PottsDynamics.wrap_system`](@ref)) is returned as given. Either carries the model's defaults as
-`initial_conditions` (each field's initial value and each parameter's value), so
+A model built by `@potts_model`, `PottsDynamics.couple` or `compose` has its PDESystem built
+from the field variables, equations and conditions of its coupled PDESystems. A compiled
+model returns the one that `mtkcompile` built. A hand-wrapped PDESystem
+([`PottsDynamics.wrap_system`](@ref)) is returned as given. Either carries the model's
+defaults as `initial_conditions` (each field's initial value and each parameter's value), so
 LatticePDE's `discretize` takes it as a plain PDE system. Its conditions are those of the
 coupled PDESystems, as `discretize` takes them.
 
@@ -512,8 +522,8 @@ Its CPM couplings are `input = true` dependent variables, each with a name
 
 [`PottsDynamics.field_inputs`](@ref) gives their values by these names. By hand, pass
 `inputs = [:kind => K, :vol => V]`, with `K` the kind number of each site (0 for the
-medium). For a coupled PDESystem of your own, `PottsDynamics.field_inputs(integ, pdesys)` gives
-its inputs.
+medium). For a coupled PDESystem of your own, `PottsDynamics.field_inputs(integ, pdesys)`
+gives its inputs.
 
 # Arguments
 - `sys::PottsSystem` or `c::CompiledPottsSystem`: the model.
@@ -632,7 +642,8 @@ function _renamed_input(u, w::Symbol)
         init = f(args...)
     )
 end
-# generated input name => the name `PottsDynamics.fields` gives it (the filled inputs of `sys`)
+# generated input name => the name `PottsDynamics.fields` gives it (the filled inputs of
+# `sys`)
 function _input_names(sys::PottsSystem)
     filled = _field_inputs(sys)
     out = Dict{Symbol, String}()
@@ -763,7 +774,8 @@ end
 """
     PottsSystem(; name, kinds, lattice, sweep, kwargs..., checks = true)
 
-Build a model from its payload, `PottsDynamics.PottsPart(; kinds, lattice, sweep, kwargs...)`.
+Build a model from its payload,
+`PottsDynamics.PottsPart(; kinds, lattice, sweep, kwargs...)`.
 
 The inner System is built from the declared parameters, variables, `@equations`,
 `@initialization_equations`, `@observed` and `@components`.
@@ -994,8 +1006,8 @@ end
 _empty_inner(name) = ModelingToolkitBase.System(Equation[], _unwrap(t); name)
 
 # The inner System of a model: its quantities, equations, observed equations and components.
-# MTK's component checks run; its unit check does not (`mtkcompile` runs PottsDynamics' own, which
-# names the statement: a built-in such as `volume` carries the lattice's units there).
+# MTK's component checks run; its unit check does not (`mtkcompile` runs PottsDynamics' own,
+# which names the statement: a built-in such as `volume` carries the lattice's units there).
 # The fields stay out of it: an MTK `System` has one independent variable, the time, so
 # a field equation there would be a scalar ODE with free spatial symbols. The field
 # variables and every field equation (a rate, a map, a steady row, an aux field `K ~ rhs`,
@@ -1181,8 +1193,8 @@ function _lower_inner(sys::PottsSystem, what::AbstractString)
     end
     for s in subs
         nameof(s) in declared && continue          # an `@components` system of the payload
-        # a subsystem built from a Potts payload (`get_parent(PottsDynamics.inner(m))` wrapped by
-        # hand) carries what a `compose` component may not; check it the same way
+        # a subsystem built from a Potts payload (`get_parent(PottsDynamics.inner(m))`
+        # wrapped by hand) carries what a `compose` component may not; check it the same way
         m = SymbolicUtils.getmetadata(s, _BuiltFrom, nothing)
         m isa Tuple && m[1] isa PottsPart && _check_component_part(nameof(s), m[1], what, E)
         for q in M.parameters(s)
@@ -1258,9 +1270,10 @@ function _lower_inner(sys::PottsSystem, what::AbstractString)
     diff = _inner_diff(I, getfield(w, :inner))
     if isempty(diff)
         # a PDESystem that `mtkcompile` built from this payload (a compiled model's `sys`
-        # composed again) is the payload's own (`_FieldsFrom` proves PottsDynamics' `mtkcompile`
-        # built it; fields always compile from the payload, so w has none); any other
-        # PDESystem is the model's fields, moved into the payload under their own names
+        # composed again) is the payload's own (`_FieldsFrom` proves PottsDynamics'
+        # `mtkcompile` built it; fields always compile from the payload, so w has none); any
+        # other PDESystem is the model's fields, moved into the payload under their own
+        # names
         _foreign_fields(sys) || return w
         pde_part = try
             _with_pde(w, getfield(w, :part), getfield(sys, :fields), nothing, what)
@@ -1318,8 +1331,8 @@ end
 
 MTK's `compose` for a Potts model: `p` with the systems `cs` as components. A component is a
 [`PottsDynamics.component`](@ref), or an MTK `System` or `PDESystem` itself (taken as
-`PottsDynamics.component(nameof(c), c, p)`). The inner Systems are composed (MTK's `compose` on
-the unflattened hierarchies, `get_parent`), completed and wrapped, so `sys.c.x` is the
+`PottsDynamics.component(nameof(c), c, p)`). The inner Systems are composed (MTK's `compose`
+on the unflattened hierarchies, `get_parent`), completed and wrapped, so `sys.c.x` is the
 quantity `c₊x` of component `c` and nested compositions match composing the raw Systems.
 The `PDESystem`s are merged; the payload is `p`'s, with each component's field bindings
 under its name. A component's own CPM statements (energies, drives, …) are an
@@ -1330,8 +1343,8 @@ model parameters `c₊k`). An `ArgumentError` names what a component cannot carr
 (field bindings are not compiled into components), quantities per site, cell, link or field,
 kind tables, neighborhoods, kind classes, obstacle kinds, a schedule, field conditions, its
 own `@components`, kinds or a lattice other than the model's, or a name the model already
-uses (a component or a quantity). A component's PDESystem ([`PottsDynamics.component`](@ref) of a
-`PDESystem`) joins the model's fields: its fields, parameters, equations and conditions
+uses (a component or a quantity). A component's PDESystem ([`PottsDynamics.component`](@ref)
+of a `PDESystem`) joins the model's fields: its fields, parameters, equations and conditions
 become the model's, named `c₊x`, and the result is rebuilt from its payload. A component's
 sweep and structural keywords are its constructor's and are not read. Units and guesses of a
 component's quantities are kept; their types are not (a component's unknowns and parameters
@@ -1421,7 +1434,8 @@ function _as_component(c, p::PottsSystem)
     throw(
         ArgumentError(
             "compose: a component of the Potts model `$(nameof(p))` is a Potts model, an " *
-                "MTK `System` or `PDESystem`, or a `PottsDynamics.component`; got a $(typeof(c))"
+                "MTK `System` or `PDESystem`, or a `PottsDynamics.component`; \
+                got a $(typeof(c))"
         )
     )
 end
@@ -1759,17 +1773,18 @@ function _check_kind_classes(sys)
     return nothing
 end
 
-# Suffixes of the state slots PottsDynamics adds (ODE and tick scratch, double-buffered fields): a
-# declared name ending in one would collide with them. Every declared name is checked
-# (D-130): scalar and vector variables and parameters and `@observed` names here, component
-# names when components are bound (`_bind_components`, and the rebuilt system's names).
+# Suffixes of the state slots PottsDynamics adds (ODE and tick scratch, double-buffered
+# fields): a declared name ending in one would collide with them. Every declared name is
+# checked (D-130): scalar and vector variables and parameters and `@observed` names here,
+# component names when components are bound (`_bind_components`, and the rebuilt system's
+# names).
 const _INTERNAL_SUFFIXES = ("__ode", "__tick", "__next", "__in", "__mask")
 function _check_internal_suffix(what, n::Symbol)
     for suf in _INTERNAL_SUFFIXES
         endswith(String(n), suf) && throw(
             ArgumentError(
-                "$what `$n`: names ending in `$suf` are reserved for PottsDynamics' internal \
-                    state slots; choose another name"
+                "$what `$n`: names ending in `$suf` are reserved for PottsDynamics' \
+                    internal state slots; choose another name"
             )
         )
     end

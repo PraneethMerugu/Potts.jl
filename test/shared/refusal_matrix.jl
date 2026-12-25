@@ -13,8 +13,8 @@ const SB = PottsDynamics.SciMLBase
 
 const CONSTRUCTORS = Any[
     SB.ODEProblem, SB.NonlinearProblem, SB.SteadyStateProblem, SB.SDEProblem, SB.DAEProblem,
-    PottsDynamics.JumpProcesses.JumpProblem, SB.OptimizationProblem, SB.DDEProblem, SB.SDDEProblem,
-    SB.BVProblem,
+    PottsDynamics.JumpProcesses.JumpProblem, SB.OptimizationProblem, SB.DDEProblem,
+    SB.SDDEProblem, SB.BVProblem,
     SB.DiscreteProblem, SB.ImplicitDiscreteProblem, SB.NonlinearLeastSquaresProblem,
     SB.LinearProblem,
     SB.IntervalNonlinearProblem, SB.HomotopyProblem,
@@ -86,7 +86,9 @@ end
 variable after the system; a steady-state call without `tspan`): every one must be
 REFUSED."""
 function shapes(W)
-    x = first(MTKB.unknowns(PottsDynamics.inner(W)) ∪ MTKB.parameters(PottsDynamics.inner(W)))
+    x = first(
+        MTKB.unknowns(PottsDynamics.inner(W)) ∪ MTKB.parameters(PottsDynamics.inner(W))
+    )
     out = Pair{String, Symbol}[]
     for P in CONSTRUCTORS
         n = nameof(P)

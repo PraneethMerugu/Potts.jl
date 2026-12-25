@@ -74,8 +74,13 @@ end
         hand(o, md) = PottsDynamics.SweepSpec(:metropolis, 1.0, min, o, md)
         function sys(sw)
             return PottsDynamics.PottsSystem(;
-                name = :hand, kinds = [:medium, :A], lattice = PottsDynamics.lattice_spec((8, 8)),
-                energies = [PottsDynamics.energy(PottsDynamics.cells(1) => (PottsDynamics.B.volume - 9.0)^2)],
+                name = :hand, kinds = [:medium, :A],
+                lattice = PottsDynamics.lattice_spec((8, 8)),
+                energies = [
+                    PottsDynamics.energy(
+                        PottsDynamics.cells(1) => (PottsDynamics.B.volume - 9.0)^2
+                    ),
+                ],
                 sweep = sw
             )
         end
@@ -100,8 +105,12 @@ end
         iscomb(e) = e isa ArgumentError
         anon = (a, b) -> a
         for c in (anon, Base.Fix2(anon, 1))
-            @test iscomb(solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0)))
-            @test iscomb(solver_err(() -> sys(PottsDynamics.SweepSpec(:barker, 1.0, c, 0.0, 1.0))))
+            @test iscomb(
+                solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0))
+            )
+            @test iscomb(
+                solver_err(() -> sys(PottsDynamics.SweepSpec(:barker, 1.0, c, 0.0, 1.0)))
+            )
         end
         for c in (max, SweepMix(0.3), Base.Fix2(min, 1))
             @test PottsDynamics.SweepSpec(:metropolis, 1.0, c, 0.0, 1.0).combine === c
@@ -114,7 +123,9 @@ end
         # the order of `@sweep`'s checks: offset, then combine, then mcs_duration
         @test isoff(solver_err(() -> spec(offset = NaN, combine = anon, mcs_duration = 0)))
         @test iscomb(solver_err(() -> spec(combine = anon, mcs_duration = 0)))
-        @test isoff(solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, anon, NaN, 0)))
+        @test isoff(
+            solver_err(() -> PottsDynamics.SweepSpec(:metropolis, 1.0, anon, NaN, 0))
+        )
         # accepted values are stored as `float` of the value (its own float type), by
         # `@sweep` and by hand alike
         for md in (1, 0.5f0, 3 // 2, big"0.25", 1.0e300, floatmin(Float64), nextfloat(0.0))
@@ -167,7 +178,8 @@ end
         @test PottsDynamics._symkey(solver_nest(3)) isa String
         cyc = Ref{Any}(nothing)
         cyc[] = cyc
-        @test solver_err(() -> PottsDynamics._symkey(cyc)) isa PottsDynamics.PottsCompileError
+        @test solver_err(() -> PottsDynamics._symkey(cyc)) isa
+            PottsDynamics.PottsCompileError
     end
 end
 

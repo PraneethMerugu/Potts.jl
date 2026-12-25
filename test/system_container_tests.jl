@@ -298,7 +298,8 @@ end
                 m.sig.parameters[1]
             end
             home = f <: Type ? nothing : parentmodule(f.instance)
-            (m.module === PottsDynamics && home !== PottsDynamics && home !== nothing) && push!(owned, m)
+            (m.module === PottsDynamics && home !== PottsDynamics && home !== nothing) &&
+                push!(owned, m)
         end
         names = sort(
             [
@@ -401,8 +402,10 @@ end
         @test W.fields isa WL_MTKB.AbstractSystem &&
             any(isequal(unwrap(W.fields.yd)), unknowns(W))
         @test PottsDynamics.inner(W) isa WL_MTKB.System && !(W.inner isa WL_MTKB.System)
-        @test PottsDynamics.part(W) isa PottsDynamics.PottsPart && !(W.part isa PottsDynamics.PottsPart)
-        @test PottsDynamics.fields(W) isa WL_MTKB.PDESystem && !(W.fields isa WL_MTKB.PDESystem)
+        @test PottsDynamics.part(W) isa PottsDynamics.PottsPart &&
+            !(W.part isa PottsDynamics.PottsPart)
+        @test PottsDynamics.fields(W) isa WL_MTKB.PDESystem &&
+            !(W.fields isa WL_MTKB.PDESystem)
         # compose, wrap, show, compile and solve keep working when those names exist as
         # properties
         cw = mtkcompile(W)
@@ -410,8 +413,8 @@ end
         σ = zeros(Int32, 8, 8)
         σ[3:5, 3:5] .= 1
         prob = PottsProblem(
-            cw, [ownership => σ, kind => [1]], (0, 2); ode_solver = PottsDynamics.RK4(substeps = 4),
-            field_solver = ExplicitEuler()
+            cw, [ownership => σ, kind => [1]], (0, 2);
+            ode_solver = PottsDynamics.RK4(substeps = 4), field_solver = ExplicitEuler()
         )
         @test :inner in propertynames(prob.u0.model) &&
             :fields₊yd in propertynames(prob.u0.model) && :part in propertynames(prob.p)

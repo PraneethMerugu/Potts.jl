@@ -297,7 +297,9 @@ function cases(T)
         "merks2006_100" =>
             () -> PottsProblem(
             Merks2006(; name = :m6, lattice = (100, 100)),
-            PottsDynamics.layout(merks2006_layout(; lattice = (100, 100), n = 25), (100, 100)), (
+            PottsDynamics.layout(
+                merks2006_layout(; lattice = (100, 100), n = 25), (100, 100)
+            ), (
                 0, 10^6,
             ); T,
             field_solver = ExplicitEuler(substeps = 15)

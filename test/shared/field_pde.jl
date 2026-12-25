@@ -6,9 +6,10 @@
 # independent variables.
 module FieldPDE
 using PottsDynamics: PottsDynamics
-using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, Shift, @variables, @parameters
-using PottsDynamics.LatticePDE: laplacian, masked, lattice_domain, pdesystem, DivKGrad, Advect,
-    Upwind1, Coarse, step_index, ismember
+using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, Shift, @variables,
+    @parameters
+using PottsDynamics.LatticePDE: laplacian, masked, lattice_domain, pdesystem, DivKGrad,
+    Advect, Upwind1, Coarse, step_index, ismember
 const t = PottsDynamics.t
 const Dt = Differential(t)
 @parameters x y z

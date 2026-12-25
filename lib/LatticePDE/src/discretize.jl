@@ -237,7 +237,8 @@ a problem's parameters do.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct CompiledField{N}
     program::Program{N}
@@ -704,7 +705,8 @@ in `c`; algebraic `K ~ expr` become kernels `aux:K`. Masked conditions declare a
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function symbolic_discretize(
         sys::PDESystem, disc::LatticeDiscretization{N};

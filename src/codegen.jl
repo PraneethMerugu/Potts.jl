@@ -526,7 +526,7 @@ const _PROP_LOCALS = quote
     new = prop.new
     target = prop.target
     source = prop.source
-    k_old = PottsDynamics._cellkind(st, old)       # `kind[old]`/`kind[new]` read these (D-014)
+    k_old = PottsDynamics._cellkind(st, old)  # `kind[old]`/`kind[new]` read these (D-014)
     k_new = PottsDynamics._cellkind(st, new)
 end
 
@@ -553,14 +553,15 @@ const _SPECULATION_SAFE_NAMES = (
     :+, :-, :*, :/, :exp, :max, :min, :abs, :ifelse, :(==), :!=, :<, :<=, :>, :>=, :!,
     :&, :|, :xor, :isless, :zero, :one, :size, :(:),
 )
-# qualified helpers (`PottsDynamics._cellval`, …): reads with a bounds proof for every cell id in
-# `0:capacity` and site in `1:nsites`, and conversions that cannot throw
+# qualified helpers (`PottsDynamics._cellval`, …): reads with a bounds proof for every cell
+# id in `0:capacity` and site in `1:nsites`, and conversions that cannot throw
 const _SPECULATION_SAFE_HELPERS = (
-    "PottsDynamics._cellval", "PottsDynamics._cellkind", "PottsDynamics._slotval", "PottsDynamics._slotkind",
-    "PottsDynamics._tofloat", "PottsDynamics._nonzero",
-    "PottsDynamics._coarse_site", "PottsDynamics._LagView", "PottsDynamics._CellLagView", "PottsDynamics._window_start",
-    "PottsDynamics.LatticeFields.Compile.powi", "CorePotts.cluster_of", "CorePotts.same_cluster",
-    "CorePotts.owner_kind", "CorePotts.weight",
+    "PottsDynamics._cellval", "PottsDynamics._cellkind", "PottsDynamics._slotval",
+    "PottsDynamics._slotkind", "PottsDynamics._tofloat", "PottsDynamics._nonzero",
+    "PottsDynamics._coarse_site", "PottsDynamics._LagView", "PottsDynamics._CellLagView",
+    "PottsDynamics._window_start",
+    "PottsDynamics.LatticeFields.Compile.powi", "CorePotts.cluster_of",
+    "CorePotts.same_cluster", "CorePotts.owner_kind", "CorePotts.weight",
 )
 function _speculation_safe(ex)
     ex isa Union{Symbol, Number, QuoteNode, LineNumberNode, Nothing, Type} && return true
@@ -663,7 +664,8 @@ end
 # column (a cell value, kind or cluster): the forms whose loads or branches the contact
 # loop without `if ins` hides behind those of other neighbors (`_contact_pair`)
 const _CELL_READS = (
-    "PottsDynamics._slotval", "PottsDynamics._slotkind", "PottsDynamics._cellval", "PottsDynamics._cellkind",
+    "PottsDynamics._slotval", "PottsDynamics._slotkind", "PottsDynamics._cellval",
+    "PottsDynamics._cellkind",
     "CorePotts.cluster_of", "CorePotts.same_cluster", "CorePotts._slot_cluster",
 )
 function _has_branch_or_cellread(ex)
@@ -1024,8 +1026,8 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 T, :site,
                 Dict{Symbol, Any}(
                     :owner => :new, :kind => :k_new, :__site => :target,
-                    :position => :(PottsDynamics._position($T, ctx, target)), :site => :target,
-                    oc_binds...
+                    :position => :(PottsDynamics._position($T, ctx, target)),
+                    :site => :target, oc_binds...
                 ),
                 rn
             )
@@ -1035,7 +1037,8 @@ function _delta_H_expr(c::CompiledPottsSystem, T; drives::Bool = true)
                 T, :site,
                 Dict{Symbol, Any}(
                     :owner => :old, :kind => :k_old, :__site => :target,
-                    :position => :(PottsDynamics._position($T, ctx, target)), :site => :target
+                    :position => :(PottsDynamics._position($T, ctx, target)),
+                    :site => :target
                 ),
                 rn
             )
@@ -2270,10 +2273,10 @@ function _fuse_before(c::CompiledPottsSystem, T, phases, lc, cand)
 end
 
 # Whether generated cell code `ex` (of cell `c`) reads the cell columns `writes` only at its
-# own cell: as `st.cell.x[c]` or `PottsDynamics._cellval(st.cell.x, c)`. Any other use of such a
-# column, of the whole cell state (except a `_CELL_HELPER_READS` helper that reads none of
-# them) or of the whole state (except `PottsDynamics._cellkind(st, c)` with `kind` unwritten) is
-# not.
+# own cell: as `st.cell.x[c]` or `PottsDynamics._cellval(st.cell.x, c)`. Any other use of
+# such a column, of the whole cell state (except a `_CELL_HELPER_READS` helper that reads
+# none of them) or of the whole state (except `PottsDynamics._cellkind(st, c)` with `kind`
+# unwritten) is not.
 function _reads_own_only(ex, writes)
     ok = Ref(true)
     function column(x)
@@ -2304,7 +2307,8 @@ function _reads_own_only(ex, writes)
                 own(x.args[2], x.args[3])
             return
         elseif x.head === :call &&
-                string(x.args[1]) in ("PottsDynamics._cellkind", "PottsDynamics._slotkind") &&
+                string(x.args[1]) in
+                ("PottsDynamics._cellkind", "PottsDynamics._slotkind") &&
                 length(x.args) == 3 && x.args[2] === :st
             :kind in writes && (ok[] = false)
             visit(x.args[3])
@@ -2472,19 +2476,20 @@ end
 # `(; ownership, cell, site, model, history)` (Bool and tuples of names). It follows
 # `st.ownership`, `st.<part>.<name>`, `alias.<name>` for `alias` bound to `st.cell` (a
 # `HostPhase` body's `cell`), the cell helpers below given the whole cell state, and
-# `PottsDynamics._cellkind` / `CorePotts.owner_kind`. `length`/`size` of a leaf read only its shape
-# (not a read).
+# `PottsDynamics._cellkind` / `CorePotts.owner_kind`. `length`/`size` of a leaf read only
+# its shape (not a read).
 const _CELL_HELPER_READS = Dict{String, Tuple{Vararg{Symbol}}}(
     "CorePotts.centroid_distance" => (:volume, :anchor, :m1), "CorePotts.centroid" =>
         (:volume, :anchor, :m1),
-    "CorePotts.centroid_position" => (:volume, :anchor, :m1), "PottsDynamics._centroid_axis" =>
+    "CorePotts.centroid_position" => (:volume, :anchor, :m1),
+    "PottsDynamics._centroid_axis" =>
         (:volume, :anchor, :m1),
     "PottsDynamics._displacement_axis" => (:volume, :anchor, :m1),
     ("CorePotts.$n" => (:volume, :m1, :m2) for n in _SHAPE_NAMES)...,
     "CorePotts.cluster_of" => (:cluster,)
 )
-# (the reference helpers `PottsDynamics._deref_*`, `_sibling`, `_birth` are not listed: code calling
-# them reads the whole cell state, conservatively)
+# (the reference helpers `PottsDynamics._deref_*`, `_sibling`, `_birth` are not listed: code
+# calling them reads the whole cell state, conservatively)
 function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
     σ = Ref(false)
     whole = Ref(false)
@@ -2517,8 +2522,10 @@ function _state_reads(exprs; alias::Union{Nothing, Symbol} = nothing)
                     length(x.args) >= 2 && leaf(x.args[2]) !== nothing
                 foreach(visit, x.args[3:end])           # the shape only
             elseif x.head === :call &&
-                    string(x.args[1]) in
-                    ("PottsDynamics._cellkind", "PottsDynamics._slotkind", "CorePotts.owner_kind") &&
+                    string(x.args[1]) in (
+                    "PottsDynamics._cellkind", "PottsDynamics._slotkind",
+                    "CorePotts.owner_kind",
+                ) &&
                     length(x.args) >= 2 && x.args[2] === :st
                 push!(parts[:cell], :kind)
                 string(x.args[1]) == "CorePotts.owner_kind" && (σ[] = true)
@@ -2975,7 +2982,8 @@ function _tick_expr(bs, T, rn, scope; scratch = false)
                     $(Expr(:block, keep..., :(return nothing)))
             )
         )
-        any(b -> !isempty(b.kinds), bs) && push!(body, :(kc = PottsDynamics._cellkind(st, c)))
+        any(b -> !isempty(b.kinds), bs) &&
+            push!(body, :(kc = PottsDynamics._cellkind(st, c)))
     end
     writes = Any[]
     for (i, b) in enumerate(bs)
@@ -3752,7 +3760,10 @@ function _convert_pass_fns(c::CompiledPottsSystem, T, v::ConvertSpec)
     entity = _rgf(
         :(
             (st, p, ctx, key, mcs, c) -> begin
-                ($(_kindtest(:(PottsDynamics._cellkind(st, c)), v.domain.kinds)) && $root) ||
+                (
+                    $(_kindtest(:(PottsDynamics._cellkind(st, c)), v.domain.kinds)) &&
+                        $root
+                ) ||
                     return (false, Int32(0), Int32(0))
                 return (true, Int32($(lower(v.from, cenv))), Int32($(lower(v.to, cenv))))
             end

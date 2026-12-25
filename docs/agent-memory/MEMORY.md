@@ -1,6 +1,6 @@
-# Potts.jl Active Memory Index
+# PottsDynamics.jl Active Memory Index
 
-In-repo memory for Potts.jl (`main`). Historical notes (77 files) are preserved verbatim in [archive/](archive/). Compact at every Milestone close (`≤ 25` active entries).
+In-repo memory for PottsDynamics.jl (`main`). Historical notes (77 files) are preserved verbatim in [archive/](archive/). Compact at every Milestone close (`≤ 25` active entries).
 
 ## Active Index (23 entries)
 
@@ -17,7 +17,7 @@ In-repo memory for Potts.jl (`main`). Historical notes (77 files) are preserved 
 10. **[Hardware: `rocm-pc` & Phase 5 `mac-studio`](rocm-metal.md#1-current-hardware-rocm-pc-vs-phase-5-mac-studio)** — `rocm-pc` (gfx1151, ROCm 7.2.1, 128 GB unified RAM) runs all CI/A/Bs/FULL; Metal suites, A/B (`P6.0bi`), and residency (`D-339`, `D-340`) await Phase 5 `mac-studio`.
 11. **[ROCm Diagnostics & MERKS Fix](rocm-metal.md#2-rocm--amdgpu-specifics)** — `DeviceIRScan` enforces zero `double` IR (`D-157`); branch-free small folds (`W0.5`); small `12×12` MERKS `QuasiSteady` tests pass `:V₀ => 9.0` (`D-276`).
 12. **[KA 0.10 Migration Conditions](rocm-metal.md#4-ka-010-migration-conditions-lpka010-w18-d-338)** — KA 0.10 merged (`D-403`); a warm `step!` allocates 0 B at any thread count (`D-404`, #240); open for 0.6: probe-sized CPU lanes (2 today), `Val(1)`, the device `workgroup = nothing` vs `256`.
-13. **[Paper Fidelity & OpenVT](paper-models.md#1-core-paper-policies-d-048d-050-d-146-d-154d-156-d-185)** — All 12 models from `using Potts` alone; paper over code; 4-col deviations table; ship provisional (`D-155`); categorical cell colors, no outlines; American spelling (`STYLE.md`); OpenVT is models + analysis only (`D-372`).
+13. **[Paper Fidelity & OpenVT](paper-models.md#1-core-paper-policies-d-048d-050-d-146-d-154d-156-d-185)** — All 12 models from `using PottsDynamics` alone; paper over code; 4-col deviations table; ship provisional (`D-155`); categorical cell colors, no outlines; American spelling (`STYLE.md`); OpenVT is models + analysis only (`D-372`).
 14. **[Open Paper Models Queue](paper-models.md#2-status-of-the-12-paper-models--openvt-roadmapmd)** — Shipped: `01`, `04`, `09`, `10`; `15` models only (`D-372`); open: `05` (`Bauer 2009`), `06` (`Jiang 2005`), `07` (`Bauer 2007`), `11a` (`Jafari`), `12` (`Zajac`), `13` (`Starruß`), `14c` (`Dal-Castel`), plus `W6.1` Fortuna FULL runs. Deferred post-paper: `08` (`FBCA`) with the FBA operator (#202, 2026-12-09).
 15. **[GitHub Flow](workflow-infra.md#1-github-flow-d-413-the-hub-factory-of-2026-11-30-is-retired)** — GitHub `main` + issues, milestones and PRs; no Hub triggers, bots or Discord (`D-413`); CPU suites on `ubuntu-latest`, `rocm-pc` for ROCm, docs, determinism and the nightly A/B; ≤ 2 auto retries → `needs-human`.
 16. **[`rocm-pc` 40G Scope & A/B Lock](workflow-infra.md#2-rocm-pc-compute--process-rules-pc-kill-policy-pc-queue-two-lanes-d-248)** — Every Julia run uses `~/potts-queue/julia-scoped.sh` (`40G` scope) + `timeout -s KILL`; the runs share `~/potts-queue/ab.lock` and an A/B holds it alone (`tools/pc/README.md`; no pueue); never `pgrep -f`/`pkill -f` or manual `kill`.

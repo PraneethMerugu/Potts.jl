@@ -211,7 +211,9 @@ end
     sys3 = lag_model(
         :(begin end); extra = (:(@observed m ~ $FOLD), :(@observed i1(cell) ~ integral(s)))
     )
-    scope(x) = PottsDynamics._observed_scope(PottsDynamics._expand_observed(mtkcompile(sys3), x))
+    scope(x) = PottsDynamics._observed_scope(
+        PottsDynamics._expand_observed(mtkcompile(sys3), x)
+    )
     @test scope(sys3.s) === scope(sys3.s * (sys3.m - sys3.i1)) === :site
     @test scope(sys3.m - sys3.i1) === :cell && scope(sys3.m) === :model
 end

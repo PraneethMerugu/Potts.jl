@@ -67,8 +67,8 @@
                     (; field_solver = ExplicitEuler()),
                 ),
             ]
-            # Float32 only: the PottsDynamics device suite ends with a scan that no kernel it
-            # compiled holds a `double` (D-157, Metal stands in), and a Float64 problem's
+            # Float32 only: the PottsDynamics device suite ends with a scan that no kernel
+            # it compiled holds a `double` (D-157, Metal stands in), and a Float64 problem's
             # kernels do
             for (label, build, op, kw) in dev, T in (Float32,)
                 prob = PottsProblem(build(), op, (0, 5); T, seed = 7, kw...)

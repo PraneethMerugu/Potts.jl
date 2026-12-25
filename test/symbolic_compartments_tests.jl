@@ -128,7 +128,9 @@ end
                 lattice = PottsDynamics.lattice_spec((8, 8)),
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 energies = [
-                    PottsDynamics.EnergyTerm(PottsDynamics.CellDomain(Int[]), PottsDynamics.B.cluster_volume^2),
+                    PottsDynamics.EnergyTerm(
+                        PottsDynamics.CellDomain(Int[]), PottsDynamics.B.cluster_volume^2
+                    ),
                 ]
             )
         )
@@ -138,7 +140,10 @@ end
                 lattice = PottsDynamics.lattice_spec((8, 8)),
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
                 energies = [
-                    PottsDynamics.EnergyTerm(PottsDynamics.ContactDomain(:contact), PottsDynamics.B.cluster_volume),
+                    PottsDynamics.EnergyTerm(
+                        PottsDynamics.ContactDomain(:contact),
+                        PottsDynamics.B.cluster_volume
+                    ),
                 ]
             )
         )

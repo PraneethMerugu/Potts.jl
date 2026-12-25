@@ -35,7 +35,9 @@
         )
         @test occursin("bound to the constant `false`", e) || (println(e); false)
         # one constant binding, given symbolic: the same refusal as the plain one
-        for (sym, plain) in ((PottsDynamics.Num(false), false), (PottsDynamics.Num(true), true))
+        for (sym, plain) in (
+                (PottsDynamics.Num(false), false), (PottsDynamics.Num(true), true),
+            )
             es, ep = (
                 cp_msg(
                     () -> PottsDynamics.couple(
@@ -53,7 +55,9 @@
         # a numeric input bound to a symbolic constant equals the plain constant (bitwise)
         ms = PottsDynamics.couple(
             host, CpPDE.sys();
-            inputs = [CpPDE.endo => PottsDynamics.kind == 1, CpPDE.vol => PottsDynamics.Num(16.0)]
+            inputs = [
+                CpPDE.endo => PottsDynamics.kind == 1, CpPDE.vol => PottsDynamics.Num(16.0),
+            ]
         )
         mp = PottsDynamics.couple(
             host, CpPDE.sys(); inputs = [
@@ -67,9 +71,14 @@
         mr = PottsDynamics.couple(
             host,
             CpPDE.sys();
-            inputs = [CpPDE.endo => PottsDynamics.kind == PottsDynamics.lookup(host, :A), CpPDE.vol => vol]
+            inputs = [
+                CpPDE.endo => PottsDynamics.kind == PottsDynamics.lookup(host, :A),
+                CpPDE.vol => vol,
+            ]
         )
-        @test count(==(1), PottsDynamics.field_inputs(PottsProblem(mr, cp_op(), (0, 1)))[:kind]) ==
+        @test count(
+            ==(1), PottsDynamics.field_inputs(PottsProblem(mr, cp_op(), (0, 1)))[:kind]
+        ) ==
             32
     end
 end

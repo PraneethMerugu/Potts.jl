@@ -238,7 +238,9 @@ end
             for k in 1:2
                 @test PottsDynamics._displacement_axis(Float64, st.cell, lat, prop, 1, k) ≈
                     mean_x(σ2, k) - mean_x(σ, k)
-                @test PottsDynamics._displacement_axis(Float64, st.cell, lat, prop, 2, k) == 0
+                @test PottsDynamics._displacement_axis(
+                    Float64, st.cell, lat, prop, 2, k
+                ) == 0
             end
         end
         s = solve(p, SequentialCPM())
@@ -556,8 +558,8 @@ end
         lat = prob.lattice
         t, s = (8, 5), (7, 5)
         prop = PottsDynamics.CorePotts.Proposal(
-            PottsDynamics.CorePotts.linear_index(lat, t), PottsDynamics.CorePotts.linear_index(lat, s), t,
-            1,
+            PottsDynamics.CorePotts.linear_index(lat, t),
+            PottsDynamics.CorePotts.linear_index(lat, s), t, 1,
             prob.u0.ownership[t...], prob.u0.ownership[s...]
         )
         @test prob.f.delta_H(prob.u0, prob.p, prop, PottsDynamics._host_ctx(prob)) ==

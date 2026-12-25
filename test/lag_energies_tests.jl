@@ -852,7 +852,9 @@ end
     # also a discrete component's Bool node (`grn.gA[3]` is `value_at(_nonzero(gA), 3)`)
     kd = PottsDynamics.ModelingToolkitBase.ShiftIndex(PottsDynamics.t, 0)
     PottsDynamics.ModelingToolkitBase.@variables gA(PottsDynamics.t)::Bool = false
-    grn = PottsDynamics.ModelingToolkitBase.System([gA(kd) ~ !gA(kd - 1)], PottsDynamics.t; name = :grn)
+    grn = PottsDynamics.ModelingToolkitBase.System(
+        [gA(kd) ~ !gA(kd - 1)], PottsDynamics.t; name = :grn
+    )
     e = lag_refusal(
         quote
             cells(A) => lag(grn.gA[3], 2) * volume

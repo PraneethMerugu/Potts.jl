@@ -26,7 +26,8 @@
     function measure()
         sys = CallAllocs(; name = :ca)
         op = PottsDynamics.layout(
-            PottsDynamics.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]), sys
+            PottsDynamics.Tiling((4, 4); region = (5:20, 5:20), spacing = 2, kinds = [:A]),
+            sys
         )
         integ = init(
             PottsProblem(sys, op, (0, 1000); seed = 1), CheckerboardCPM();

@@ -92,7 +92,11 @@ end
                 name = :x, kinds = [:medium, :A],
                 lattice = PottsDynamics.lattice_spec((8, 8)),
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0),
-                components = [PottsDynamics.ComponentSpec(:clock, clock, PottsDynamics.CellDomain(Int[]))],
+                components = [
+                    PottsDynamics.ComponentSpec(
+                        :clock, clock, PottsDynamics.CellDomain(Int[])
+                    ),
+                ],
                 equations = [PottsDynamics.Symbolics.variable(Symbol("clock₊nope")) ~ 1.0]
             )
         )
@@ -198,7 +202,9 @@ end
         @test solve!(init(p2, SequentialCPM(); checkpoint = ck)).u[end].ownership ==
             solve(p1, SequentialCPM()).u[end].ownership
         # site populations stay inside the domain
-        @test observe(p1, PottsDynamics._fold_iter(count, s -> true, PottsDynamics.SITES, nothing)) ==
+        @test observe(
+            p1, PottsDynamics._fold_iter(count, s -> true, PottsDynamics.SITES, nothing)
+        ) ==
             count(PottsDynamics.lattice(DiskSorting(; name = :d)).domain)
     end
 end
@@ -324,7 +330,8 @@ end
             @test sol.u[end].cell.comp₊y[1] ≈ (1 - 0.6)^2
             sol = run(
                 System(
-                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp,
+                    initial_conditions = [
                         o =>
                             2y,
                     ]
@@ -335,7 +342,8 @@ end
             # negative control: one that reads an unknown is rejected
             sol = run(
                 System(
-                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp, initial_conditions = [
+                    [o ~ 2y, PottsDynamics.D(y) ~ -k * o], t; name = :comp,
+                    initial_conditions = [
                         y =>
                             2k,
                     ]

@@ -2,8 +2,8 @@
 #
 #     include(joinpath(@__DIR__, "..", "shared", "common.jl"))
 #
-# the packages under test, the layouts, CorePotts, and the device selection of the PottsDynamics
-# suites (test/shared/devices.jl: `PottsDevices`, one module per process).
+# the packages under test, the layouts, CorePotts, and the device selection of the
+# PottsDynamics suites (test/shared/devices.jl: `PottsDevices`, one module per process).
 using Test, PottsDynamics, PottsModels, Aqua, TOML
 using PottsDynamics.Layouts
 using PottsDynamics: CorePotts

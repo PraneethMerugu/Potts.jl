@@ -51,8 +51,8 @@
         )
         # a Neumann and a Robin face match LatticePDE's own run of the same PDESystem
         tt, DD = MTKB.t_nounits, MTKB.D_nounits
-        PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.5 q = 0.2 αr = 2.0 βr = 1.0 gr =
-            0.5
+        PottsDynamics.ModelingToolkitBase.@parameters x y Dc = 0.5 q = 0.2 αr = 2.0 βr =
+            1.0 gr = 0.5
         PottsDynamics.ModelingToolkitBase.@variables c(..)
         ce = c(tt, x, y)
         bsys = MTKB.PDESystem(
@@ -220,8 +220,8 @@ end
             # control: `e` after its step
             @test !isapprox(a[K][1], ha[K]; rtol = 1.0e-6)
         end
-        # LatticePDE's own run (`PottsDynamics.fields` → `discretize`) equals the coupled one with
-        # one solver group, bitwise
+        # LatticePDE's own run (`PottsDynamics.fields` → `discretize`) equals the coupled
+        # one with one solver group, bitwise
         pf = PottsDynamics.fields(FbMaskLaterBcs(; name = :f))
         bp = LP.discretize(
             pf, LP.LatticeDiscretization(LP.Grid(dims); T = Float64);

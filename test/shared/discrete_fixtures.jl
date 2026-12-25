@@ -7,7 +7,8 @@
 using PottsDynamics
 using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock, System, @parameters, @named
 
-isdefined(@__MODULE__, :_tc) || const _tc = PottsDynamics.t      # PottsDynamics.t: the model time variable
+isdefined(@__MODULE__, :_tc) ||
+    const _tc = PottsDynamics.t  # PottsDynamics.t: the model time variable
 
 # Discrete-time components (D-065): MTK clocked (`Shift`) systems lowered into one
 # per-cell tick phase per clock, after the ODEs. Oracles are hand-computed sequences.
@@ -15,9 +16,8 @@ using PottsDynamics.ModelingToolkitBase: ShiftIndex, Clock
 
 const _kd = ShiftIndex(_tc, 0)
 
-PottsDynamics.ModelingToolkitBase.@variables fz(_tc) = 1.0 dn(_tc) = 0.0 dA(_tc)::Bool = false dB(
-    _tc
-)::Bool = false
+PottsDynamics.ModelingToolkitBase.@variables fz(_tc) = 1.0 dn(_tc) = 0.0 dA(_tc)::Bool =
+    false dB(_tc)::Bool = false
 
 @parameters dinc = 1.0 dwnt::Bool = false dsig::Bool = false du = 0.5
 

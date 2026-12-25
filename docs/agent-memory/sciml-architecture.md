@@ -1,13 +1,13 @@
 # SciML & Symbolic Architecture
 
-Active architectural invariants for `Potts` (`src/`), `LatticeFields`, `LatticePDE`, `CorePotts`, and `MakiePotts`. Legacy notes are preserved in [archive/](archive/).
+Active architectural invariants for `PottsDynamics` (`src/`), `LatticeFields`, `LatticePDE`, `CorePotts`, and `MakiePotts`. Legacy notes are preserved in [archive/](archive/).
 
 ## 1. Symbolic Layer & MTK Integration (`D-256`–`D-270`, `D-317`, `D-320`)
 
-- **MTKBase only (no AGPL full MTK, no Catalyst):** `Potts` wraps `ModelingToolkitBase.System` via the thin W-lite `AbstractSystem` pattern (`D-259`, `D-286`). Full `ModelingToolkit` (AGPL) and the `Catalyst` extension are permanently excluded (`D-256`, 2026-10-17).
+- **MTKBase only (no AGPL full MTK, no Catalyst):** `PottsDynamics` wraps `ModelingToolkitBase.System` via the thin W-lite `AbstractSystem` pattern (`D-259`, `D-286`). Full `ModelingToolkit` (AGPL) and the `Catalyst` extension are permanently excluded (`D-256`, 2026-10-17).
 - **One field front end (`D-317`, `D-320`):** Fields enter exclusively via MTK `PDESystem`s (`@fields` / `LatticePDE`). Front end A's `@equations` and `@boundary` field syntax is deleted.
 - **No privileged paths (`no-privileged-paths`):** Every non-field symbolic capability must be reachable from public APIs via one shared compiler lowering. Model-, paper-, or author-named code in `src/`, `lib/CorePotts/src`, `lib/LatticeFields/src`, `lib/LatticePDE/src`, or `lib/MakiePotts/src` is forbidden (`D-046`, `D-051` guardrails).
-- **MTK claim (`D-159`, `D-176`):** Potts.jl is *"built on ModelingToolkit"* (`hamiltonian(sys)`, `drives(sys)`, `updates(sys)`, `ode_system`, `initialization_system` through `mtkcompile` / `InitializationProblem`), not "fully MTK-native" (`@discrete_events`/`@terminate` → `SymbolicDiscreteCallback` lands in G1d).
+- **MTK claim (`D-159`, `D-176`):** PottsDynamics.jl is *"built on ModelingToolkit"* (`hamiltonian(sys)`, `drives(sys)`, `updates(sys)`, `ode_system`, `initialization_system` through `mtkcompile` / `InitializationProblem`), not "fully MTK-native" (`@discrete_events`/`@terminate` → `SymbolicDiscreteCallback` lands in G1d).
 - **SciML interfaces first:** Use `SciMLBase` (`PottsProblem`, `PottsIntegrator`, `PottsSolution`, `remake`, `solve`), `LinearSolve` (`D-290`, `D-294`), `SymbolicIndexingInterface`, `Distributions`, and `DynamicQuantities` (extension). `OrdinaryDiffEq` is a test oracle only, not a runtime stepper (`fully-featured-pde`, `D-287`).
 
 ## 2. LatticePDE & LatticeFields (`D-266`–`D-270`, `D-301`, `D-323`–`D-325`)

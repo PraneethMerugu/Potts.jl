@@ -233,7 +233,8 @@ end
         # the terms that drop the loop's `if ins`: a branch or a read of a cell column
         has = PottsDynamics._has_branch_or_cellread
         @test !has(:(@inbounds p.J[Int(k_new) + 1, Int(k_n) + 1])) && !has(:(w * 3.0))
-        @test has(:(PottsDynamics._slotval(st.cell.x, n))) && has(:(PottsDynamics._slotkind(st, r)))
+        @test has(:(PottsDynamics._slotval(st.cell.x, n))) &&
+            has(:(PottsDynamics._slotkind(st, r)))
         @test has(:(PottsDynamics._slotval(st.cell.cluster, n) == 1))
         @test has(Expr(:call, ifelse, :a, :b, :c)) && has(:(ifelse(a, b, c)))
         @test has(:(a && b)) && has(:(a || b)) && has(:(a ? b : c))
@@ -251,7 +252,8 @@ end
         )
         # calls that can throw, writes, unknown functions, conversions that can throw
         @test !safe(Expr(:call, sqrt, :x)) && !safe(Expr(:call, log, :x))
-        @test !safe(Expr(:call, PottsDynamics._intdiv, :a, :b)) && !safe(Expr(:call, br_zero, :x))
+        @test !safe(Expr(:call, PottsDynamics._intdiv, :a, :b)) &&
+            !safe(Expr(:call, br_zero, :x))
         @test !safe(:(CorePotts.fold_failed!(st.model.status))) && !safe(:(f(x)))
         @test !safe(:(st.cell.x[n] = 1)) && !safe(:(a.b = 1))
         @test !safe(:(Int(x))) && !safe(Expr(:call, Int32, :x))
@@ -265,8 +267,10 @@ end
     using PottsDynamics: CorePotts
     @testset "branch-free medium reads: no read outside a cell column" begin
         a = StrictArray([2.0, 3.0])
-        @test PottsDynamics._cellval(a, 0) === 0.0 && PottsDynamics._cellval(a, Int32(0)) === 0.0
-        @test PottsDynamics._cellval(a, 2) === 3.0 && PottsDynamics._cellval(a, Int32(1)) === 2.0
+        @test PottsDynamics._cellval(a, 0) === 0.0 &&
+            PottsDynamics._cellval(a, Int32(0)) === 0.0
+        @test PottsDynamics._cellval(a, 2) === 3.0 &&
+            PottsDynamics._cellval(a, Int32(1)) === 2.0
         @test_throws BoundsError PottsDynamics._cellval(a, 3)     # negative control
         st = (; cell = (; kind = StrictArray(Int32[2, 1])))
         @test PottsDynamics._cellkind(st, 0) === Int32(0)
@@ -280,21 +284,26 @@ end
         @test PottsDynamics._cellval(lag, 0) === 0.0f0
 
         # the reads of contact code: no emptiness test, for a state with a cell slot
-        @test PottsDynamics._slotval(a, 0) === 0.0 && PottsDynamics._slotval(a, Int32(0)) === 0.0
+        @test PottsDynamics._slotval(a, 0) === 0.0 &&
+            PottsDynamics._slotval(a, Int32(0)) === 0.0
         @test PottsDynamics._slotval(a, Int32(2)) === 3.0
         @test PottsDynamics._slotkind(st, 0) === Int32(0)
         @test PottsDynamics._slotkind(st, Int32(1)) === Int32(2)
         @test_throws BoundsError PottsDynamics._slotval(a, 3)     # negative control
         # (they need the slot: a state without one has no copy, so no contact code runs)
         @test_throws BoundsError PottsDynamics._slotval(StrictArray(Float64[]), 0)
-        env(mode) = PottsDynamics.LowerEnv(Float64, mode, Dict{Symbol, Any}(), Dict{Any, Symbol}())
+        env(mode) = PottsDynamics.LowerEnv(
+            Float64, mode, Dict{Symbol, Any}(), Dict{Any, Symbol}()
+        )
         @test PottsDynamics._cellread(env(:contact)) == :(PottsDynamics._slotval)
         @test PottsDynamics._kindread(env(:contact)) == :(PottsDynamics._slotkind)
         for mode in (:site, :cell, :proposal, :model)
             @test PottsDynamics._cellread(env(mode)) == :(PottsDynamics._cellval)
             @test PottsDynamics._kindread(env(mode)) == :(PottsDynamics._cellkind)
         end
-        code = string(PottsDynamics.generated_code(BranchlessContacts(; name = :bc)).delta_H)
+        code = string(
+            PottsDynamics.generated_code(BranchlessContacts(; name = :bc)).delta_H
+        )
         @test occursin("PottsDynamics._slotkind(st, n)", code)
         @test occursin("PottsDynamics._slotval(st.cell.x, n)", code)
         @test !occursin("PottsDynamics._cellval(st.cell.x, n)", code)

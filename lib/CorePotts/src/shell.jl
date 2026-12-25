@@ -137,8 +137,8 @@ Throw an `ArgumentError` that names `quantity` when `lattice` has a periodic axi
 length 1.
 
 On such an axis the target's neighbor shell wraps onto the target itself, so every
-quantity that reads the shell would read the target as its own neighbor. PottsDynamics runs the
-check on the host when a problem is built, and [`recompute_euler`](@ref) runs it too.
+quantity that reads the shell would read the target as its own neighbor. PottsDynamics runs
+the check on the host when a problem is built, and [`recompute_euler`](@ref) runs it too.
 
 # Arguments
 - `lattice::Lattice`: the lattice.

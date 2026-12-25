@@ -89,7 +89,8 @@ See also [`field_clamp`](@ref), `phase_context`, [`table_values`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct FieldPhase{K, G, AL, A, F, PR, SP}
     group::G
@@ -757,9 +758,9 @@ end
 
 Return the at-init phases to run on a state that is not fresh.
 
-A checkpoint restore and the per-MCS refresh of `PottsDynamics.anneal` use it. The result keeps
-the derived refreshes and drops the field clamps and the steady starts, which apply only
-to a fresh initial state.
+A checkpoint restore and the per-MCS refresh of `PottsDynamics.anneal` use it. The result
+keeps the derived refreshes and drops the field clamps and the steady starts, which apply
+only to a fresh initial state.
 
 # Arguments
 - `phases::Tuple`: the at-init phases.

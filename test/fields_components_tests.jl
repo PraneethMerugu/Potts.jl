@@ -1,12 +1,12 @@
 # A plain `PDESystem` composes into a model as fields.
-# `compose(model, PottsDynamics.component(:drug, pdesys, model))` equals the same field coupled
-# with `@fields`, bitwise on the CPU with
+# `compose(model, PottsDynamics.component(:drug, pdesys, model))` equals the same field
+# coupled with `@fields`, bitwise on the CPU with
 # σ frozen (one group); the component reads
 # `kind` by its user word; its fields take `FieldGroups` pairs by name; a domain other than
 # the lattice's (in the model's length unit, `@lattice spacing`) is refused naming both.
-# Before this feature `PottsDynamics.component` took no PDESystem (a MethodError in every testset
-# that builds one); a component carrying a PDESystem is refused with "has a PDESystem; a
-# component's fields are not compiled".
+# Before this feature `PottsDynamics.component` took no PDESystem (a MethodError in every
+# testset that builds one); a component carrying a PDESystem is refused with "has a
+# PDESystem; a component's fields are not compiled".
 
 @testsetup module FieldsComponentsSetup
 using PottsDynamics, Test
@@ -16,8 +16,8 @@ using PottsDynamics, Test
 
 module FcPDE
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, System, Equation, Differential, @variables,
-        @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, System, Equation, Differential,
+        @variables, @parameters
     const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
     const t = PottsDynamics.t
     const Dt = Differential(t)
@@ -207,8 +207,13 @@ end
         host = FcHost(; name = :m)
         comp = PottsDynamics.component(:drug, FcPDE.drug((12, 10)), host)
         m = compose(host, comp)
-        @test any(x -> PottsDynamics.info(x).name === :drug₊u, PottsDynamics.declared_variables(m))
-        @test Set(PottsDynamics.info(q).name for q in PottsDynamics.declared_parameters(m)) ==
+        @test any(
+            x -> PottsDynamics.info(x).name === :drug₊u,
+            PottsDynamics.declared_variables(m)
+        )
+        @test Set(
+            PottsDynamics.info(q).name for q in PottsDynamics.declared_parameters(m)
+        ) ==
             Set([:drug₊Dd, :drug₊kd])
         ref = FcRef(; name = :m)
         for fs in (ExplicitEuler(), BackwardEuler())
@@ -267,7 +272,9 @@ end
         )
         @test a == fc_run(FcRefH(; name = :m), :u, 5)
         lat = fc_msg(
-            () -> compose(hosth, PottsDynamics.component(:drug, FcPDE.drug((12, 10)), hosth))
+            () -> compose(
+                hosth, PottsDynamics.component(:drug, FcPDE.drug((12, 10)), hosth)
+            )
         )
         @test occursin("spans `x ∈ [0, 12]`", lat) && occursin("spans [0, 6]", lat) &&
             occursin("spacing 0.5", lat)
@@ -349,7 +356,9 @@ end
         @test fc_run(compose(host, PottsDynamics.component(:drug, pk, host)), :drug₊u, 3) ==
             fc_run(FcRef(; name = :m), :u, 3)
         # the PDESystem's name is the component's (as `PottsDynamics.wrap_system`)
-        @test !isempty(fc_msg(() -> PottsDynamics.component(:other, FcPDE.drug((12, 10)), host)))
+        @test !isempty(
+            fc_msg(() -> PottsDynamics.component(:other, FcPDE.drug((12, 10)), host))
+        )
         # a component's CPM statements are still refused
         @test occursin(
             "energies", fc_msg(
@@ -486,7 +495,9 @@ end
         e = fc_msg(
             () -> compose(
                 host,
-                PottsDynamics.component(:drug, FcPDE.plain(FcPDE.Equation[]; ivs = [X, Y, T]), host)
+                PottsDynamics.component(
+                    :drug, FcPDE.plain(FcPDE.Equation[]; ivs = [X, Y, T]), host
+                )
             )
         )
         @test occursin("the time is the first independent variable", e) &&

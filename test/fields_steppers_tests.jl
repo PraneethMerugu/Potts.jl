@@ -320,7 +320,8 @@ end
             :warn,
             r"field `c`: the solve failed in the field step of MCS 1 .*\(the steady solve made no real reduction.*`ReturnCode.ConvergenceFailure`: the run stops; give that region a decay or a fixed value, or step the field with `BackwardEuler`",
         ) match_mode = :any solve!(integ)
-        @test s.retcode == PottsDynamics.SciMLBase.ReturnCode.ConvergenceFailure && integ.t == 1
+        @test s.retcode ==
+            PottsDynamics.SciMLBase.ReturnCode.ConvergenceFailure && integ.t == 1
         # with a decay everywhere, solved
         s = solve(
             PottsProblem(
@@ -593,7 +594,9 @@ end
                     a field group at its steady state",
                 "leave `init` out",
             ],
-            () -> PottsDynamics._check_ode_init(ExplicitEuler(; init = :steady), "`ode_solver`")
+            () -> PottsDynamics._check_ode_init(
+                ExplicitEuler(; init = :steady), "`ode_solver`"
+            )
         )
         # the canonical text names `init` when it is set, and keeps the default's otherwise
         @test PottsDynamics._canonical(BackwardEuler(; init = :steady)) !=

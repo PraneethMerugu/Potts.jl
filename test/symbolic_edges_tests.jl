@@ -333,8 +333,12 @@ end
 
         c = mtkcompile(SpringTether(; name = :st))
         @test [r.name for r in getfield(c, :relationships)] == [:tether, :bond]
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest]
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]] == [:len]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]
+        ] == [:rest]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]
+        ] == [:len]
         σ = zeros(Int32, 60, 30)
         σ[5:10, 12:17] .= 1
         σ[20:25, 12:17] .= 2
@@ -366,7 +370,8 @@ end
         function ext(scope; rels = [PottsDynamics.relationship(:tether; capacity = 1)])
             return PottsDynamics.PottsSystem(;
                 name = :x,
-                kinds = PottsDynamics._p(base, :kinds), lattice = PottsDynamics.lattice(base),
+                kinds = PottsDynamics._p(base, :kinds),
+                lattice = PottsDynamics.lattice(base),
                 sweep = PottsDynamics._p(base, :sweep), relationships = rels,
                 variables = Any[PottsDynamics.variable(rest_sym, scope; default = 9.0)]
             )
@@ -379,12 +384,19 @@ end
                 (:link, [PottsDynamics.relationship(:tether; capacity = 1)]), (
                     :link, PottsDynamics.RelationshipSpec[],
                 ),
-                (:link, [PottsDynamics.relationship(:tether), PottsDynamics.relationship(:glue)]), (
+                (
+                    :link, [
+                        PottsDynamics.relationship(:tether),
+                        PottsDynamics.relationship(:glue),
+                    ],
+                ), (
                     :bond, PottsDynamics.RelationshipSpec[],
                 ),
             )
             c = mtkcompile(extend(ext(scope; rels), base))
-            @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest]
+            @test [
+                PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]
+            ] == [:rest]
             @test all(
                 r -> isempty(getfield(c, :edge_vars)[r]),
                 filter(!=(:bond), collect(keys(getfield(c, :edge_vars))))
@@ -402,14 +414,18 @@ end
                 extend(ext(:link), base; name = :mid)
             )
         )
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest] &&
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]
+        ] == [:rest] &&
             isempty(getfield(c, :edge_vars)[:tether])
         # another relationship: rejected when built, naming the variable and both
         # relationships
         @test_throws ArgumentError extend(ext(:tether), base)
         # control: without the base's variable, `rest(tether)` is the extension's own
         c = mtkcompile(ext(:tether))
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]] == [:rest]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]
+        ] == [:rest]
     end
 end
 
@@ -465,7 +481,9 @@ end
                 f => PottsDynamics._p(body, f)
                     for f in fieldnames(PottsDynamics.PottsPart)
             )...,
-            variables = map(PottsDynamics._settle_link_scope, PottsDynamics.declared_variables(body))
+            variables = map(
+                PottsDynamics._settle_link_scope, PottsDynamics.declared_variables(body)
+            )
         )
         @test any(
             x -> haskey(PottsDynamics.info(x).options, :implicit_relationship),
@@ -480,10 +498,16 @@ end
             PottsProblem(settled, bop, (0, 5)).f.fingerprint
         sys = extend(EdgeBody(; name = :x), Spring(; name = :s))
         c = mtkcompile(sys)
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]] == [:rest]
-        @test [PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]] == [:len]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:bond]
+        ] == [:rest]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(c, :edge_vars)[:tether]
+        ] == [:len]
         oracle = mtkcompile(EdgeBodyExtend(; name = :x))
-        @test [PottsDynamics.info(x).name for x in getfield(oracle, :edge_vars)[:bond]] == [:rest]
+        @test [
+            PottsDynamics.info(x).name for x in getfield(oracle, :edge_vars)[:bond]
+        ] == [:rest]
         p, q = PottsProblem(c, op, (0, 5)), PottsProblem(oracle, op, (0, 5))
         @test p.u0.cell.link_rest[1, 1] == 9.0 && p.u0.cell.link_len[1, 2] == 18.0
         @test total_energy(p) == total_energy(q) == 3264 + 72 + 6
@@ -583,7 +607,9 @@ end
         end
 
         @test_throws PottsDynamics.PottsCompileError mtkcompile(AmbiguousEdge(; name = :a))
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(UnknownRelationship(; name = :u))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            UnknownRelationship(; name = :u)
+        )
         @test_throws PottsDynamics.PottsCompileError mtkcompile(CrossRead(; name = :c))
         c = Chain(; name = :c)
         @test_throws PottsDynamics.PottsCompileError mtkcompile(
@@ -599,7 +625,9 @@ end
             getfield(mtkcompile(Spring(; name = :s)), :edge_vars)[:bond],
             PottsDynamics.declared_variables(Spring(; name = :s))
         )   # `rest(link)`: the only one
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(CellRelationship(; name = :cr))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            CellRelationship(; name = :cr)
+        )
     end
 end
 
@@ -654,7 +682,9 @@ end
                 lattice = PottsDynamics.lattice_spec((8, 8)), energies = [
                     PottsDynamics.energy(
                         PottsDynamics.CONTACTS =>
-                            PottsDynamics._index(PottsDynamics.B.volume, PottsDynamics.B.owner)
+                            PottsDynamics._index(
+                            PottsDynamics.B.volume, PottsDynamics.B.owner
+                        )
                     ),
                 ],
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)
@@ -666,7 +696,9 @@ end
                 lattice = PottsDynamics.lattice_spec((8, 8)), energies = [
                     PottsDynamics.energy(
                         PottsDynamics.SITES =>
-                            0.1 * PottsDynamics._index(PottsDynamics.B.volume, PottsDynamics.B.owner)
+                            0.1 * PottsDynamics._index(
+                            PottsDynamics.B.volume, PottsDynamics.B.owner
+                        )
                     ),
                 ],
                 sweep = PottsDynamics.sweep_spec(:metropolis; temperature = 1.0)

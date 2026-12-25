@@ -204,9 +204,9 @@ function _warn_coordinate_globals(name, body, parts)
 end
 # The names of a field's PDESystem (LatticePDE's operators and `masked`, MTK's
 # `Differential` and `Shift`) are not names of the model body: a field is a PDESystem
-# written with `using PottsDynamics.Fields` and coupled with `@fields`. A body that reads one the
-# calling module does not define meets this error at expansion (a module that defines one
-# reads its own, as Julia does)
+# written with `using PottsDynamics.Fields` and coupled with `@fields`. A body that reads
+# one the calling module does not define meets this error at expansion (a module that
+# defines one reads its own, as Julia does)
 const _FIELD_BODY_NAMES = (
     :laplacian, :Δ, :DivKGrad, :Advect, :Upwind1, :masked, :Differential, :Shift,
 )
@@ -225,8 +225,8 @@ function _check_field_body_names(name, body, parts)
                     "` is not defined in the model body; a field and its ",
                     "operators (`laplacian`, `DivKGrad`, `Advect`, `masked`, \
                         `Differential`, …) are written as a PDESystem with ",
-                    "`using PottsDynamics.Fields` and coupled into the model with `@fields c = \
-                        pdesys (input => expression)`"
+                    "`using PottsDynamics.Fields` and coupled into the model with `@fields \
+                        c = pdesys (input => expression)`"
                 )
             )
         )
@@ -248,8 +248,8 @@ const _OLD_BCS_TEXT = string(
 )
 const _OLD_BOUNDARY_TEXT = string(
     "a face condition is an equation in the second argument of the field's PDESystem ",
-    "(`using PottsDynamics.Fields`), coupled into the model with `@fields c = pdesys`. On the low \
-        face of `x`: Dirichlet ",
+    "(`using PottsDynamics.Fields`), coupled into the model with `@fields c = pdesys`. On \
+        the low face of `x`: Dirichlet ",
     "`c(t, 0, y) ~ v`; NoFlux `Differential(x)(c(t, 0, y)) ~ 0` (a closed axis without a \
         condition has no flux); Robin ",
     "`α * c(t, 0, y) - β * Differential(x)(c(t, 0, y)) ~ g` (α c + β ∂c/∂n = g, n the \
@@ -678,9 +678,9 @@ end
 # contact pair; `@variables` declares it alongside `x`). Any other `x′` the section code
 # reads is unbound, so the constructor fails with an `UndefVarError`; the constructor
 # catches it and, when `x` is a declared or inherited quantity that is not a site/field
-# variable, rethrows it as a PottsDynamics error (`_prime_error`). A local named `x′` (a `let`,
-# generator or closure variable) never raises, so it stays valid Julia; the happy path pays
-# nothing.
+# variable, rethrows it as a PottsDynamics error (`_prime_error`). A local named `x′` (a
+# `let`, generator or closure variable) never raises, so it stays valid Julia; the happy
+# path pays nothing.
 """Name → description (`"a cell variable"`, `"a parameter"`, …) of the declared quantities
 of the model being expanded whose prime is not bound (everything but site/field
 variables)."""
@@ -771,8 +771,8 @@ end
 """
 Called by a `@potts_model` constructor that failed with `e`: if `e` is the `UndefVarError`
 of `x′` for a quantity `x` that is not a site/field variable (declared in the model,
-`targets`, or inherited from one of `bases`), throw the PottsDynamics error. Otherwise return, and
-the caller rethrows `e`.
+`targets`, or inherited from one of `bases`), throw the PottsDynamics error. Otherwise
+return, and the caller rethrows `e`.
 """
 function _prime_error(e, targets::Dict{Symbol, String}, bases)
     e isa UndefVarError || return nothing
@@ -927,7 +927,8 @@ function _lines_ln(args, ln)
     return out
 end
 # `push!(list, x)` recording where `x` was written (diagnostics)
-_located_push(list, x, ln) = :(PottsDynamics._push_located!($list, __sources, $x, $(QuoteNode(ln))))
+_located_push(list, x, ln) =
+    :(PottsDynamics._push_located!($list, __sources, $x, $(QuoteNode(ln))))
 _push_located!(list, sources, x, ln) = push!(list, _source!(sources, x, ln))
 function _push_located!(list, sources, xs::AbstractVector, ln)
     return foreach(x -> _push_located!(list, sources, x, ln), xs)
@@ -1036,8 +1037,8 @@ function _combine_compound(lines)
 end
 """
 `(x[n] ~ rhs for n in R(target) if cond)` (or `x[n] += e`, …) in an update block: the
-neighbor write `PottsDynamics._neighbor_update`, which writes `x` at each site `n` of `R` around
-the target where `cond` holds (D-051 Q7). Compound writes read the previous value,
+neighbor write `PottsDynamics._neighbor_update`, which writes `x` at each site `n` of `R`
+around the target where `cond` holds (D-051 Q7). Compound writes read the previous value,
 `x[n] ~ Pre(x[n]) + e`.
 """
 function _neighbor_gen(l, phase)
@@ -1533,9 +1534,9 @@ function _section!(parts, sec, args, ln = nothing)
     elseif sec === Symbol("@fields")
         # `@fields c, u = pdesys (endo => kind == A, vol => volume[owner])`: the
         # PDESystem's fields, parameters, equations and conditions join the model here,
-        # under their own names (as `PottsDynamics.couple`), each binding an input of it to a CPM
-        # expression; the names before `=` are bound to those fields (or parameters) for the
-        # statements after this line. The names and the bindings are optional.
+        # under their own names (as `PottsDynamics.couple`), each binding an input of it to
+        # a CPM expression; the names before `=` are bound to those fields (or parameters)
+        # for the statements after this line. The names and the bindings are optional.
         usage = "@fields takes optional field names, a PDESystem and its input bindings: " *
             "`@fields c = pdesys (inner => kind == A, vol => volume[owner])`"
         (length(args) in (1, 2) && !(args[1] isa Expr && args[1].head === :tuple)) ||
@@ -1849,7 +1850,8 @@ end
 # only there; reserved like `a`, `b`)
 function _angle_scope(ex)
     return :(
-        let a = PottsDynamics.B.a, b = PottsDynamics.B.b, pivot = PottsDynamics.B.pivot, angle = PottsDynamics.B.angle,
+        let a = PottsDynamics.B.a, b = PottsDynamics.B.b,
+                pivot = PottsDynamics.B.pivot, angle = PottsDynamics.B.angle,
                 curvature = PottsDynamics.B.curvature
             $ex
         end
@@ -2356,8 +2358,8 @@ end
 _rewrite_arg(a) = a === :pieces ? :(PottsDynamics._bare_pieces(pieces)) : rewrite(a)
 _isblock(e) = e isa Expr && e.head === :block
 
-# an RNG call in a model body: `PottsDynamics._rng_call(:name, args…; kws…)`, which keeps `rand()`
-# and `randn(…)` as the model's draws and rejects every other form, naming it
+# an RNG call in a model body: `PottsDynamics._rng_call(:name, args…; kws…)`, which keeps
+# `rand()` and `randn(…)` as the model's draws and rejects every other form, naming it
 function _rewrite_rng(ex, name = _rng_callee(ex.args[1]))
     args = map(rewrite, ex.args[2:end])
     params = filter(a -> a isa Expr && a.head === :parameters, args)

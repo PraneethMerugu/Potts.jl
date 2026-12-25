@@ -80,7 +80,9 @@ end
         MTKB.@parameters k3 = 3k2
         MTKB.@variables y(t) = 1.0 z(t) = 2k
         # a bound parameter equals the component written inline
-        bound = run(MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
+        bound = run(
+            MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp)
+        )
         inline = run(MTKB.System([PottsDynamics.D(y) ~ -2k * y], t, [y], [k]; name = :comp))
         @test bound.u[end].cell.comp₊y == inline.u[end].cell.comp₊y ≈ [(1 - 0.6)^2]
         # a chain (`k3 = 3k2`), and the model reading `comp.k2`
@@ -130,7 +132,11 @@ end
                 )
             )
         )
-        @test isempty(PottsDynamics._computed_params(PottsDynamics._p(getfield(c, :sys), :parameters)))
+        @test isempty(
+            PottsDynamics._computed_params(
+                PottsDynamics._p(getfield(c, :sys), :parameters)
+            )
+        )
     end
 end
 
@@ -156,12 +162,16 @@ end
         MTKB.@parameters k = 0.3
         MTKB.@parameters k2 = 2k
         MTKB.@variables y(t) = 1.0
-        pb = compmodel(MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp))
+        pb = compmodel(
+            MTKB.System([PottsDynamics.D(y) ~ -k2 * y], t, [y], [k, k2]; name = :comp)
+        )
         e = emsg(() -> PottsDynamics.SciMLBase.remake(pb; p = [:comp₊k2 => 1.0]))
         @test occursin("`comp₊k2` is computed from `comp₊k`", e) &&
             occursin("give `k2` a number in `comp`'s parameters", e)
         MTKB.@parameters k2n = 1.0
-        pr = compmodel(MTKB.System([PottsDynamics.D(y) ~ -k2n * y], t, [y], [k, k2n]; name = :comp))
+        pr = compmodel(
+            MTKB.System([PottsDynamics.D(y) ~ -k2n * y], t, [y], [k, k2n]; name = :comp)
+        )
         @test getp(PottsDynamics.SciMLBase.remake(pr; p = [:comp₊k2n => 0.5]), :comp₊k2n)(
             PottsDynamics.SciMLBase.remake(
                 pr; p = [:comp₊k2n => 0.5]

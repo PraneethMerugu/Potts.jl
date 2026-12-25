@@ -791,11 +791,15 @@ end
         # no drive, offset 0: H never rises along the annealing (the same seed extends the
         # same path; a killing copy pays λ·V₀² > 0 more in ΔH than in H, so it also lowers
         # H)
-        Hs = [total_energy(prob, PottsDynamics.anneal(prob, m; seed = 4)) for m in (0, 1, 2, 4, 8)]
+        Hs = [
+            total_energy(prob, PottsDynamics.anneal(prob, m; seed = 4))
+                for m in (0, 1, 2, 4, 8)
+        ]
         @test issorted(Hs; rev = true) && Hs[end] < Hs[1]
         # and from a state the run has moved (T = 4), H falls again
         u = solve(prob, SequentialCPM(; proposal = Moore(1))).u[end]
-        @test total_energy(prob, PottsDynamics.anneal(prob, u, 8; seed = 2)) < total_energy(prob, u)
+        @test total_energy(prob, PottsDynamics.anneal(prob, u, 8; seed = 2)) <
+            total_energy(prob, u)
     end
 end
 

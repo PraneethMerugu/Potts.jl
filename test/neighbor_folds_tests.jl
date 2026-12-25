@@ -840,7 +840,8 @@ end
     # between sweeps it builds: updates, observed, lifecycle conditions
     @test build(:(@after_mcs x ~ $fold)) isa PottsDynamics.CompiledPottsSystem
     @test build(:(@observed z(cell) ~ $fold)) isa PottsDynamics.CompiledPottsSystem
-    @test build(:(@remove cells(A) when = $fold > 100)) isa PottsDynamics.CompiledPottsSystem
+    @test build(:(@remove cells(A) when = $fold > 100)) isa
+        PottsDynamics.CompiledPottsSystem
     # a body that never names the neighbor but reads the cell's own value: a warning
     @test_logs (:warn, r"never names the neighbor") match_mode = :any build(
         :(@after_mcs x ~ sum(y for n in neighbors(id)))

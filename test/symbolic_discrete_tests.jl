@@ -410,13 +410,14 @@ end
             @lattice Lattice((8, 8))
             @sweep Metropolis(; temperature = 1.0)
         end
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(DiscreteUndetermined(; name = :u))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            DiscreteUndetermined(; name = :u)
+        )
     end
 end
 
-@testitem "discrete compile errors: MTK's relabelled, PottsDynamics' own propagate" setup = [
-    SymbolicSetup,
-] tags = [
+@testitem "discrete compile errors: MTK's relabelled, PottsDynamics' own propagate" setup =
+    [SymbolicSetup] tags = [
     :potts, :symbolic,
 ] begin
     @testset "discrete compile errors: MTK's relabelled, PottsDynamics' own propagate" begin
@@ -438,14 +439,16 @@ end
         @test err isa PottsDynamics.PottsCompileError
         # a non-PottsDynamics error raised inside the compile call: relabelled
         err = try
-            PottsDynamics._mtk_compile_call(sys -> throw(DomainError(sys, "outside PottsDynamics")), comp)
+            PottsDynamics._mtk_compile_call(
+                sys -> throw(DomainError(sys, "outside PottsDynamics")), comp
+            )
             nothing
         catch e
             e
         end
         @test err isa PottsDynamics.PottsCompileError
-        # a PottsDynamics internal broken on purpose (a MethodError raised in components.jl):
-        # unchanged
+        # a PottsDynamics internal broken on purpose (a MethodError raised in
+        # components.jl): unchanged
         err = try
             PottsDynamics._mtk_compile_call(
                 sys -> PottsDynamics._clock_cadence(comp, nothing, Any[], 1.0),
@@ -457,7 +460,9 @@ end
         end
         @test err isa MethodError
         err = try
-            PottsDynamics._mtk_compile_call(sys -> PottsDynamics._discrete_plan(comp, nothing, 1.0), comp)
+            PottsDynamics._mtk_compile_call(
+                sys -> PottsDynamics._discrete_plan(comp, nothing, 1.0), comp
+            )
             nothing
         catch e
             e
@@ -482,9 +487,13 @@ end
         PottsDynamics.ModelingToolkitBase.@variables y(PottsDynamics.t) = 1.0
         PottsDynamics.ModelingToolkitBase.@parameters k = 0.3
         PottsDynamics.ModelingToolkitBase.@brownians B
-        noisy = System([PottsDynamics.D(y) ~ -k * y + 5.0 * B], PottsDynamics.t; name = :noisy)
+        noisy = System(
+            [PottsDynamics.D(y) ~ -k * y + 5.0 * B], PottsDynamics.t; name = :noisy
+        )
         err = try
-            PottsDynamics._reject_ignored_features(PottsDynamics.ComponentSpec(:noisy, noisy, :model))
+            PottsDynamics._reject_ignored_features(
+                PottsDynamics.ComponentSpec(:noisy, noisy, :model)
+            )
             nothing
         catch e
             e

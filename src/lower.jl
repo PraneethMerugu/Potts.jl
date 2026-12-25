@@ -168,7 +168,11 @@ function lower(x, env::LowerEnv)
         cl, k = lower(args[1], env), lower(args[2], env)
         ctr = _ref_counter(_SIBLING_LABEL)
         ctr === nothing && return :(PottsDynamics._sibling(st.cell, $cl, Int32($k)))
-        return :(PottsDynamics._sibling_counted(st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])))
+        return :(
+            PottsDynamics._sibling_counted(
+                st.cell, $cl, Int32($k), $(ctr[1]), $(ctr[2])
+            )
+        )
     end
     op === as_ref && return :(PottsDynamics._as_slot($(lower(args[1], env))))
     op isa RelationshipQuery && return _lower_relationship_query(op, args, env)
@@ -273,7 +277,9 @@ function lower(x, env::LowerEnv)
         k = _literal_axis("minimum_image", args[2])
         _PIECES_HEX[] && throw(PottsCompileError(_HEX_MINIMUM_IMAGE))
         return :(
-            PottsDynamics._minimum_image_axis($(env.T), ctx.lattice, $(lower(args[1], env)), $k)
+            PottsDynamics._minimum_image_axis(
+                $(env.T), ctx.lattice, $(lower(args[1], env)), $k
+            )
         )
     end
     if _is_history_op(op)
@@ -521,7 +527,11 @@ function _retarget_history(ex, mcs, k, names)
             ring = _cell_ring(name, names)
             ring === nothing || return _cell_lag_view(ring, name, mcs, k)
         elseif (ex.args[1] == :(st.site) || ex.args[1] == :(st.model)) && name in names
-            return :(PottsDynamics._LagView($(Expr(:., :(st.history), QuoteNode(name))), $mcs, $k))
+            return :(
+                PottsDynamics._LagView(
+                    $(Expr(:., :(st.history), QuoteNode(name))), $mcs, $k
+                )
+            )
         end
     end
     # a moment descriptor `CorePotts.n(T, st.cell, lattice, c)`: of the lagged moments
@@ -1003,8 +1013,10 @@ end
 
 # The reads of cell values and kinds in code lowered with `env`: without a branch in code
 # for a contact pair (`_slotval`)
-_cellread(env::LowerEnv) = env.mode === :contact ? :(PottsDynamics._slotval) : :(PottsDynamics._cellval)
-_kindread(env::LowerEnv) = env.mode === :contact ? :(PottsDynamics._slotkind) : :(PottsDynamics._cellkind)
+_cellread(env::LowerEnv) =
+    env.mode === :contact ? :(PottsDynamics._slotval) : :(PottsDynamics._cellval)
+_kindread(env::LowerEnv) =
+    env.mode === :contact ? :(PottsDynamics._slotkind) : :(PottsDynamics._cellkind)
 
 # ---------------------------------------------------------------------------------------
 # Cell references (R6; D-066 item 5, D-231)
@@ -1196,7 +1208,8 @@ function _lower_deref(i::Entity, ref, env)
     elseif i.role === :builtin
         n = i.name
         n === :kind && return :(PottsDynamics._deref_kind($rc, $rs.cell, $r))
-        n === :volume && return :($(env.T)(PottsDynamics._deref_volume($rc, $rs.cell.volume, $r)))
+        n === :volume &&
+            return :($(env.T)(PottsDynamics._deref_volume($rc, $rs.cell.volume, $r)))
         n === :birth && return :(PottsDynamics._deref_birth($rc, $rs.cell, $r))
         n === :cluster && return :(PottsDynamics._deref_cluster($rc, $rs.cell, $r))
         n in (:surface, :generation) &&
@@ -1458,8 +1471,8 @@ function _is_bool_node_read(x)
 end
 
 # A field operator read in a model statement (`laplacian(c)[target]` under `using
-# PottsDynamics.Fields`): an operator is a term of the fields' PDESystem; the model reads its value
-# through an aux field
+# PottsDynamics.Fields`): an operator is a term of the fields' PDESystem; the model reads
+# its value through an aux field
 function _operator_read_text(x)
     o = _unwrap(arguments(x)[end])
     n = info(o) === nothing ? "c" : string(info(o).name)
@@ -1481,8 +1494,11 @@ function _lower_at(args, env)
     # `Pre(x[i])` arrives as `value_at(Pre(x), i)`: the previous value is the stored one
     iscall(x) && operation(x) isa ModelingToolkitBase.Pre && (x = _unwrap(arguments(x)[1]))
     # a Bool node of a discrete component (`grn.A[new]`): its slot there, read as a Bool
-    iscall(x) && operation(x) === _nonzero &&
-        return :(PottsDynamics._nonzero($(_lower_at(Any[arguments(x)[1], args[2:end]...], env))))
+    iscall(x) && operation(x) === _nonzero && return :(
+        PottsDynamics._nonzero(
+            $(_lower_at(Any[arguments(x)[1], args[2:end]...], env))
+        )
+    )
     # `position[s][k]`: component `k` of site `s`'s position
     if _is_site_position(x)
         length(args) == 2 || throw(PottsCompileError("`position[s][k]` takes one axis"))
@@ -1735,7 +1751,8 @@ function _lower_population(args, env)
             bind, Dict{Symbol, Any}(
                 :owner => :(@inbounds st.ownership[$nsym]), :kind =>
                     :(CorePotts.owner_kind(st, $nsym)),
-                :__site => nsym, :position => :(PottsDynamics._position($T, ctx, $nsym)), :site =>
+                :__site => nsym, :position => :(PottsDynamics._position($T, ctx, $nsym)),
+                :site =>
                     nsym
             )
         )

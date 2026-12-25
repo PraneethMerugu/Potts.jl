@@ -14,8 +14,8 @@ using Symbolics: Symbolics, Num
 using ADTypes: AutoFiniteDiff
 using ConstructionBase: ConstructionBase
 # The bare `using CorePotts` only backs the re-export loop below (`export $name` needs each
-# exported CorePotts name to resolve in PottsDynamics); every name PottsDynamics itself uses is listed
-# explicitly on the next line (ExplicitImports).
+# exported CorePotts name to resolve in PottsDynamics); every name PottsDynamics itself uses
+# is listed explicitly on the next line (ExplicitImports).
 using CorePotts
 using CorePotts: CorePotts, Footprint, Lattice, embed, PottsProblem, Periodic, Closed,
     Moore, init, solve, step!, saturating, saturating_linear,
@@ -45,8 +45,8 @@ using StaticArrays: StaticArrays, SMatrix, SVector
 using SymbolicUtils: SymbolicUtils, iscall, operation, arguments, issym
 using SymbolicIndexingInterface: SymbolicIndexingInterface
 # Last, on purpose (D-138): GeometryBasics' `OffsetInteger` `convert` methods invalidate the
-# symbolic stack's cached code when GeometryBasics loads before it (`using PottsDynamics` 4.8 → 6.2
-# s; 4.9 s from here). Later dependencies go above this line.
+# symbolic stack's cached code when GeometryBasics loads before it (`using PottsDynamics`
+# 4.8 → 6.2 s; 4.9 s from here). Later dependencies go above this line.
 using GeometryBasics: HyperSphere, Point
 
 RuntimeGeneratedFunctions.init(@__MODULE__)
@@ -109,8 +109,8 @@ public PottsCompileError
 """
     PottsSolveError(msg)
 
-The exception thrown when [`PottsDynamics.anneal`](@ref) stops with non-finite dynamics and cannot
-return a state.
+The exception thrown when [`PottsDynamics.anneal`](@ref) stops with non-finite dynamics and
+cannot return a state.
 
 # Fields
 - `msg::String`: the message, printed by `showerror`.
@@ -211,8 +211,8 @@ Each layout name is also public as `PottsDynamics.name`.
 """
 module Layouts
 
-    using ..PottsDynamics: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout,
-        Center, RandomPoints,
+    using ..PottsDynamics: AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay,
+        layout, Center, RandomPoints,
         Voronoi, Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
     using GeometryBasics: HyperSphere, Circle, Sphere, Point
 
@@ -223,15 +223,15 @@ module Layouts
     export Bar, Rod, Fibers, Chains
 
 end
-# the layout words, also public on PottsDynamics; `set_column!` is the custom layer's seam for
-# per-cell columns
+# the layout words, also public on PottsDynamics; `set_column!` is the custom layer's seam
+# for per-cell columns
 public AbstractLayout, Tiling, Scattered, Border, InsertUntil, overlay, layout, Center,
     RandomPoints, Voronoi,
     Eden, Splits, Interior, Fill, Objects, Group, Bar, Rod, Fibers, Chains
 public set_column!, link!
 public points, layer_rng
-# the layout extension API (D-091): `PottsDynamics.paint!(op::LayoutState, l, lat)`, the paint-state
-# accessors and the lattice queries (`size(lat)` is Base's); `core_lattice(lat)`
+# the layout extension API (D-091): `PottsDynamics.paint!(op::LayoutState, l, lat)`, the
+# paint-state accessors and the lattice queries (`size(lat)` is Base's); `core_lattice(lat)`
 public lattice, paint!, LayoutState, new_cell!, assign!, owner, kindof, ncells, record!,
     isperiodic, indomain,
     core_lattice, LatticeSpec
@@ -241,8 +241,8 @@ public boundary_lengths, anneal
 # kind_classes)`
 public KindClass
 # the sweep as MTK-visible metadata (D-160): the Hamiltonian terms, the drives and the
-# payload read with `ModelingToolkitBase.getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec,
-# default)`
+# payload read with `ModelingToolkitBase.getmetadata(PottsDynamics.inner(sys),
+# PottsDynamics.PottsSweepSpec, default)`
 public hamiltonian, drives, PottsSweepSpec
 # the container around MTK's System: the inner System, the field PDESystem, the payload;
 # wrap_system and components (`compose` and `extend` are MTK's, exported above); the field
@@ -266,9 +266,10 @@ public updates, Every, count_contacts
 public divide, transition, remove, create
 
 # The session token (D-130, `_SESSION_TOKEN` in solvers.jl), made at every load: `__init__`
-# runs when PottsDynamics loads, never into the precompile image. It reads the clock and the process
-# id, never a random number generator: loading PottsDynamics leaves the caller's global and
-# task RNG states as they were, so a seeded run draws the same numbers with or without it.
+# runs when PottsDynamics loads, never into the precompile image. It reads the clock and the
+# process id, never a random number generator: loading PottsDynamics leaves the caller's
+# global and task RNG states as they were, so a seeded run draws the same numbers with or
+# without it.
 function __init__()
     _SESSION_TOKEN[] = hash((time_ns(), getpid(), objectid(Ref(0))))
     Base.Experimental.register_error_hint(_renamed_hint, UndefVarError)
@@ -282,7 +283,8 @@ const _RENAMED = Dict(
 )
 function _renamed_hint(io::IO, e::UndefVarError)
     new = get(_RENAMED, e.var, nothing)
-    new === nothing || print(io, "\nHint: PottsDynamics v0.5 renamed `", e.var, "` to ", new, ".")
+    new === nothing ||
+        print(io, "\nHint: PottsDynamics v0.5 renamed `", e.var, "` to ", new, ".")
     return nothing
 end
 

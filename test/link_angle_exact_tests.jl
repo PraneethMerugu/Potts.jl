@@ -476,7 +476,10 @@ end
                 (:(k * (y[a] - y[b]) * distance), false),
             )
             sys = chain_model(Expr(:block, :(links(chain) => $E)))
-            e = only(e for e in PottsDynamics._p(sys, :energies) if e.domain isa PottsDynamics.EdgeDomain)
+            e = only(
+                e for e in PottsDynamics._p(sys, :energies)
+                    if e.domain isa PottsDynamics.EdgeDomain
+            )
             @test PottsDynamics._symmetric_ends(e.expr) == sym
         end
     end
@@ -535,7 +538,8 @@ end
             ),
         )
         e = refusal(body)
-        @test e isa PottsDynamics.PottsCompileError && occursin("`$n`", sprint(showerror, e))
+        @test e isa PottsDynamics.PottsCompileError &&
+            occursin("`$n`", sprint(showerror, e))
     end
     # a fixed cell id: ΔH evaluates only the links and triples of the copy's two cells
     for (body, n) in (

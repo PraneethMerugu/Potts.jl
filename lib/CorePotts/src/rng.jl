@@ -433,8 +433,8 @@ several, or an `argmax` fold finds none.
 
 Add one to entry `j` of the counter array `cnt`, atomically, on the host or a device.
 
-PottsDynamics' generated code calls it for its diagnostic counters (`track = (:references,)`).
-The caller passes an index in range.
+PottsDynamics' generated code calls it for its diagnostic counters
+(`track = (:references,)`). The caller passes an index in range.
 
 # Arguments
 - `cnt::AbstractArray`: the counter array.

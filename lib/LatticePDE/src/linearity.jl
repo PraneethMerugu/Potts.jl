@@ -175,7 +175,8 @@ that reads an aux field is `Other`. A coefficient that reads an unknown makes th
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function linearity(rhs, c, fields; inputs = (), aux = ())
     op = c isa _Comp ? c : _ref(c)

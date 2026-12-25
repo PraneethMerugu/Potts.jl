@@ -1,9 +1,9 @@
-# The opt-in vocabulary `using PottsDynamics.Fields`. Checks: `using PottsDynamics, PottsDynamics.Fields` leaves no
-# name ambiguous; every exported name is the binding of its source (MTKBase, LatticePDE,
-# PottsDynamics); a name it shares with LatticePDE, ModelingToolkitBase, SciMLBase or the
-# OrdinaryDiffEq solver packages of this environment is the same binding; `using PottsDynamics`
-# alone brings in no `t`, `x`, `y`, `z`. Negative control at the base 4ca38af7:
-# `PottsDynamics.Fields` does not exist.
+# The opt-in vocabulary `using PottsDynamics.Fields`. Checks:
+# `using PottsDynamics, PottsDynamics.Fields` leaves no name ambiguous; every exported name
+# is the binding of its source (MTKBase, LatticePDE, PottsDynamics); a name it shares with
+# LatticePDE, ModelingToolkitBase, SciMLBase or the OrdinaryDiffEq solver packages of this
+# environment is the same binding; `using PottsDynamics` alone brings in no `t`, `x`, `y`,
+# `z`. Negative control at the base 4ca38af7: `PottsDynamics.Fields` does not exist.
 
 @testsetup module FieldVocabularySetup
 using PottsDynamics, Test
@@ -49,12 +49,18 @@ end
         # no ambiguity with PottsDynamics, and with LatticePDE as well
         @test isempty(fv_ambiguous([:PottsDynamics], [:PottsDynamics, :Fields])) ||
             (println(fv_ambiguous([:PottsDynamics], [:PottsDynamics, :Fields])); false)
-        @test isempty(fv_ambiguous([:PottsDynamics], [:PottsDynamics, :Fields], [:PottsDynamics, :LatticePDE]))
+        @test isempty(
+            fv_ambiguous(
+                [:PottsDynamics], [:PottsDynamics, :Fields], [:PottsDynamics, :LatticePDE]
+            )
+        )
         # the bindings of their sources
         MB, LP = PottsDynamics.ModelingToolkitBase, PottsDynamics.LatticePDE
-        @test PottsDynamics.Fields.t === PottsDynamics.t && isequal(PottsDynamics.Fields.t, MB.t_nounits)
+        @test PottsDynamics.Fields.t === PottsDynamics.t &&
+            isequal(PottsDynamics.Fields.t, MB.t_nounits)
         @test all(
-            n -> getfield(PottsDynamics.Fields, n) === getfield(PottsDynamics.FIELD_NAMES, n), (
+            n ->
+            getfield(PottsDynamics.Fields, n) === getfield(PottsDynamics.FIELD_NAMES, n), (
                 :x, :y, :z,
             )
         )
@@ -71,8 +77,8 @@ end
         # ModelingToolkit and OrdinaryDiffEq are not in this environment; a one-off check
         # with both loaded found no clash and no ambiguity (2026-11-10 and e4-mtk.log)
         for M in (
-                LP, MB, PottsDynamics.SciMLBase, OrdinaryDiffEqTsit5, OrdinaryDiffEqRosenbrock,
-                PottsDynamics,
+                LP, MB, PottsDynamics.SciMLBase, OrdinaryDiffEqTsit5,
+                OrdinaryDiffEqRosenbrock, PottsDynamics,
             )
             clash = [
                 n

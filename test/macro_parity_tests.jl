@@ -1,11 +1,12 @@
 # Round trip through the keyword constructor: every model `@potts_model` builds is rebuilt
-# by `PottsSystem(; name, <the PottsPart fields>...)` from its own payload (`PottsDynamics.part`),
-# and the test requires the same problem and the same run, step by step. Each model below
-# uses a group of the macro's sections. This shows that the macro adds nothing outside the
-# payload and that the keyword constructor takes every payload field. It does not show that
-# a user can write each section by hand with public constructors (a separate test, not
-# here). The system metadata of `@description` and `@metadata` lives in the inner system,
-# not in the payload, so the round trip does not carry it and the test does not check it.
+# by `PottsSystem(; name, <the PottsPart fields>...)` from its own payload
+# (`PottsDynamics.part`), and the test requires the same problem and the same run, step by
+# step. Each model below uses a group of the macro's sections. This shows that the macro
+# adds nothing outside the payload and that the keyword constructor takes every payload
+# field. It does not show that a user can write each section by hand with public
+# constructors (a separate test, not here). The system metadata of `@description` and
+# `@metadata` lives in the inner system, not in the payload, so the round trip does not
+# carry it and the test does not check it.
 
 @testsetup module MacroParitySetup
 using PottsDynamics, Test
@@ -23,7 +24,9 @@ end
 let t = PottsDynamics.t
     PottsDynamics.ModelingToolkitBase.@variables drug(t) = 0.0
     PottsDynamics.ModelingToolkitBase.@parameters dose = 0.0 clearance = 0.2
-    global MP_PK = MPSystem([PottsDynamics.D(drug) ~ dose - clearance * drug], t; name = :pk)
+    global MP_PK = MPSystem(
+        [PottsDynamics.D(drug) ~ dose - clearance * drug], t; name = :pk
+    )
 end
 
 # parameters (a scalar and a kind table), model and cell variables, ODE and algebraic
@@ -252,7 +255,10 @@ end
         p = PottsDynamics.part(sys)
         fewer = PottsSystem(;
             name = nameof(sys),
-            (f => getfield(p, f) for f in fieldnames(PottsDynamics.PottsPart) if f !== :updates)...
+            (
+                f => getfield(p, f) for f in fieldnames(PottsDynamics.PottsPart)
+                    if f !== :updates
+            )...
         )
         a = PottsProblem(sys, op, tspan; seed = 5)
         @test PottsProblem(fewer, op, tspan; seed = 5).f.fingerprint != a.f.fingerprint
