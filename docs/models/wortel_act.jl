@@ -1,39 +1,65 @@
 # # [Actin-driven cell migration (the Act model)](@id model-wortel-act)
 #
-# !!! note "Not a reproduction"
-#     This page builds the Act model and runs it as a tutorial. Unlike the other pages of
-#     this section, it does not compare the model's results with the papers' figures.
+# A crawling cell pushes its front forward by polymerizing actin, and the parts that have
+# moved most recently push hardest. Niculescu, Textor and de Boer (2015) put this into a
+# Potts model with one extra rule: every site remembers how recently its cell gained it, and
+# the cell extends more easily from active sites. This feedback alone makes a cell polarize
+# and crawl.
 #
-# A crawling cell pushes its front forward by polymerizing actin, and newly protruded
-# regions are the most active. Niculescu, Textor and de Boer (2015) captured this with one
-# extra rule in the cellular Potts model: every site remembers how recently its cell
-# gained it, and copies that extend from active regions are favored. The positive
-# feedback makes cells polarize and crawl persistently. Wortel and coworkers (2021) used
-# the same model to study how speed and persistence are coupled. This page builds it.
+# <<paper_run>>
 #
-# **What you will learn**
+# **Papers:** Niculescu, Textor and de Boer, "Crawling and gliding: a computational model
+# for shape-driven cell migration", *PLoS Comput. Biol.* **11**, e1004280 (2015),
+# doi:[10.1371/journal.pcbi.1004280](https://doi.org/10.1371/journal.pcbi.1004280); Wortel,
+# Niculescu, Kolijn, Gov, de Boer and Textor, "Local actin dynamics couple speed and
+# persistence in a cellular Potts model of cell migration", *Biophys. J.* **120**, 2609
+# (2021), doi:[10.1016/j.bpj.2021.04.036](https://doi.org/10.1016/j.bpj.2021.04.036).
+# **Constructor:** `WortelAct`. This page shows how to run the model. It does not compare
+# the results with the papers' figures.
 #
-# - how a per-site variable stores a memory that the cell writes as it moves;
-# - how `@on_copy` updates a site at the moment it changes owner, and `@after_mcs` after
-#   every MCS;
-# - how a drive reads a neighborhood of a site, through a helper function;
-# - how a perimeter constraint enters the energy;
-# - how to follow a migrating cell on a periodic lattice.
+# ## Quickstart
 #
-# The [cell sorting](@ref model-graner-glazier) and [vasculogenesis](@ref model-merks)
-# pages explain the parts used here before.
+# One cell of about 500 sites on a 200 × 200 torus, for 1000 MCS. The second run switches
+# off the actin feedback (`λ_act = 0`):
+
+using PottsDynamics, PottsModels, CairoMakie
+using PottsDynamics.Layouts
+using Statistics: mean
+
+L = 200
+@named crawler = WortelAct()
+start = layout(Scattered(1, (22, 22); kinds = [:cell], seed = 1), crawler)
+prob = PottsProblem(crawler, start, (0, 1000); seed = 1)
+sol = solve(prob, SequentialCPM(); saveat = 0:10:1000)
+passive = solve(remake(prob; p = [:λ_act => 0.0]), SequentialCPM(); saveat = 0:10:1000)
+
+## the center of the cell on the torus: a circular mean along each axis
+function center(u)
+    sites = findall(==(1), ownership(u))
+    return map(1:2) do d
+        θ = [2π * (I[d] - 1) / L for I in sites]
+        mod(atan(mean(sin.(θ)), mean(cos.(θ))) * L / 2π, L)
+    end
+end
+## the path from the start: the sum of the shortest steps across the periodic edges
+function path(s)
+    c = center.(s.u)
+    steps = [(d = c[k + 1] .- c[k]; d .- L .* round.(d ./ L)) for k in 1:(length(c) - 1)]
+    return Point2f.(cumsum([[[0.0, 0.0]]; steps]))
+end
+fig, ax, plt = lines(
+    path(sol); label = "λ_act = 200", figure = (; size = (560, 340)),
+    axis = (; xlabel = "x (sites)", ylabel = "y (sites)", aspect = DataAspect())
+)
+lines!(ax, path(passive); label = "λ_act = 0")
+Legend(fig[1, 2], ax)
+fig
+
+# With the feedback the cell crawls away from its start. Without it, the cell stays where it
+# is.
 #
-# ## The papers
+# ## The model at a glance
 #
-# - I. Niculescu, J. Textor and R. J. de Boer, "Crawling and gliding: a computational
-#   model for shape-driven cell migration", *PLoS Comput. Biol.* **11**, e1004280 (2015),
-#   doi:[10.1371/journal.pcbi.1004280](https://doi.org/10.1371/journal.pcbi.1004280).
-# - I. M. N. Wortel, I. Niculescu, P. M. Kolijn, N. S. Gov, R. J. de Boer and J. Textor,
-#   "Local actin dynamics couple speed and persistence in a cellular Potts model of cell
-#   migration", *Biophys. J.* **120**, 2609 (2021),
-#   doi:[10.1016/j.bpj.2021.04.036](https://doi.org/10.1016/j.bpj.2021.04.036).
-#
-# The model follows the definitions of the authors' reference implementation, Artistoo.
 # Each site ``x`` has an activity ``\mathrm{Act}(x)`` between 0 and ``\mathrm{Max_{Act}}``.
 # A copy from a source site ``u`` into a target site ``v`` gets the extra term
 #
@@ -43,215 +69,109 @@
 # ```
 #
 # where ``\mathrm{GM}(s)`` is the geometric mean of the activity over ``s`` and its
-# neighbors that belong to the same cell (zero for the medium). Extending from an active
-# region into a less active one is favored; retracting an active region is penalized.
-
-# ## The paper run
+# neighbors in the same cell (zero for the medium). Extending from an active region is
+# favored, and retracting an active region is penalized.
 #
-# The finished model, built step by step below, run at the paper's size, with the paper's
-# starting state, parameters and run length. It is computed outside the docs build:
+# | Mechanism | In the papers | In the model |
+# |:--|:--|:--|
+# | Area and perimeter | constraints around 500 and 340 | `λ * (volume - V₀)^2 + λₛ * (surface - S₀)^2` |
+# | Contact energy | ``J`` per pair of unlike neighbors | `contacts => J[kind, neighbor_kind]` |
+# | Local activity | ``\mathrm{GM}(s)`` | the helper `act_mean(s)`, a `geomean` over `Moore(1; include_self = true)(s)` |
+# | Push of the active front | ``\Delta H_\text{Act}`` | `@drive copy => -(λ_act / max_act) * (…)` |
+# | A gained site becomes active | ``\mathrm{Act} = \mathrm{Max_{Act}}`` | `@on_copy act[target] ~ …` |
+# | Activity fades | by 1 per MCS, down to 0 | `@after_mcs act ~ max(Pre(act) - 1, 0)` |
 #
-# <<paper_run>>
-#
-# The rest of this page builds the model and runs it at a size that takes seconds.
-
-using PottsDynamics, PottsModels
-using PottsDynamics.Layouts
-
-# ## Step 1: the lattice
-#
-# <<fragment lattice>>
-#
-# A periodic lattice (a torus) with Moore contacts and copies. `connected` switches the
-# connectivity constraint of Step 8 on or off.
-#
-# ## Step 2: cell kinds
-#
-# <<fragment kinds>>
-#
-# ## Step 3: parameters
-#
-# <<fragment parameters>>
-#
-# The defaults are the amoeboid cell of Niculescu et al. (Methods, Fig. 6): area 500 with
-# `λ = 50`, perimeter 340 with `λₛ = 2`, ``\lambda_{\text{Act}} = 200``,
-# ``\mathrm{Max_{Act}} = 20`` and ``T = 20``. `max_act = 80` gives the keratocyte-like
-# cell of the same paper.
-#
-# ## Step 4: the activity variable
-#
-# <<fragment variables>>
-#
-# `act(site)` is one number per lattice site, changed only by the update rules of Step 7.
-# Every site starts inactive.
-#
-# ## Step 5: the energy
-#
-# <<fragment shape>>
-#
-# An area constraint and a perimeter constraint. `surface` is the built-in cell
-# perimeter: the number of (site, Moore neighbor) pairs in which the neighbor belongs to
-# another cell or the medium.
-#
-# <<fragment contacts>>
-#
-# ## Step 6: the Act drive
-#
-# <<fragment drive>>
-#
-# A model can define helper functions of a site. `Moore(1; include_self = true)(s)` lists
-# `s` and its 8 neighbors, `owner[n]` is the cell that owns site `n`, and `geomean` is the
-# geometric mean (zero if any value is zero). So `act_mean(s)` is ``\mathrm{GM}(s)``, and
-# the drive is ``\Delta H_{\text{Act}}``. The medium's sites have zero activity, so its
-# ``\mathrm{GM}`` is zero.
-#
-# ## Step 7: writing the activity
-#
-# <<fragment updates>>
-#
-# `@on_copy` runs when a copy is accepted: the target site becomes fully active if a cell
-# gained it (`new != 0`), inactive if the medium did. `@after_mcs` runs after each MCS:
-# all activities fall by one, down to zero. A site therefore stays active for
-# ``\mathrm{Max_{Act}}`` MCS after its cell gained it.
-#
-# ## Step 8: an optional connectivity constraint
-#
-# <<fragment constraint>>
-#
-# At high ``\lambda_{\text{Act}}`` a cell can tear apart, as Wortel et al. report. With
-# `connected = true` copies that would split a cell are forbidden by an "arc or pair"
-# rule on the 8 neighbors of the target site: the copy is allowed if the losing cell
-# forms at most one arc on that ring, or if exactly two cells and no medium are on it.
-# This is the connectivity rule Niculescu et al. use in their multicellular runs.
-#
-# ## Step 9: the sweep
-#
-# <<fragment sweep>>
-#
-# ## The whole model
+# The complete model:
 
 # <<model>>
 
-# We run it on the default 200 × 200 torus with the amoeboid parameters:
-
-L = 200
-@named act = ActMigration()
-
-# ## The starting state
+# `ActMigration` is the model that ships as `WortelAct`, under another name so that you can
+# edit it. `connected = true` forbids copies that would split the cell. At high `λ_act` a
+# cell can tear apart without it.
 #
-# One square cell, placed at random with `Scattered`. 22 × 22 = 484 sites, close to the
-# target area of 500:
-
-u0 = layout(Scattered(1, (22, 22); kinds = [:cell], seed = 1), act)
-
-# ## Solving
+# ## Results
 #
-# We save every 10 MCS to follow the cell, and run a control without the Act drive
-# (`λ_act = 0`) with `remake`:
+# The memory drives the motion. On the left is the cell on the torus, and on the right its
+# activity: bright sites are new and mark the front, and dark sites are old:
 
-prob = PottsProblem(act, u0, (0, 1000); seed = 1)
-sol = solve(prob, SequentialCPM(); saveat = 0:10:1000)
-still = solve(remake(prob; p = [:λ_act => 0.0]), SequentialCPM(); saveat = 0:10:1000)
-
-# ## The run as a movie
-#
-# The movie shows the cell on the whole torus (left) and, next to it, its activity
-# `sol[:act]`, the memory that drives it (right). The right panel follows the cell: it
-# shows the 80 × 80 sites around the cell's center, with the activity drawn only inside
-# the cell. On a torus the center is a circular mean along each axis, and `circshift`
-# moves the cell to the middle of the window even when it crosses an edge.
-
-using Statistics: mean
-function centre(u)
-    sites = findall(==(1), ownership(u))
-    return map(1:2) do d
-        θ = [2π * (I[d] - 1) / L for I in sites]
-        mod(atan(mean(sin.(θ)), mean(cos.(θ))) * L / 2π, L)
-    end
-end
-acts = sol[:act]
-function act_window(i)            # activity inside the cell, centered on it, 80 × 80 sites
-    a = [s == 1 ? x : NaN for (x, s) in zip(acts[i], ownership(sol.u[i]))]
-    c = round.(Int, centre(sol.u[i]))
+activity = sol[:act]
+function activity_window(i)            # 80 × 80 sites around the center of the cell
+    a = [s == 1 ? x : NaN for (x, s) in zip(activity[i], ownership(sol.u[i]))]
+    c = round.(Int, center(sol.u[i]))
     return circshift(a, (L ÷ 2 - c[1], L ÷ 2 - c[2]))[61:140, 61:140]
 end
-
-# The movie has two panels. Both follow one `Observable` frame index, which Makie's
-# `record` changes:
-
-using CairoMakie
 mkpath("wortel_act") #hide
-k = Observable(1)
+frame = Observable(1)
 fig = Figure(size = (760, 380))
-ax = Axis(fig[1, 1]; title = @lift("cell, MCS $(sol.t[$k])"), aspect = DataAspect())
-pottsplot!(ax, sol; index = k, boundaries = false)
+ax = Axis(fig[1, 1]; title = @lift("cell, MCS $(sol.t[$frame])"), aspect = DataAspect())
+pottsplot!(ax, sol; index = frame, boundaries = false)
 hidedecorations!(ax)
 ax = Axis(
     fig[1, 2]; title = "activity in the cell", aspect = DataAspect(),
     backgroundcolor = :gray92
 )
 hm = heatmap!(
-    ax, @lift(act_window($k)); colormap = :inferno, colorrange = (0, 20),
+    ax, @lift(activity_window($frame)); colormap = :inferno, colorrange = (0, 20),
     nan_color = :transparent
 )
 hidedecorations!(ax)
 Colorbar(fig[1, 3], hm; label = "Act")
-record(fig, "wortel_act/act.mp4", eachindex(sol.u); framerate = 15) do i
-    k[] = i
-end
+record(i -> frame[] = i, fig, "wortel_act/act.mp4", eachindex(sol.t); framerate = 15)
 nothing #hide
 
 # ```@raw html
 # <video src="act.mp4" controls autoplay loop muted playsinline width="660"></video>
 # ```
 #
-# The cell polarizes and crawls. Fresh, fully active sites (bright) mark its front; the
-# activity fades (dark) towards the rear.
+# The net displacement after 1000 MCS, in sites, with and without the feedback:
 
-# ## Measuring migration
+net(s) = round(Float64(hypot(path(s)[end]...)); digits = 1)
+(; feedback = net(sol), no_feedback = net(passive))
+
+# These are single runs. Speed and persistence need many long tracks.
 #
-# Summing the shortest step between saved centers (through the wrap) gives the unwrapped
-# path:
-
-CairoMakie.activate!(type = "png")
-function path(s)
-    c = centre.(s.u)
-    steps = [(d = c[k + 1] .- c[k]; d .- L .* round.(d ./ L)) for k in 1:(length(c) - 1)]
-    return cumsum([[[0.0, 0.0]]; steps])
-end
-fig = Figure(size = (420, 400))
-ax = Axis(fig[1, 1]; xlabel = "x (sites)", ylabel = "y (sites)", aspect = DataAspect())
-for (label, s) in ("λ_act = 200" => sol, "λ_act = 0" => still)
-    p = path(s)
-    lines!(ax, first.(p), last.(p); label)
-end
-axislegend(ax)
-fig
-
-# The net displacement after 1000 MCS, with and without the Act drive:
-
-(; act = sqrt(sum(abs2, path(sol)[end])), no_act = sqrt(sum(abs2, path(still)[end])))
-
-# ## Differences from the paper
+# ## Explore
+#
+# **Change the cell type.** The defaults are the amoeboid cell of Niculescu et al. A longer
+# memory, `remake(prob; p = [:max_act => 80.0])`, gives the paper's keratocyte-like cell.
+#
+# **Add more cells.** `Scattered(10, (22, 22); kinds = [:cell], seed = 1)` starts ten.
+#
+# **Run replicates.** For statistics, solve an ensemble with different seeds: see
+# [Parameter scans](@ref tutorial-scans).
+#
+# <<download>>
+#
+# ## Reference
+#
+# ```@docs
+# WortelAct
+# ```
+#
+# ```@raw html
+# <details><summary>Details: differences from the papers and provenance</summary>
+# ```
+#
+# ### Differences from the papers
 #
 # | | Niculescu et al. (2015) | Here |
 # |:--|:--|:--|
-# | Implementation | the Tissue Simulation Toolkit | the semantics of Artistoo, the authors' later reference code (Wortel et al. 2021): activity written on copy, decay after each MCS, geometric mean over the Moore neighbors of the same cell |
+# | Implementation | the Tissue Simulation Toolkit | the rules of Artistoo, the authors' later reference code (Wortel et al. 2021): activity written on copy, decay after each MCS, geometric mean over the Moore neighbors of the same cell |
 # | Connectivity | used in the multicellular runs: a split is allowed when exactly two cells and no medium are on the ring | off by default; `connected = true` adds the same rule |
-# | Run length | long tracks for speed and persistence statistics | one 1000-MCS track |
-# | Initial cell shape | not stated | a 22 × 22 square |
+# | Run length | 30 000 MCS | 1000 MCS on this page; 30 000 in the video |
+# | Shape of the first cell | not stated | a square: 22 × 22 on this page, 23 × 23 in the video |
 #
 # The lattice, temperature, contact energies, area and perimeter constraints and the Act
-# parameters are the paper's amoeboid cell.
+# parameters are the paper's amoeboid cell (Methods, Fig. 6).
 #
-# ## This model ships as `WortelAct`
+# ### Provenance
 #
-# PottsModels exports this model as `WortelAct`; the test suite checks that it compiles
-# to the same code and defaults as `ActMigration` above, with and without
-# `connected = true`. It has no state helper: start it from a layout, as above.
-
-@named wortel = WortelAct()
-
-# ```@docs
-# WortelAct
+# - The video is one run with seed 1. Its parameters and commit are in
+#   `docs/src/assets/paper_runs/wortel_act.toml`, and its script is
+#   `docs/paper_runs/wortel_act.jl`.
+# - The test suite checks that `ActMigration` compiles to the same problem as `WortelAct`,
+#   with and without `connected = true`.
+#
+# ```@raw html
+# </details>
 # ```
