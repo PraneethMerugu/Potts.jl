@@ -1,49 +1,91 @@
-# # Akeeb, Marcus & Jiang (2026): leader–follower tumor invasion
+# # [Leader–follower tumor invasion (Akeeb, Marcus & Jiang 2026)](@id model-akeeb)
 #
 # In many carcinomas a minority of *leader* cells climbs cues in the matrix and pulls a
-# majority of *follower* cells behind it.
+# majority of *follower* cells behind it. What decides whether such a tumor stays put,
+# sheds single cells, or invades as fingers and detached clusters? The paper varies three
+# parameters: leader–follower adhesion ``J_{LF}``, leader chemotaxis ``\lambda`` and the
+# proliferating fraction ``PP``. They are enough to produce all four patterns.
 #
-# - S. Akeeb, A.I. Marcus, Y. Jiang, "Clusters, fingers, and singles: A mechanical
-#   landscape of tumor invasion", *PLoS Comput. Biol.* **22**(9), e1014747 (2026),
-#   doi:[10.1371/journal.pcbi.1014747](https://doi.org/10.1371/journal.pcbi.1014747).
+# > **Paper reproduction** · S. Akeeb, A.I. Marcus, Y. Jiang, "Clusters, fingers, and
+# > singles: A mechanical landscape of tumor invasion", *PLoS Comput. Biol.* **22**(9),
+# > e1014747 (2026), doi:[10.1371/journal.pcbi.1014747](https://doi.org/10.1371/journal.pcbi.1014747)
+# > · shipped as [`AkeebInvasion`](@ref) · one open deviation, at the no-invasion point
+# > ([audit](@ref audit-akeeb))
 #
-# The paper grows a slab of followers seeded with one-site leaders, and maps how three
-# parameters set the invasion pattern: leader–follower adhesion J_LF, leader chemotaxis λ
-# and the proliferating fraction PP. The four patterns are no invasion, single cells,
-# fingers of the bulk, and several modes at once with detached clusters. PottsModels ships
-# the model as `AkeebInvasion`.
+# ## The four invasion modes at paper scale
 #
-# The page shows, in order:
+# Leaders are red and followers green, on 500 × 300 sites for 701 MCS (1 site ≈ 2.5 µm).
 #
-# 1. the model code;
-# 2. a minimal run you can paste;
-# 3. the results against the paper and the authors' released data: the key figures, the
-#    full-run videos, a verdict summary and the table of deviations;
-# 4. the details, collapsed: protocol, every verdict, the sweeps and provenance.
+# ```@raw html
+# <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Multimodal invasion</b> (J_LF = 2, λ = 24): fingers, single leaders and detached clusters appear together.</figcaption></figure>
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Bulk invasion</b> (J_LF = −2, λ = 15): strong leader–follower adhesion keeps every cell attached, and the front grows fingers.</figcaption></figure>
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Single-cell invasion</b> (J_LF = 5, λ = 3): with weak adhesion a few leaders leave alone.</figcaption></figure>
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>No invasion</b> (J_LF = −2, λ = 6): strong adhesion and weak chemotaxis keep the slab together.</figcaption></figure>
+# </div>
+# ```
 #
-# Every result in §3 comes from the committed full run
-# `lib/PottsModels/reproductions/data/10/full-2026-10-07/`. It holds 9 parameter points × 10
-# runs, the PP = 0.5 slice (1210 runs) and a separate 13,310-run sweep of the whole
-# (J_LF, λ, PP) grid. **Every pre-registered target passes except V-A2 at the no-invasion
-# point P6**, where our invasive area is 23 % above the authors' reference (one deviation,
-# read as sampling in the reference value).
+# ## Run this in 10 seconds
+#
+# This is the authors' sample run at full size: a 500 × 21 slab of 3 × 3 followers with
+# one-site leaders inserted until they are a quarter of all cells. `remake` then makes
+# leader–follower adhesion strong and chemotaxis weaker, and the same slab invades as a
+# bulk front. On an AMD Ryzen AI Max+ 395 (CPU, one thread) the two
+# runs take about 6 s after compilation.
 
-using PottsDynamics, PottsModels
-using PottsDynamics.Layouts
-using CairoMakie
-using Statistics: mean, std
-using Markdown
-CairoMakie.activate!(type = "png")
+using PottsDynamics, PottsModels, CairoMakie
+CairoMakie.activate!(type = "png") #hide
 
-const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
-nothing #hide
+@named akeeb = AkeebInvasion()
+prob = PottsProblem(akeeb, akeeb_state(; seed = 1), (0, 701); capacity = 4000, seed = 1)
+sol = solve(prob, SequentialCPM(; proposal = VonNeumann(1)); save_everystep = false)
+bulk = solve(
+    remake(prob; p = [:J => akeeb_contacts(-2.0), :μ => 15.0]),
+    SequentialCPM(; proposal = VonNeumann(1)); save_everystep = false
+)
+fig = Figure(size = (840, 300))
+for (j, (s, title)) in enumerate(
+        ((sol, "Multimodal (J_LF = 2, λ = 24)"), (bulk, "Bulk (J_LF = −2, λ = 15)"))
+    )
+    ax = Axis(fig[1, j]; title, aspect = DataAspect())
+    hidedecorations!(ax)
+    pottsplot!(
+        ax, s; index = lastindex(s.u), color = :kind, boundaries = false,
+        medium_color = :white, colormap = [:leader => :red3, :follower => :forestgreen]
+    )
+end
+fig
 
-# ## 1. The model
+# ## The model at a glance
 #
-# The energy is the paper's Eq. (1): contact energies between kinds, an area constraint
-# towards a per-cell target, and a cue that leaders climb. Where the authors' released
-# CompuCell3D code differs from the text, the model follows the code, because the paper's
-# numbers come from it (the deviations table in §3 lists each case).
+# Contact energies between kinds and an area constraint towards a per-cell target make up
+# the energy of the paper's Eq. (1):
+#
+# ```math
+# H = \sum_{\langle i,j\rangle} J(\tau(\sigma_i), \tau(\sigma_j))
+#   \,(1 - \delta_{\sigma_i\sigma_j})
+#   + \sum_\sigma \lambda_V (V_\sigma - V_{T,\sigma})^2
+# ```
+#
+# Leaders also climb a static cue ``c(x, y)``. A copy that a leader gains or loses costs
+# ``\Delta H_\text{chem} = -\lambda\,[c(\text{target}) - c(\text{source})]``.
+#
+# | Biological mechanism | Source | Statement in the model |
+# |:---|:---|:---|
+# | Adhesion between kinds, over 8 neighbors | Eq. (1), Table 1 | `contacts => J[kind, neighbor_kind]` |
+# | Followers grow towards a target area | Eq. (1), Table 1 | `cells => λᵥ * (volume - V_target)^2`, with `@after_mcs V_target ~ …` |
+# | Leaders climb the cue | released code | `@drive copy => ifelse(…, -μ * (cue[target] - cue[source]), 0.0)` |
+# | Cells stay whole and are never lost | released code | `@constraint connectivity(leader, follower)`, `@constraint no_extinction` |
+# | A proliferating fraction of followers divides | p.6, released code | `@divide cells(follower) when = …, along = RandomPlane()` |
+#
+# Where the authors' released CompuCell3D code differs from the text, the model follows the
+# code, because the paper's numbers come from it. The deviations table in the
+# [audit](@ref audit-akeeb) lists each case. This is the complete model, the same as the
+# shipped constructor:
 
 @potts_model AkeebInvasion begin
     @structural_parameters begin
@@ -58,7 +100,7 @@ nothing #hide
         clock_min = 75.0                          # division gate: clock > 75 + 50 U
         clock_spread = 50.0
         pp = 0.5                                  # PP: P(a follower has a clock)
-        # J_LF = 2; scan with akeeb_contacts
+        ## J_LF = 2; scan with akeeb_contacts
         J[kind, kind] = [0.0 2.0 10.0; 2.0 16.0 2.0; 10.0 2.0 5.0]
     end
     @variables begin
@@ -93,49 +135,16 @@ nothing #hide
         along = RandomPlane(), V_target => Halve(), clock => 0.0
     @sweep Metropolis(; temperature = T)
 end
+nothing #hide
 
-# This listing is the shipped constructor. Both compile to the same code and give the same
-# run, cell for cell:
-
-let small = akeeb_state(; lattice = (99, 60)), alg = SequentialCPM(;
-        proposal = VonNeumann(1)
-    )
-    function run(M)
-        return solve(
-            PottsProblem(
-                M(; name = :akeeb, lattice = (99, 60)), small, (0, 701);
-                capacity = 1000, seed = 7
-            ), alg; save_everystep = false
-        )
-    end
-    a, b = run(AkeebInvasion), run(PottsModels.AkeebInvasion)
-    ownership(a.u[end]) == ownership(b.u[end]) && a.stats.lifecycle.divisions ==
-        b.stats.lifecycle.divisions > 0
-end
-
-# ## 2. A minimal run
+# ## Visual validation against the authors' data
 #
-# The authors' reference sample (adhesion 2, chemotaxis 24, PP = 0.5) from the published
-# start: a 500 × 21 slab of 3 × 3 followers with one-site leaders inserted until they are a
-# quarter of all cells. The authors' "MCS 700" is our state after 701 MCS (§4).
-# `akeeb_observables` measures a state as the authors' analysis code does.
+# Gray is the authors' released data, 10 runs per point. Color is our full run at the same
+# points, also 10 runs each. This page reads the committed results and does not rerun them.
 
-@named akeeb = AkeebInvasion()
-prob = PottsProblem(akeeb, akeeb_state(; seed = 1), (0, 701); capacity = 4000, seed = 1)
-sol = solve(prob, SequentialCPM(; proposal = VonNeumann(1)); save_everystep = false)
-akeeb_observables(sol.u[end])
-
-# To scan, `remake` the problem with a contact table and a chemotaxis strength, for
-# example `remake(prob; p = [:J => akeeb_contacts(-2.0), :μ => 15.0])` for the bulk point
-# P4 (the paper's named bulk point, p.11), and set PP with the parameter `pp`
-# (`p = [:pp => 0.3]`). The clocks are drawn when the problem is built, from its `seed`.
-#
-# ## 3. Results
-#
-# Authors' values are dataset A (`Data/invasion_metrics.csv` of the authors' release, 10
-# runs per point at MCS 700) and dataset B (an independent sweep with snapshots every 100
-# MCS). Ours are the committed full run, 10 runs per point.
-
+using PottsDynamics.Layouts #hide
+using Statistics: mean, std #hide
+using Markdown #hide
 rec_dir = joinpath( #hide
     pkgdir(PottsModels), "reproductions", "data", "10", #hide
     "full-2026-10-07" #hide
@@ -151,6 +160,15 @@ rec_ts = rec_rows("timeseries.tsv") #hide
 pm(s) = Tuple(parse.(Float64, match(r"^(-?[0-9.]+) ± ([0-9.]+)", s).captures)) #hide
 const MET = (:invasive, :infiltrative, :singles, :fingers, :detached, :clusters) #hide
 const PNAMES = ["P$k" for k in 1:9] #hide
+const PLABELS = [ #hide
+    "Multi 1", "Multi 2", "Weak J", "Bulk", "Single", "None", "PP = 0", "λ = 0", #hide
+    "PP = 1", #hide
+] #hide
+const MLABELS = ( #hide
+    invasive = "Invasive area (px²)", infiltrative = "Infiltrative area (px²)", #hide
+    singles = "Single leaders", fingers = "Fingers", detached = "Detached cells", #hide
+    clusters = "Detached clusters", #hide
+) #hide
 ts_vals( #hide
     point, t, #hide
     m #hide
@@ -161,17 +179,44 @@ ts_vals( #hide
 ref_row(point, m) = rec(rec_page, (point == "P9" ? "V-A7" : "V-A2") * " $point $m") #hide
 nothing #hide
 
-# ### Key figures against the paper
+# ### The invasion landscape (paper Fig. 5B)
 #
-# **Per-point statistics (V-A2, V-A7).** The six metrics at MCS 700 at the nine
-# pre-registered points: P1–P3 multimodal, P4 bulk, P5 single-cell, P6 no invasion, and the
-# controls P7 (PP = 0), P8 (λ = 0) and P9 (PP = 1). Mean ± SD; a red point fails rule R1.
+# Left: the share of each invasion mode over the whole (J_LF, λ, PP) grid, 13,310 runs,
+# ours against the authors'. Middle and right: the dominant mode at each adhesion and
+# chemotaxis for PP = 0.5, authors and ours. Both data sets go through the same
+# classifier. It is provisional, because the paper does not state its own.
+
+cp( #hide
+    joinpath(rec_dir, "10_akeeb_phenotypes.png"), "10_akeeb_phenotypes.png"; #hide
+    force = true #hide
+) #hide
+nothing #hide
+
+# ```@raw html
+# <img src="../10_akeeb_phenotypes.png" alt="Phenotype fractions and the dominant phenotype over (J_LF, λ) at PP = 0.5, authors and ours" style="max-width:100%">
+# ```
+#
+# ### Six invasion metrics across nine conditions
+#
+# Mean ± SD at MCS 700. A red point lies outside the band that was fixed before the run.
+#
+# | Label | (J_LF, λ, PP) | Condition |
+# |:---|:---|:---|
+# | Multi 1 | (2, 24, 0.5) | multimodal, the authors' sample run |
+# | Multi 2 | (2, 30, 0.5) | multimodal, stronger chemotaxis |
+# | Weak J | (5, 30, 0.5) | weak adhesion, strong chemotaxis |
+# | Bulk | (−2, 15, 0.5) | bulk invasion |
+# | Single | (5, 3, 0.5) | single-cell invasion |
+# | None | (−2, 6, 0.5) | no invasion |
+# | PP = 0 | (2, 24, 0) | control: no follower divides |
+# | λ = 0 | (2, 0, 0.5) | control: no chemotaxis |
+# | PP = 1 | (2, 24, 1) | every follower can divide |
 
 let f = Figure(size = (900, 520)) #hide
     for (j, m) in enumerate(MET) #hide
         ax = Axis( #hide
-            f[(j - 1) ÷ 3 + 1, (j - 1) % 3 + 1]; title = string(m), #hide
-            xticks = (1:9, PNAMES) #hide
+            f[(j - 1) ÷ 3 + 1, (j - 1) % 3 + 1]; title = MLABELS[m], #hide
+            xticks = (1:9, PLABELS), xticklabelrotation = π / 4 #hide
         ) #hide
         A = [pm(ref_row(p, m)["paper"]) for p in PNAMES] #hide
         O = [ts_vals(p, 700, m) for p in PNAMES] #hide
@@ -192,19 +237,20 @@ let f = Figure(size = (900, 520)) #hide
             MarkerElement(; marker = :diamond, color = :gray55), #hide
             MarkerElement(; marker = :circle, color = :dodgerblue4), #hide
             MarkerElement(; marker = :circle, color = :red3), #hide
-        ], ["authors (A, n = 10)", "ours (n = 10)", "ours, fails R1"]; #hide
+        ], ["authors (n = 10)", "ours (n = 10)", "ours (outside band)"]; #hide
         orientation = :horizontal, framevisible = false #hide
     ) #hide
     f #hide
 end #hide
 
-# **Time course at the reference point P1 (V-A0, V-A11).** The authors' snapshots (dataset
-# B, mean ± SD of 10 runs; MCS 700 from A) beside ours at the same snapshots.
+# ### How invasion unfolds in time
+#
+# The multimodal sample run (Multi 1) at the authors' snapshots, mean ± SD of 10 runs.
 
 let f = Figure(size = (900, 520)) #hide
     for (j, m) in enumerate(MET) #hide
         ax = Axis( #hide
-            f[(j - 1) ÷ 3 + 1, (j - 1) % 3 + 1]; title = string(m), #hide
+            f[(j - 1) ÷ 3 + 1, (j - 1) % 3 + 1]; title = MLABELS[m], #hide
             xlabel = "MCS (authors' count)" #hide
         ) #hide
         ref = [ #hide
@@ -225,136 +271,87 @@ let f = Figure(size = (900, 520)) #hide
             MarkerElement(; marker = :diamond, color = :gray55), #hide
             MarkerElement(; marker = :circle, color = :dodgerblue4), #hide
         ], #hide
-        ["authors (B; A at 700)", "ours (n = 10)"]; orientation = :horizontal, #hide
+        ["authors (n = 10)", "ours (n = 10)"]; orientation = :horizontal, #hide
         framevisible = false #hide
     ) #hide
     f #hide
 end #hide
 
-# **Phenotypes over the whole sweep (V-A6; the paper's Fig. 5B).** Left: the fractions of
-# the four phenotypes over all 13,310 runs, ours against the authors' dataset A, by the same
-# area-equality classifier (provisional; deviations table). Middle and right: the dominant
-# phenotype at each (J_LF, λ) of the PP = 0.5 plane, authors and ours. The figure is
-# committed with the record (`analyse.jl`).
+# ### Does it match?
 
-cp( #hide
-    joinpath(rec_dir, "10_akeeb_phenotypes.png"), "10_akeeb_phenotypes.png"; #hide
-    force = true #hide
-) #hide
-nothing #hide
-
-# ```@raw html
-# <img src="../10_akeeb_phenotypes.png" alt="Phenotype fractions and the dominant phenotype over (J_LF, λ) at PP = 0.5, authors and ours" style="max-width:100%">
-# ```
-#
-# ### The full-run videos
-#
-# Replicate 1 at each of our phenotype points (P4 is the paper's named bulk point, p.11; P1
-# is the authors' sample run; P5 and P6 are our on-grid choices), 500 × 300, 701 MCS, every
-# 10 MCS. Leaders are red and followers green, colored by type on a white matrix, without
-# cell outlines. P6 is the failing point.
-#
-# ```@raw html
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P1_replicate1.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>P1 (J_LF, λ, PP) = (2, 24, 0.5): multimodal, the authors' reference sample.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P4_replicate1.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>P4 (−2, 15, 0.5): bulk invasion.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P5_replicate1.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>P5 (5, 3, 0.5): single-cell invasion.</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-akeeb/10_akeeb_full-2026-10-07_P6_replicate1.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>P6 (−2, 6, 0.5): no invasion (the V-A2 FAIL point).</figcaption></figure>
-# ```
-#
-# The files are on the pre-release
-# [`reproductions-2026-10-07-akeeb`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-07-akeeb).
-#
-# ### Verdicts at a glance
-
-let #hide
-    ## the page at FULL, with its parked V-A6 row replaced by the full sweep's V-A6 #hide
-    ## and V-A7 rows #hide
-    rows = [ #hide
+let rows = [ #hide
         filter(r -> r["target"] != "V-A6 phenotype fractions", rec_page); #hide
         filter(r -> r["class"] == "FULL", rec_sweep) #hide
     ] #hide
-    function fam(t) #hide
-        if t == "default μ" #hide
-            return "μ default" #hide
-        elseif startswith(t, "invariants") #hide
-            return "per-run invariants" #hide
-        else #hide
-            return match(r"^(V-[AC]\d+)", t)[1] #hide
-        end #hide
-    end #hide
-    what = Dict( #hide
-        "μ default" => "default λ = 24", "V-A0" => "front after one sweep", #hide
-        "V-A1" => "inventory, leaders, divisions", #hide
-        "V-A2" => "six metrics at P1–P8", #hide
-        "V-A3" => "fingers, singles, clusters over the PP = 0.5 slice", #hide
-        "V-A4" => "invasive and infiltrative over the slice; order; ratios", #hide
-        "V-A5" => "cluster incidence and size", #hide
-        "V-A6" => "phenotype fractions, full sweep", #hide
-        "V-A7" => "PP barely matters (P9; full-sweep r)", #hide
-        "V-A8" => "cluster composition", "V-A9" => "leader speed", #hide
-        "V-A10" => "morphology (videos)", #hide
-        "V-A11" => "time course at P1", "V-C1" => "PP = 0 control", #hide
-        "V-C2" => "λ = 0 control", #hide
-        "per-run invariants" => "infiltrative ≥ invasive, detached ≥ singles" #hide
-    ) #hide
-    order = unique(fam(r["target"]) for r in rows) #hide
     cnt(k) = count(r -> r["result"] == k, rows) #hide
-    function summ(f) #hide
-        rs = filter(r -> fam(r["target"]) == f, rows) #hide
-        nf = count(r -> r["result"] == "FAIL", rs) #hide
-        np = count(r -> r["result"] == "PASS", rs) #hide
-        res = if nf > 0 #hide
-            "$np PASS, **$nf FAIL**" #hide
-        elseif np == length(rs) #hide
-            "all PASS" #hide
-        else #hide
-            join( #hide
-                [ #hide
-                    "$(count(r -> r["result"] == k, rs)) $k" #hide
-                        for k in unique(r["result"] for r in rs) #hide
-                ], #hide
-                ", " #hide
-            ) #hide
-        end #hide
-        return "| $f | $(get(what, f, "")) | $(length(rs)) | $res |" #hide
-    end #hide
-    head = [ #hide
-        rec(rec_page, "V-A2 P6 invasive"), rec(rec_page, "V-A2 P6 infiltrative"), #hide
-        rec(rec_page, "V-A2 P1 invasive"), #hide
-        rec(rec_page, "V-A1 (c) divisions by MCS 700"), #hide
-        rec(rec_page, "V-A4 order of invasive area"), #hide
-        rec(rec_page, "V-A5 cluster incidence, all"), #hide
-        rec(rec_sweep, "V-A6 Multimodal fraction"), #hide
-        rec(rec_sweep, "V-A7 r(PP, invasive), full sweep"), #hide
-        rec(rec_page, "V-C2 λ = 0: no cluster"), #hide
-    ] #hide
-    cell(x) = replace(x, "|" => "\\|") #hide
+    none = rec(rec_page, "V-A2 P6 invasive") #hide
+    area(x) = join(round.(Int, pm(x)), " ± ") #hide
     Markdown.parse( #hide
-        "**$(cnt("PASS")) PASS, $(cnt("FAIL")) FAIL, $(cnt("PARKED")) " * #hide
-            "PARKED, $(cnt("reported")) reported.** The two FAIL rows are one " * #hide
-            "deviation: at P6 no cell detaches, so invasive and infiltrative area " * #hide
-            "are the same quantity.\n\n| Target | Checks | Rows | Result " * #hide
-            "|\n|---|---|---|---|\n" * #hide
-            join(summ.(order), "\n") * "\n\n" * #hide
-            "Headline rows:\n\n| Target | Authors / paper | Ours | Tolerance " * #hide
-            "| Result |\n|---|---|---|---|---|\n" * #hide
-            join( #hide
-            [ #hide
-                "| $(cell(r["target"])) | $(cell(r["paper"])) | $(cell(r["ours"])) " * #hide
-                    "| $(cell(r["tolerance"])) | " * #hide
-                    (r["result"] == "FAIL" ? "**FAIL**" : r["result"]) * " |" #hide
-                    for r in head #hide
-            ], "\n" #hide
-        ) #hide
+        "**$(cnt("PASS")) of $(cnt("PASS") + cnt("FAIL")) checks with a verdict " * #hide
+            "pass.** The $(cnt("FAIL")) failures are one deviation: at the " * #hide
+            "no-invasion point our invasive area is $(area(none["ours"])) px², and " * #hide
+            "the authors' is $(area(none["paper"])) px². No cell detaches there, so the " * #hide
+            "invasive and infiltrative areas are the same quantity and both fail. " * #hide
+            "We read this as sampling in the reference value; the " * #hide
+            "[audit](@ref audit-akeeb) gives the comparison with more runs. " * #hide
+            "$(cnt("PARKED")) targets are not tested, the paper's cluster sizes " * #hide
+            "and its leader speed, because the paper does not define how they were " * #hide
+            "measured." #hide
     ) #hide
 end #hide
 
-# Every row, with its tolerance, is in the Details.
+# ## Explore and measure
 #
+# `akeeb_observables` measures a state as the authors' analysis code does:
+
+akeeb_observables(sol.u[end])
+
+# To scan the landscape, `remake` the problem with a contact table and a chemotaxis
+# strength, as the bulk run above does, and set the proliferating fraction with `pp`:
+#
+# ```julia
+# remake(prob; p = [:J => akeeb_contacts(5.0), :μ => 3.0])   # single-cell invasion
+# remake(prob; p = [:pp => 0.3])                             # fewer dividing followers
+# ```
+#
+# The followers' clocks are drawn when the problem is built, from its `seed`. The authors'
+# "MCS 700" is our state after 701 MCS.
+#
+# ```@docs
+# AkeebInvasion
+# akeeb_state
+# akeeb_layout
+# akeeb_contacts
+# akeeb_observables
+# ```
+#
+# ## [Verification, provenance and parameter audit](@id audit-akeeb)
+#
+# ```@raw html
+# <details><summary>Deviations table, pass rules, every verdict, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+#
+# ### The record
+#
+# Every result in the validation section comes from the committed full run
+# `lib/PottsModels/reproductions/data/10/full-2026-10-07/`. It holds 9 parameter points × 10
+# runs, the PP = 0.5 slice (1210 runs) and a separate 13,310-run sweep of the whole
+# (J_LF, λ, PP) grid. **Every pre-registered target passes except V-A2 at the no-invasion
+# point P6**, where our invasive area is 23 % above the authors' reference (one deviation,
+# read as sampling in the reference value).
+#
+# The figures label the pre-registered points by condition: Multi 1 = P1, Multi 2 = P2,
+# Weak J = P3, Bulk = P4, Single = P5, None = P6, PP = 0 is P7, λ = 0 is P8 and PP = 1 is
+# P9. The metrics figure shows V-A2 and V-A7, the time course V-A0 and V-A11, and the
+# landscape V-A6; "outside band" means that the point fails rule R1 (Validation, below).
+# Authors' values are dataset A (`Data/invasion_metrics.csv` of the authors' release, 10
+# runs per point at MCS 700) and dataset B (an independent sweep with snapshots every 100
+# MCS). The landscape figure is committed with the record (`analyse.jl`). It uses the
+# area-equality classifier (deviations table).
+
+const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
+nothing #hide
+
 # ### Deviations
 #
 # One row per failed, parked or provisional target and per difference from the paper or
@@ -496,11 +493,103 @@ dev_rows = [ #hide
 ] #hide
 Markdown.parse(join(dev_rows, "\n")) #hide
 
-# ## 4. Details
+# ### Verdicts at a glance
+
+let #hide
+    ## the page at FULL, with its parked V-A6 row replaced by the full sweep's V-A6 #hide
+    ## and V-A7 rows #hide
+    rows = [ #hide
+        filter(r -> r["target"] != "V-A6 phenotype fractions", rec_page); #hide
+        filter(r -> r["class"] == "FULL", rec_sweep) #hide
+    ] #hide
+    function fam(t) #hide
+        if t == "default μ" #hide
+            return "μ default" #hide
+        elseif startswith(t, "invariants") #hide
+            return "per-run invariants" #hide
+        else #hide
+            return match(r"^(V-[AC]\d+)", t)[1] #hide
+        end #hide
+    end #hide
+    what = Dict( #hide
+        "μ default" => "default λ = 24", "V-A0" => "front after one sweep", #hide
+        "V-A1" => "inventory, leaders, divisions", #hide
+        "V-A2" => "six metrics at P1–P8", #hide
+        "V-A3" => "fingers, singles, clusters over the PP = 0.5 slice", #hide
+        "V-A4" => "invasive and infiltrative over the slice; order; ratios", #hide
+        "V-A5" => "cluster incidence and size", #hide
+        "V-A6" => "phenotype fractions, full sweep", #hide
+        "V-A7" => "PP barely matters (P9; full-sweep r)", #hide
+        "V-A8" => "cluster composition", "V-A9" => "leader speed", #hide
+        "V-A10" => "morphology (videos)", #hide
+        "V-A11" => "time course at P1", "V-C1" => "PP = 0 control", #hide
+        "V-C2" => "λ = 0 control", #hide
+        "per-run invariants" => "infiltrative ≥ invasive, detached ≥ singles" #hide
+    ) #hide
+    order = unique(fam(r["target"]) for r in rows) #hide
+    cnt(k) = count(r -> r["result"] == k, rows) #hide
+    function summ(f) #hide
+        rs = filter(r -> fam(r["target"]) == f, rows) #hide
+        nf = count(r -> r["result"] == "FAIL", rs) #hide
+        np = count(r -> r["result"] == "PASS", rs) #hide
+        res = if nf > 0 #hide
+            "$np PASS, **$nf FAIL**" #hide
+        elseif np == length(rs) #hide
+            "all PASS" #hide
+        else #hide
+            join( #hide
+                [ #hide
+                    "$(count(r -> r["result"] == k, rs)) $k" #hide
+                        for k in unique(r["result"] for r in rs) #hide
+                ], #hide
+                ", " #hide
+            ) #hide
+        end #hide
+        return "| $f | $(get(what, f, "")) | $(length(rs)) | $res |" #hide
+    end #hide
+    head = [ #hide
+        rec(rec_page, "V-A2 P6 invasive"), rec(rec_page, "V-A2 P6 infiltrative"), #hide
+        rec(rec_page, "V-A2 P1 invasive"), #hide
+        rec(rec_page, "V-A1 (c) divisions by MCS 700"), #hide
+        rec(rec_page, "V-A4 order of invasive area"), #hide
+        rec(rec_page, "V-A5 cluster incidence, all"), #hide
+        rec(rec_sweep, "V-A6 Multimodal fraction"), #hide
+        rec(rec_sweep, "V-A7 r(PP, invasive), full sweep"), #hide
+        rec(rec_page, "V-C2 λ = 0: no cluster"), #hide
+    ] #hide
+    cell(x) = replace(x, "|" => "\\|") #hide
+    Markdown.parse( #hide
+        "**$(cnt("PASS")) PASS, $(cnt("FAIL")) FAIL, $(cnt("PARKED")) " * #hide
+            "PARKED, $(cnt("reported")) reported.** The two FAIL rows are one " * #hide
+            "deviation: at P6 no cell detaches, so invasive and infiltrative area " * #hide
+            "are the same quantity.\n\n| Target | Checks | Rows | Result " * #hide
+            "|\n|---|---|---|---|\n" * #hide
+            join(summ.(order), "\n") * "\n\n" * #hide
+            "Headline rows:\n\n| Target | Authors / paper | Ours | Tolerance " * #hide
+            "| Result |\n|---|---|---|---|---|\n" * #hide
+            join( #hide
+            [ #hide
+                "| $(cell(r["target"])) | $(cell(r["paper"])) | $(cell(r["ours"])) " * #hide
+                    "| $(cell(r["tolerance"])) | " * #hide
+                    (r["result"] == "FAIL" ? "**FAIL**" : r["result"]) * " |" #hide
+                    for r in head #hide
+            ], "\n" #hide
+        ) #hide
+    ) #hide
+end #hide
+
+# Every row, with its tolerance, is under Validation below.
 #
-# ```@raw html
-# <details><summary>Protocol, every verdict, the sweeps and provenance (click to open)</summary>
-# ```
+# ### The full-run videos
+#
+# Replicate 1 at each of our phenotype points (P4 is the paper's named bulk point, p.11; P1
+# is the authors' sample run; P5 and P6 are our on-grid choices), 500 × 300, 701 MCS, every
+# 10 MCS. Leaders are red and followers green, colored by type on a white matrix, without
+# cell outlines. P6 is the failing point. The points (J_LF, λ, PP) are P1 = (2, 24, 0.5),
+# P4 = (−2, 15, 0.5), P5 = (5, 3, 0.5) and P6 = (−2, 6, 0.5).
+#
+# The files are on the pre-release
+# [`reproductions-2026-10-07-akeeb`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-07-akeeb).
 #
 # !!! warning "Reduced run"
 #     The docs build runs a reduced ensemble (`POTTS_FULL_REPRODUCTION` unset): 4 runs at
@@ -578,6 +667,26 @@ Markdown.parse(join(dev_rows, "\n")) #hide
 # and use a hard-coded 64, so re-running the XML on current CompuCell3D gives a soft penalty
 # of about 1.7 × 10⁻³ acceptance per violation at T = 10.
 #
+
+# The listing above is the shipped constructor. Both compile to the same code and give the same
+# run, cell for cell:
+
+let small = akeeb_state(; lattice = (99, 60)), alg = SequentialCPM(;
+        proposal = VonNeumann(1)
+    )
+    function run(M)
+        return solve(
+            PottsProblem(
+                M(; name = :akeeb, lattice = (99, 60)), small, (0, 701);
+                capacity = 1000, seed = 7
+            ), alg; save_everystep = false
+        )
+    end
+    a, b = run(AkeebInvasion), run(PottsModels.AkeebInvasion)
+    ownership(a.u[end]) == ownership(b.u[end]) && a.stats.lifecycle.divisions ==
+        b.stats.lifecycle.divisions > 0
+end
+
 # The published constructor carries the defaults; the scan parameters J_LF, λ and PP are
 # set per run:
 
@@ -630,7 +739,7 @@ function run_prob(point, seed; tmax = 701)
         tspan = (0, tmax)
     )
 end
-# warm-up (compilation)
+## warm-up (compilation)
 solve(run_prob((2.0, 24.0, 0.5), 1; tmax = 2), alg; save_everystep = false)
 t_one = @elapsed sol_one = solve(run_prob((2.0, 24.0, 0.5), 1), alg; save_everystep = false)
 const MACHINE =
@@ -1332,7 +1441,7 @@ Markdown.parse(
 # Single-cell comparison (≈ 1 %) unable to fail; the other three carry the verdict.
 
 let names = ["none", "single", "bulk", "multimodal"],
-        # A's fractions, read from verdicts_sweep.tsv
+        ## A's fractions, read from verdicts_sweep.tsv
         A = [parse(Float64, match(r"A ([0-9.]+) %", r["paper"])[1]) for r in va6]
     ph = [r["phenotype"] for r in rec_runs if r["phenotype"] != "unclassified"]
     ours = [100 * count(==(n), ph) / length(ph) for n in names]
@@ -1420,6 +1529,7 @@ Markdown.parse(
 # | 2026-10-07 | Deviations table in the four-column form (ours, paper, suspected cause, author question), with the parked targets as rows; the timing names machine and backend; cells drawn without outlines. No target, tolerance or verdict changed | deviations as a table per model; the rendering policy |
 # | 2026-10-07 | The full-run record (`data/10/full-2026-10-07/`): V-A6 un-parked with the provisional area-equality classifier and V-A7's full-sweep form, both read from the committed sweep; the V-A2 P6 deviation; reported correlations and marginals; links to the full-run videos | the run and rendering policy |
 # | 2026-10-08 | Rewritten in the order shared by the paper-model pages: intro, the `@potts_model` code (checked against the shipped `AkeebInvasion`), a minimal run, the results (key figures against the paper and the authors' data from the record `data/10/full-2026-10-07/`, the full-run videos, a verdict summary, the deviations table) and this collapsed Details section with everything else; contact wording removed. No target, tolerance, seed or verdict changed | one layout for every paper-model page |
+# | 2026-12-25 | Layout and prose only: the biology, the videos, a quickstart and the model come first; the figures name conditions instead of P1–P9; the deviations table, every verdict and the provenance are in this audit. Code comments that split the `@potts_model` listing are repaired. No target, tolerance, seed, run length, record or verdict changed | one showcase layout for every paper-model page |
 #
 # ```@raw html
 # </details>
