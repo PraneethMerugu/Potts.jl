@@ -42,9 +42,9 @@ for (j, (title, (s, index))) in enumerate(panels)
 end
 fig
 
-# Dark cells are blue, light cells green and the medium dark gray. `remake` changes a
-# parameter without compiling the model again. After the first compilation, a run takes less
-# than 1 s.
+# Dark cells are blue, light cells green (yellow in the video above) and the medium dark
+# gray. `remake` changes a parameter without compiling the model again. After the first
+# compilation, a run takes less than 1 s.
 #
 # ## The model at a glance
 #

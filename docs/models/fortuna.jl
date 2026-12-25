@@ -58,6 +58,14 @@ fig
 # for 10⁴ MCS with the seeds 1 to 4: the nucleus ended 1.8 to 2.1 radii from its start with
 # the drive, and 0.1 to 0.7 radii without it. The paper's runs are 10⁵ MCS long.
 #
+# We chose `φ_l = 0.2` and `λ_F = 200` to make the crawling visible in a short run; the
+# constructor's values are `φ_l = 0.05` and `λ_F = 150`. A first draft of this page used
+# those two values with `R = 10` for 3000 MCS, which is too short to tell the cell from its
+# control: with seed 1 the nucleus ended 0.30 radii from its start with the drive and 0.21
+# radii without it. After 10⁴ MCS (seeds 1 to 4) the same cell does crawl, 1.0 to 1.4 radii
+# against 0.2 to 0.4. Of the four sets that we tried, the one on this page moved farthest on
+# average. It is a point of the paper's own scan at `R = 10` (Fig. 5 and Table 2).
+#
 # ## The model at a glance
 #
 # The energy has contact energies over 32 neighbors (Eq. 4) and a volume constraint for each
@@ -152,7 +160,8 @@ nothing #hide
 # doi:[10.1016/j.physa.2021.126511](https://doi.org/10.1016/j.physa.2021.126511). They
 # choose ``\Pi``, from the nucleus to the center of mass of cytoplasm and nucleus together.
 # Their variant makes F-actin on every lamellipodium site and starts from a cubic nucleus.
-# Both are options of the same model:
+# Both are options of the same model. This run keeps the quickstart's `R` and `φ_l`, but
+# leaves `λ_F` at the constructor's 150, not at 200:
 
 @named polarized = FortunaMigration(;
     lattice = fortuna_dims(R, φ_l), factin_source = :all_lamellipodium
@@ -188,11 +197,12 @@ fig, ax, plt = lines(
     δ, speed; label = "mean speed ⟨u⟩", figure = (; size = (520, 320)),
     axis = (; xscale = log10, yscale = log10, xlabel = "δ (MCS)", ylabel = "R / MCS")
 )
-lines!(ax, δ, abs.(along); label = "speed along Π")
+lines!(ax, δ, abs.(along); label = "|speed along Π|")
 axislegend(ax; position = :rt)
 fig
 
-# This run is short, so the plot shows only the shape of the two curves.
+# This run is short, so the plot shows only the shape of the two curves. The logarithmic
+# axis needs positive values, so the second curve is the absolute value.
 #
 # <<download>>
 #
@@ -224,6 +234,7 @@ fig
 # | Start | concentric spheres centered at ``(L_x/2, L_y/2, L_z/2)`` (supplement S1, p. 6), sizes not stated | the same; the outer ball of radius R (the whole cell volume) and the nucleus ball of 216 sites, strict inside, with the center R above the substrate's top face so that the lowest layer is z = 2 for every R (tangent in the continuum; the center at L_z/2 + 1 left an empty layer at R = 20); the lid cuts the top layer at R = 10 and 15; the volumes relax to the fixed targets (the authors' code puts a cube nucleus in a ball resting on the substrate) |
 # | Lattice | ``L \in [8R, 14R]``, ``L_z = 2.1R`` | ``8R``, or ``10R`` when ``R \ge 20`` and ``φ_l \ge 0.2``, truncated (the rule of the authors' code) |
 # | Nucleus track | the nucleus center of mass | the same, in ``x`` and ``y`` |
+# | Runs on this page | ``10^5`` MCS | single runs at ``R = 10`` and ``φ_l = 0.2``: the quickstart with ``λ_F = 200`` for 6000 MCS, the polarization run with ``λ_F = 150`` for 4000 MCS; the constructor has ``R = 15``, ``φ_l = 0.05`` and ``λ_F = 150`` |
 #
 # ### The polarization study
 #

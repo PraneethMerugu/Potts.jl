@@ -79,7 +79,9 @@ fig
 # <<shipped merks Merks2006 as VesselNetwork>>
 
 # `VesselNetwork` is the source of `Merks2006` under another name, so that you can edit it.
-# `rule = :hard` forbids copies that split a cell instead of penalizing them.
+# `rule = :hard` forbids copies that split a cell instead of penalizing them. The listing
+# leaves out the check of this argument: `Merks2006` rejects any other value, but
+# `VesselNetwork` treats it as `:hard`.
 #
 # ## Contact inhibition: `Merks2008`
 #
