@@ -195,6 +195,10 @@ function _download(name)
     return [isempty(l) ? "#" : "# " * l for l in lines]
 end
 
+# Code for a page: Literate reads a comment line, also an indented one, as prose unless it
+# starts with `##`
+_page_code(lines) = [replace(l, r"^(\s*)#(?!#)" => s"\1##") for l in lines]
+
 # Replace the placeholders. `script = true` expands them for the download: the figure's
 # code is visible, and the video becomes a link.
 function _expand(content, name; script = false)
@@ -227,11 +231,13 @@ function _expand(content, name; script = false)
                     _paper_run(name)
             )
         elseif m[1] == "model"
-            append!(out, filter(!_is_marker, lines))
+            code = filter(!_is_marker, lines)
+            append!(out, script ? code : _page_code(code))
             script || push!(out, "nothing #hide")
         elseif m[1] == "shipped"
             q = match(r"^(\w+) ([\w.]+)(?: as (\w+))?$", m[2])
-            append!(out, _shipped(q[1], q[2], q[3]))
+            code = _shipped(q[1], q[2], q[3])
+            append!(out, script ? code : _page_code(code))
             script || push!(out, "nothing #hide")
         elseif m[1] == "figure"
             append!(out, _figure(name; hide = !script))
@@ -416,6 +422,16 @@ function _write_downloads(name, outdir)
     return nothing
 end
 
+# Every `@example` block of a rendered page is complete Julia code. A block cut in two by a
+# comment that Literate read as prose fails here, before the docs build runs the page.
+function _check_examples(file)
+    for m in eachmatch(r"^(```+)@example[^\n]*\n(.*?)^\1$"ms, read(file, String))
+        _parses(Meta.parseall(m[2])) ||
+            error("docs/models: an `@example` block of $file does not parse:\n$(m[2])")
+    end
+    return nothing
+end
+
 """
     render_models(; outdir = docs/src/models, names = MODEL_PAGES) -> Vector{String}
 
@@ -430,6 +446,7 @@ function render_models(; outdir = MODEL_PAGES_OUT, names = MODEL_PAGES)
             joinpath(MODELS_DIR, name * ".jl"), outdir; documenter = true, credit = false,
             preprocess = s -> _expand(s, name)
         )
+        _check_examples(joinpath(outdir, name * ".md"))
         _write_downloads(name, outdir)
         push!(pages, joinpath("models", name * ".md"))
     end
