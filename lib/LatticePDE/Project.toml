@@ -1,6 +1,6 @@
 name = "LatticePDE"
 uuid = "8c13e429-a5cc-4e77-8f91-d2d1c866aeb6"
-version = "0.1.0-DEV"
+version = "0.1.0"
 authors = ["Praneeth Merugu <merugufam@gmail.com>"]
 
 [deps]

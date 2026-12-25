@@ -1,0 +1,23 @@
+# Zenodo DOI: Zenodo creates the DOI after v0.5.0 is tagged. Then add these two keys:
+#   doi: <the DOI from Zenodo>
+#   date-released: <the date of the tag, YYYY-MM-DD>
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "PottsDynamics.jl"
+abstract: >-
+  Cellular Potts models written as equations, in the style of ModelingToolkit, and solved
+  with SciML-style problems, solvers and solutions, on the CPU or a GPU.
+authors:
+  - family-names: "Merugu"
+    given-names: "Praneeth"
+version: 0.5.0
+license: MIT
+repository-code: "https://github.com/PraneethMerugu/PottsDynamics.jl"
+url: "https://praneethmerugu.github.io/PottsDynamics.jl/stable/"
+keywords:
+  - "cellular Potts model"
+  - "computational biology"
+  - "Julia"
+  - "ModelingToolkit"
+  - "SciML"

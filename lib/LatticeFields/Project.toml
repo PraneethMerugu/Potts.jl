@@ -1,6 +1,6 @@
 name = "LatticeFields"
 uuid = "27141c10-c94d-4a11-8a68-94c33ddb5bc4"
-version = "0.1.0-DEV"
+version = "0.1.0"
 authors = ["Praneeth Merugu <merugufam@gmail.com>"]
 
 [deps]
