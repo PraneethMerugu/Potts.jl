@@ -1,15 +1,11 @@
 # CI on the maintainer's self-hosted ROCm PC: the ROCm GPU group and the benchmark tooling
-# tests (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.5, §2.10, §4 Phase 3), then
-# the dependency lock from a GitHub-hosted job. The CPU suites run on GitHub-hosted runners:
-# ci-cpu.yml ("CI (CPU)") on `main`, pr-tests.yml on PRs.
+# tests (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.10, §4 Phase 3). The CPU
+# suites run on GitHub-hosted runners: ci-cpu.yml ("CI (CPU)") on `main`, pr-tests.yml on PRs.
 # Runs only on pushes to `main` and on manual dispatch, never on pull requests: the
 # runner is a personal machine and the repository is public (PRs get their checks on
-# ubuntu-latest; targeted ROCm checks of a PR run by hand on the PC, see
-# .paseo/prompts/kaimon.md).
+# ubuntu-latest; targeted ROCm checks of a PR run by hand on the PC).
 # Jobs on the PC are pinned to logical CPUs 0-11,16-27; cores 12-15 (28-31) are reserved for
-# benchmarks. The `lock` job waits for CI (CPU) on ubuntu-latest, so the PC is free (and
-# tools/pc/ci-busy.sh sees no CI run) once the GPU group ends.
-# The name "CI" is what tools/pc/ci-busy.sh waits for: keep it.
+# benchmarks.
 name: CI
 
 on:
@@ -21,11 +17,6 @@ on:
       - 'docs/design/**'
       - 'docs/agent-memory/**'
   workflow_dispatch:
-    inputs:
-      update_deps:
-        description: Resolve the dependencies afresh, not from the last green run's Manifest
-        type: boolean
-        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -33,7 +24,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read # the CI (CPU) run of the commit and its Manifest artifact
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
@@ -69,47 +59,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Julia on PATH
         run: echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
-      - id: lock
-        name: Restore the dependency lock
-        # The newest `potts-lock-` entry, the lock that ci-cpu.yml and every PR job restore
-        # too (plan §2.5). A `potts-lock-ci-` entry (saved by the `lock` job) also refreshes
-        # the runner's mirror ~/potts-ci/Manifest.toml; the mirror is the lock when there is
-        # no entry or GitHub's cache cannot be reached.
-        uses: actions/cache/restore@v6
-        with:
-          path: .potts-lock/Manifest.toml
-          key: potts-lock-${{ github.sha }}
-          restore-keys: potts-lock-
       - name: Resolve, instantiate and precompile the GPU test environments
-        # Dependencies start from the lock (D-272): `Pkg.resolve` changes only what the
-        # Projects require, so a new release of a dependency cannot break CI by itself.
-        # Dispatch with `update_deps` to resolve afresh; the changes are printed. The
-        # environments of the GPU lanes compile here, before the gate's lanes start (the
-        # gate checks them again), and the benchmark environment for its tooling tests.
-        env:
-          UPDATE_DEPS: ${{ inputs.update_deps }}
-          LOCK_KEY: ${{ steps.lock.outputs.cache-matched-key }}
+        # The checkout has no Manifest, so `Pkg.instantiate` updates the registry and resolves
+        # the Project files. The environments of the GPU lanes compile here, before the gate's
+        # lanes start (the gate checks them again), and the benchmark environment for its
+        # tooling tests.
         run: |
           julia --version
-          LOCK=.potts-lock/Manifest.toml
-          if [ ! -f "$LOCK" ] && [ -f "$HOME/potts-ci/Manifest.toml" ]; then
-            echo "::notice::No potts-lock- cache entry: starting from ~/potts-ci/Manifest.toml"
-            mkdir -p .potts-lock && cp "$HOME/potts-ci/Manifest.toml" "$LOCK"
-          else
-            echo "The lock: ${LOCK_KEY:-none}"
-          fi
-          if [[ "$LOCK_KEY" == potts-lock-ci-* ]]; then
-            # the mirror for tools on the PC: a lock that a green run's `lock` job saved
-            # (not an older entry of cache-warm.yml, which checked only a precompile)
-            mkdir -p "$HOME/potts-ci" && cp "$LOCK" "$HOME/potts-ci/Manifest.toml"
-          fi
-          if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then cp "$LOCK" Manifest.toml; fi
-          bash .github/ci/lock_rename.sh Manifest.toml
-          julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
-          if [ -f "$LOCK" ]; then
-            echo "Dependency changes against the lock:"
-            julia .github/ci/manifest_diff.jl "$LOCK" Manifest.toml
-          fi
+          julia --project=. -e 'using Pkg; Pkg.instantiate()'
           for p in test lib/LatticeFields/test lib/LatticePDE/test lib/CorePotts/test benchmark; do
             $PIN julia --project=$p -e 'using Pkg; Pkg.precompile()'
           done
@@ -146,74 +103,13 @@ jobs:
           for f in benchmark/test/*.jl; do
             $PIN julia --project=benchmark "$f"
           done
-      - name: Keep this run's Manifest for the lock job
-        # only when every step above passed
+      - name: Upload the resolved Manifest
+        # The dependency versions of this run, to compare when a new release breaks a later
+        # one. The jobs of ci-cpu.yml upload theirs with their logs.
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: ci-manifest
           path: Manifest.toml
-          retention-days: 7
-
-  lock:
-    name: Save the dependency lock
-    # D-272 across the two workflows (plan §2.5), on a GitHub-hosted runner so the wait does
-    # not hold rocm-pc: the lock is saved only when the GPU job passed, the CI (CPU) run of
-    # this commit succeeded, and both resolved the same Manifest (CI (CPU)'s `Manifest`
-    # artifact). Otherwise nothing is saved and the job says why; the next green run saves.
-    # The next ci.yml run copies the saved lock to the PC's mirror ~/potts-ci/Manifest.toml.
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
-        with:
-          version: '1.13'
-      - uses: actions/download-artifact@v8
-        with:
-          name: ci-manifest
-          path: ci-manifest
-      - id: cpu
-        name: Wait for CI (CPU) on this commit and compare its Manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          R=$GITHUB_REPOSITORY
-          start=$(date +%s)
-          nosave() { echo "::warning::The lock is not saved: $1"; echo "save=false" >> "$GITHUB_OUTPUT"; exit 0; }
-          while :; do
-            line=$(gh run list -R "$R" --workflow ci-cpu.yml --commit "$GITHUB_SHA" --limit 1 \
-              --json databaseId,status,conclusion \
-              --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"' 2> /dev/null) || line=
-            read -r id status conclusion <<< "$line"
-            waited=$(( $(date +%s) - start ))
-            if [ -z "${id:-}" ] || [ "$id" = null ]; then
-              [ "$waited" -gt 900 ] && nosave "no CI (CPU) run for $GITHUB_SHA after 15 min"
-            elif [ "$status" = completed ]; then
-              break
-            elif [ "$waited" -gt 7200 ]; then
-              nosave "CI (CPU) run $id still $status after 2 h"
-            fi
-            sleep 60
-          done
-          echo "CI (CPU) run $id: $conclusion"
-          [ "$conclusion" = success ] || nosave "CI (CPU) run $id ended $conclusion"
-          D="$RUNNER_TEMP/cpu-manifest"
-          rm -rf "$D"
-          gh run download "$id" -R "$R" -n Manifest -D "$D" ||
-            nosave "CI (CPU) run $id has no Manifest artifact (it ran no job, or its jobs resolved different Manifests)"
-          echo "Dependency changes of this run against CI (CPU):"
-          julia --startup-file=no .github/ci/manifest_diff.jl "$D/Manifest.toml" ci-manifest/Manifest.toml
-          cmp -s "$D/Manifest.toml" ci-manifest/Manifest.toml ||
-            nosave "this run and CI (CPU) run $id resolved different Manifests"
-          mkdir -p .potts-lock && cp ci-manifest/Manifest.toml .potts-lock/Manifest.toml
-          echo "save=true" >> "$GITHUB_OUTPUT"
-      - name: Save the lock
-        if: steps.cpu.outputs.save == 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .potts-lock/Manifest.toml
-          # `potts-lock-ci-`: a lock of this job, the only kind the next run mirrors; every
-          # `potts-lock-` restore (PR jobs, ci-cpu.yml) matches it too
-          key: potts-lock-ci-${{ github.sha }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 30
