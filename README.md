@@ -56,6 +56,8 @@ itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 GPU runs use a KernelAbstractions backend: load the backend package and pass its backend to
 `solve`, for example `backend = ROCBackend()` with AMDGPU.jl. ROCm (AMD GPUs) is tested in CI.
 Metal (Apple GPUs) is supported through Metal.jl but not tested in CI.
+The [GPU tutorial](https://praneethmerugu.github.io/PottsDynamics.jl/dev/tutorials/gpu/) has the
+install step and a first run.
 
 ## Documentation
 

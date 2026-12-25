@@ -110,7 +110,13 @@ count(>(0), sol_rk4[:volume][end])
 ```
 
 `Adaptive(alg; kwargs...)` integrates with any adaptive SciML solver. Use it for stiff or
-precise chemistry. Load the solver package first:
+precise chemistry. The solver is in its own package. Install it once:
+
+```julia
+using Pkg; Pkg.add("OrdinaryDiffEqTsit5")
+```
+
+Then load it and pass its algorithm to `Adaptive`:
 
 ```@example odes
 using OrdinaryDiffEqTsit5: Tsit5

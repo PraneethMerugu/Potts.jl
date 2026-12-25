@@ -1,7 +1,18 @@
 # [Running on a GPU](@id tutorial-gpu)
 
-The same model runs on a GPU without changes. Build the problem in single precision, and solve it
-with `CheckerboardCPM` on a GPU backend:
+The same model runs on a GPU without changes. First install the package for your GPU, once:
+
+```julia
+using Pkg; Pkg.add("AMDGPU")                              # Apple GPU: Pkg.add("Metal")
+```
+
+!!! note "Avoid compiling twice"
+    If you add a GPU package after PottsDynamics, Pkg can change the version of `KernelAbstractions`.
+    Julia then compiles PottsDynamics again, once. `AMDGPU` also downloads the ROCm libraries, which
+    are large. For a new project, install everything together:
+    `Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie", "AMDGPU"])`, or `"Metal"` for `"AMDGPU"`.
+
+Build the problem in single precision, and solve it with `CheckerboardCPM` on a GPU backend:
 
 ```julia
 using PottsDynamics, PottsModels
