@@ -236,10 +236,12 @@ function _expand(content, name; script = false)
             )
             push!(out, "# ```")
         elseif m[1] == "paper_run"
-            url = _page_url(name)
+            # a reproduction page shows other videos; the gallery has this one
+            place = haskey(REPRODUCTION_PAGES, name) ? "[model gallery]($DOCS_URL/models/)" :
+                "[model page]($(_page_url(name)))"
             append!(
                 out,
-                script ? ["# The video of the paper run is on the [model page]($url)."] :
+                script ? ["# The video of the paper run is on the $place."] :
                     _paper_run(name)
             )
         elseif m[1] == "model"

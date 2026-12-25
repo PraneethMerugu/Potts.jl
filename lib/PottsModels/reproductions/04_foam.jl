@@ -460,8 +460,9 @@ lat = Lattice(L; boundary = (Periodic(), Closed()))
 #
 # !!! tip "Take this model with you"
 #     **[Download the script `foam.jl`](../models/scripts/foam.jl)**: a short tour of
-#     this model in one plain Julia file, with a quickstart, the model's source and more to
-#     try. It has the main results of the full run, but not the audit below.
+#     this model in one plain Julia file, with a quickstart, the model's source, its stored
+#     energy and T1 events, and more to try. Its foam is smaller and sheared harder than the
+#     paper's, so it shows the mechanism, not the paper's numbers.
 #
 #     - **Run it** in a project that has the packages
 #       ([Installation](../index.md#Quickstart)): `julia --project=. foam.jl`.

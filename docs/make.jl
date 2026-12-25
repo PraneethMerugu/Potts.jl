@@ -44,6 +44,16 @@ const REPRODUCTIONS = joinpath(dirname(@__DIR__), "lib", "PottsModels", "reprodu
 const PUBLISHED = joinpath(SRC, "published")
 const MODELS = joinpath(SRC, "models")
 
+# Documenter copies a `.gitignore` under `docs/src` into the site, and the `git add` of
+# `deploydocs` obeys it: the files it matches would be missing from the deployed site, with
+# no error.
+for (dir, _, files) in walkdir(SRC)
+    ".gitignore" in files && error(
+        "$(joinpath(dir, ".gitignore")) would hide pages from the deploy; move its \
+        patterns to the .gitignore at the root of the repository"
+    )
+end
+
 # The model pages, the scripts to download, and which model has a reproduction page
 # (`REPRODUCTION_PAGES`)
 include(joinpath(@__DIR__, "models", "render.jl"))
