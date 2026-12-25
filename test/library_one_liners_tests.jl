@@ -567,7 +567,9 @@ end
 centroid_x(σ, c = 1) = (I = findall(==(c), σ); sum(i[1] for i in I) / length(I))
 
 # a model's declared variables by name
-vars(sys) = Dict(PottsDynamics.info(v).name => v for v in PottsDynamics.declared_variables(sys))
+vars(sys) = Dict(
+    PottsDynamics.info(v).name => v for v in PottsDynamics.declared_variables(sys)
+)
 
 # the sum of `f(a, b)` over the Moore(1) pairs of sites of different owners `a`, `b` of `σ`,
 # each pair once, on a closed lattice
@@ -663,7 +665,11 @@ end
     σ[3:5, 3:5] .= 1
     σ[6:8, 3:5] .= 2
     sys = LibHomophilicAdhesion(; name = :m)
-    cad = only(filter(v -> PottsDynamics.info(v).name === :cad, PottsDynamics.declared_variables(sys)))
+    cad = only(
+        filter(
+            v -> PottsDynamics.info(v).name === :cad, PottsDynamics.declared_variables(sys)
+        )
+    )
     prob = PottsProblem(
         sys, [ownership => σ, kind => [:A, :A], cad => [1.0, 3.0]], (0, 1)
     )
@@ -894,7 +900,8 @@ end
                 for c in (σ[s], σ[t]) if c != 0;
             init = 0.0
         )
-        @test prob.f.delta_H(u, prob.p, prop, PottsDynamics._host_ctx(prob)) ≈ cc3d atol = 1.0e-9
+        @test prob.f.delta_H(u, prob.p, prop, PottsDynamics._host_ctx(prob)) ≈
+            cc3d atol = 1.0e-9
         checked += 1
     end
     @test checked > 20

@@ -1,7 +1,7 @@
 # `PottsProblem(…; discretization)`: the fields of a model under any SciML discretization.
 # A `LatticeDiscretization` of the model's lattice is the fused lattice path itself (the run
-# equals the default); any other steps `discretize(PottsDynamics.fields(model), d; inputs)` over
-# each MCS window. Oracle: a reference finite-difference discretizer written here
+# equals the default); any other steps `discretize(PottsDynamics.fields(model), d; inputs)`
+# over each MCS window. Oracle: a reference finite-difference discretizer written here
 # (five-point Laplacian, zero flux at the closed edges, as the lattice fields), solved by
 # Tsit5, gives the same field statistics as the default run by a paired TOST over seeds. The
 # chemotaxis drive reads the field, so the two runs share the CPM path only until the
@@ -63,7 +63,9 @@ function rhs!(du, u, p::RefParams, t)
     return nothing
 end
 
-function SciMLBase.discretize(::PottsDynamics.ModelingToolkitBase.PDESystem, d::RefFD; inputs)
+function SciMLBase.discretize(
+        ::PottsDynamics.ModelingToolkitBase.PDESystem, d::RefFD; inputs
+    )
     kind = Int32.(Dict(inputs)[:kind])
     size(kind) == d.dims ||
         throw(DimensionMismatch("the input `kind` is $(size(kind)), the grid $(d.dims)"))
@@ -324,7 +326,11 @@ end
     @test occursin("masked conditions", cp_msg(() -> remake(pm; discretization = fd8)))
     @test occursin(
         "masked conditions on `c`",
-        cp_msg(() -> PottsDynamics.generated_code(mm; discretization = fd8, field_solver = Tsit5()))
+        cp_msg(
+            () -> PottsDynamics.generated_code(
+                mm; discretization = fd8, field_solver = Tsit5()
+            )
+        )
     )
     # control: a `LatticeDiscretization` of the model's own lattice is the fused lattice
     # fields, so the masked model builds, with the clamped initial state

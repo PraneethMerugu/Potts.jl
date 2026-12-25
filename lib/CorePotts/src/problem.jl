@@ -395,9 +395,9 @@ end
 Return the model and state of a problem remade with extra `remake` keywords.
 
 It is a hook for the symbolic layer, for its problem-construction keywords (such as the
-solvers of the PottsDynamics package). It returns a new `f` built from them, and `prob.u0` laid out
-again for it if its state layout depends on them (values kept); everything else is kept.
-The default throws an `ArgumentError` for every such keyword.
+solvers of the PottsDynamics package). It returns a new `f` built from them, and `prob.u0`
+laid out again for it if its state layout depends on them (values kept); everything else is
+kept. The default throws an `ArgumentError` for every such keyword.
 
 # Arguments
 - `sys`: the model description.
@@ -1357,8 +1357,8 @@ Return the names of the problem's relations that the copy-step functions of `f` 
 The copy-step functions are `delta_H`, `commit!`, `constraint`, `temperature`, `bias`,
 `track` and the connectivity hooks. The default is `nothing`, for a hand-built
 `CPMFunction`. A symbolic layer that knows the reads of the functions it generated extends
-it (PottsDynamics does). It must return `nothing` when `f` carries a function it did not generate
-(one swapped in by `remake(prob; f = …)`), since that one may read any relation.
+it (PottsDynamics does). It must return `nothing` when `f` carries a function it did not
+generate (one swapped in by `remake(prob; f = …)`), since that one may read any relation.
 `CheckerboardCPM`'s spacing covers the reach of these relations only.
 
 # Arguments
@@ -1972,10 +1972,10 @@ division, removal), and `reinit!` does it for the new state. A `DiscreteCallback
 writes `kind` (or `σ` around frozen cells) directly in `integrator.u` must call it, or
 `derivative_discontinuity!(integrator, true)`. `set_state!` (`setu`) on `kind` calls it.
 
-Only models whose mask follows the state by frozen kinds ([`frozen_kinds`](@ref); PottsDynamics:
-a `[frozen]` kind) do any work; for a static mask (none, the domain, a user `frozen`) it
-returns at once. The rule runs as one kernel on the integrator's backend; called directly,
-it then reads back its counts (one small transfer).
+Only models whose mask follows the state by frozen kinds ([`frozen_kinds`](@ref);
+PottsDynamics: a `[frozen]` kind) do any work; for a static mask (none, the domain, a user
+`frozen`) it returns at once. The rule runs as one kernel on the integrator's backend;
+called directly, it then reads back its counts (one small transfer).
 
 On a device, the integrator's own refreshes after lifecycle events run on the device.
 `integrator.nmobile`, `integrator.stats.attempts` and `stats.refreshes` are brought up to
@@ -1994,7 +1994,8 @@ See also [`frozen_sites`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 refresh_frozen!(integ::PottsIntegrator) = (_refresh_frozen!(integ); integ)
 
@@ -2048,7 +2049,8 @@ mask = frozen_sites(prob, sol[end])
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function frozen_sites(prob::PottsProblem, u)
     kinds = frozen_kinds(prob.f.sys)
@@ -2656,7 +2658,8 @@ julia> st[StateIndex(:cell, :volume)]
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct StateIndex
     scope::Symbol

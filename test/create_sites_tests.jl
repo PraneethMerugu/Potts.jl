@@ -378,7 +378,9 @@ end
     @test_throws ArgumentError PottsDynamics._create_sphere(4.0, 1.0)
     @test_throws "one coordinate" PottsDynamics._create_sphere(4.0, 1.0)
     for bad in (:keep, true, "skip")
-        @test_throws ArgumentError PottsDynamics.create(1; when = true, at = ball, frozen = bad)
+        @test_throws ArgumentError PottsDynamics.create(
+            1; when = true, at = ball, frozen = bad
+        )
         @test_throws "`frozen` is `:skip`" PottsDynamics.create(
             1; when = true, at = ball, frozen = bad
         )

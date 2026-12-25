@@ -51,12 +51,12 @@
     end
 end
 
-@testitem "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs (round trip)" setup = [
-    CoupleChecksSetup,
-] tags = [
+@testitem "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs \
+    (round trip)" setup = [CoupleChecksSetup] tags = [
     :potts, :fields_couple_checks,
 ] begin
-    @testset "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs (round trip)" begin
+    @testset "PottsDynamics.fields and PottsDynamics.field_inputs name the same inputs \
+        (round trip)" begin
         @test check_names(CheckFine(; name = :m)) == ["kind", "vol"]
         @test check_names(CheckScaled(; name = :m)) == ["volume[owner]"]
         @test check_names(CheckCoarse(; name = :m)) == ["kind"]
@@ -66,13 +66,16 @@ end
                     (CheckCoarse(; name = :m), :cc),
                 )
                 err, integ = check_round_trip(m, fs, f)
-                @test Set(String.(keys(PottsDynamics.field_inputs(integ)))) == Set(check_names(m))
+                @test Set(String.(keys(PottsDynamics.field_inputs(integ)))) ==
+                    Set(check_names(m))
                 @test err <= check_tol(fs) ||
                     (println("round trip $(nameof(m)) $fs: $err"); false)
                 @test maximum(getproperty(current_state(integ).site, f)) > 0.01
             end
         end
-        fi = PottsDynamics.field_inputs(PottsProblem(CheckFine(; name = :m), check_op(), (0, 1)))
+        fi = PottsDynamics.field_inputs(
+            PottsProblem(CheckFine(; name = :m), check_op(), (0, 1))
+        )
         σ = first(check_op()).second
         @test fi[:kind] == Int32.(σ .!= 0) && eltype(fi[:kind]) === Int32
         @test fi[:vol] == [s == 0 ? 0.0 : 16.0 for s in σ]
@@ -377,8 +380,8 @@ end
     end
 end
 
-@testitem "PottsDynamics.field_inputs(integ, pdesys), the user's PDESystem and PottsDynamics.fields" setup =
-    [CoupleChecksSetup] tags = [
+@testitem "PottsDynamics.field_inputs(integ, pdesys), the user's PDESystem and \
+    PottsDynamics.fields" setup = [CoupleChecksSetup] tags = [
     :potts, :fields_couple_checks,
 ] begin
     @testset "PottsDynamics.field_inputs(integ, pdesys), the user's PDESystem and \

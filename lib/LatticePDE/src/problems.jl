@@ -1571,7 +1571,8 @@ The [`StabilityBound`](@ref) of the rate fields of `cf`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function stability_bound(cf::CompiledField{N}, sys::PDESystem) where {N}
     ks = sort!(collect(keys(cf.linearity)))

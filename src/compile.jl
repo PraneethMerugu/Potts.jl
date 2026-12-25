@@ -18,10 +18,11 @@ and its footprint.
 
 It is read-only. `setmetadata`, `rename`, `compose`, `extend`, `toggle_namespacing` and its
 use as a component of an MTK System (`system ∘ csys`) throw an `ArgumentError`: apply them
-to the model, then compile it. [`PottsDynamics.inner`](@ref)`(csys)` is the System of the model as
-compiled.
+to the model, then compile it. [`PottsDynamics.inner`](@ref)`(csys)` is the System of the
+model as compiled.
 
-The fields are not public. Read it through the MTK accessors and [`PottsDynamics.inner`](@ref).
+The fields are not public. Read it through the MTK accessors and
+[`PottsDynamics.inner`](@ref).
 
 # Examples
 ```julia
@@ -29,7 +30,8 @@ csys = mtkcompile(sys)
 prob = PottsProblem(csys, op, (0, 100); seed = 1)
 ```
 
-See also [`PottsSystem`](@ref), [`generated_code`](@ref), [`PottsDynamics.ode_system`](@ref).
+See also [`PottsSystem`](@ref), [`generated_code`](@ref),
+[`PottsDynamics.ode_system`](@ref).
 """
 struct CompiledPottsSystem <: ModelingToolkitBase.AbstractSystem
     sys::PottsSystem
@@ -648,8 +650,8 @@ end
 Validate and analyze a Potts model (the symbolic half of compilation; code is generated
 per scalar type by `PottsProblem`). MTK's `mtkcompile` keywords (`inputs`, `outputs`,
 `simplify`, …) are an `ArgumentError` that names them: they apply to an MTK `System`, so
-give them to `mtkcompile(PottsDynamics.inner(sys); …)`, which compiles the cell and model equations
-alone. `mtkcompile` of a `CompiledPottsSystem` returns it.
+give them to `mtkcompile(PottsDynamics.inner(sys); …)`, which compiles the cell and model
+equations alone. `mtkcompile` of a `CompiledPottsSystem` returns it.
 """
 function ModelingToolkitBase.mtkcompile(authored::PottsSystem; kw...)
     _refuse_compile_keywords(authored, kw)
@@ -1537,8 +1539,8 @@ function _compile_bound(
     _check_units(sys)
 
     # the lowered model's inner System is rebuilt from its lowered payload, so MTK's
-    # accessors on `PottsDynamics.inner(csys)` list what the lowering kept (an eliminated algebraic
-    # variable is observed)
+    # accessors on `PottsDynamics.inner(csys)` list what the lowering kept (an eliminated
+    # algebraic variable is observed)
     fsys = something(fieldsys, getfield(sys, :fields), Some(nothing))
     # the PDESystem's digest is recorded in the payload, so the compiled `sys` composes
     # again
@@ -2921,8 +2923,8 @@ function _located(f, sys::PottsSystem, x; compile::Bool = true)
         ln = get(_p(sys, :sources), _source_key(x), nothing)
         loc = ln === nothing ? "" : " at $(ln.file):$(ln.line)"
         msg = _builtin_text(e.msg)
-        # a condition a PDESystem brought (`@fields`, `PottsDynamics.couple`) is named as its
-        # condition
+        # a condition a PDESystem brought (`@fields`, `PottsDynamics.couple`) is named as
+        # its condition
         o = x isa _BcsLine ? _bcs_origin(sys, x.eq) : nothing
         if o !== nothing
             wrap(

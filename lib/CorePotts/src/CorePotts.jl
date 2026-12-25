@@ -61,7 +61,8 @@ export pottsplot, pottsplot!, pottsboundaries, pottsboundaries!, contactmap, con
 # Public but not exported (D-397, audit row N28): the tracker commit, recompute and delta
 # hooks, the link-store hooks and the trigger codes that generated code and hand-written
 # models call, the lattice and mobility plumbing, and `in_domain` and `min_image` (rows N20,
-# N21). PottsDynamics re-exports every CorePotts export, so these stay out of `using PottsDynamics`.
+# N21). PottsDynamics re-exports every CorePotts export, so these stay out of
+# `using PottsDynamics`.
 public embed_covariance, centroid_position, AllMobile, MaskMobility, is_mobile, in_domain,
     host_lattice, commit_volume!, contact_delta, volume_delta, surface_change,
     surface_delta, commit_surface!, recompute_surface, site_delta, euler_change,
@@ -101,11 +102,11 @@ public minor_length, minor_length_after, eccentricity, eccentricity_after, orien
 # `@divide` names planes by the axis they contain, not by this eigenvector
 public principal_axis
 
-# The interface the symbolic layer (PottsDynamics) builds problems and generates code against: hooks
-# it extends (`remake_*`, `report_run`, the setters), defaults it compares with, and the
-# counted host transfers and atomics its generated phases call. Public so that a model
-# compiler uses it without reaching into internals; not part of the modeling API (the API
-# page lists it apart).
+# The interface the symbolic layer (PottsDynamics) builds problems and generates code
+# against: hooks it extends (`remake_*`, `report_run`, the setters), defaults it compares
+# with, and the counted host transfers and atomics its generated phases call. Public so that
+# a model compiler uses it without reaching into internals; not part of the modeling API
+# (the API page lists it apart).
 const MODEL_COMPILER_INTERFACE = (
     :AbstractBoundary, :AbstractRelationSpec, :run_phases, :link_frame, :link_at,
     :maxdegree, :angle_at, :read_cell, :interface_frame, :interface_slots, :interface_at,

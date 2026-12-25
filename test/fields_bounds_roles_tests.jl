@@ -84,7 +84,10 @@ end
         # stored as `0.3f0`, which is in its bounds: the build compares in the storage type
         dims = (16, 16)
         sys = FbIvTop(; name = :f)
-        cb = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :cb)
+        cb = only(
+            x for x in PottsDynamics._p(sys, :parameters)
+                if PottsDynamics.info(x).name === :cb
+        )
         op = [fd_empty(dims); :c => cb]
         for T in (Float32, Float64)
             prob = PottsProblem(sys, op, (0, 2); field_solver = ExplicitEuler(), T)
@@ -200,7 +203,8 @@ end
         e = something(
             fd_err(
                 () -> PottsDynamics.variable(
-                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :site; bounds = (
+                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :site;
+                    bounds = (
                         0, 1,
                     )
                 )
@@ -211,7 +215,8 @@ end
         e = something(
             fd_err(
                 () -> PottsDynamics.variable(
-                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :field; bounds = (
+                    only(PottsDynamics.Symbolics.@variables s(PottsDynamics.t)), :field;
+                    bounds = (
                         1, 0,
                     )
                 )
@@ -390,7 +395,8 @@ end
                 SequentialCPM()
             )
             ca, cb = a.u[end].site.c, b.u[end].site.c
-            @test a.retcode == PottsDynamics.SciMLBase.ReturnCode.Success && eltype(ca) == Float16
+            @test a.retcode == PottsDynamics.SciMLBase.ReturnCode.Success &&
+                eltype(ca) == Float16
             @test maximum(abs, Float64.(ca) .- cb) <= 4.0e-3 * maximum(abs, cb)
         end
         # (the Dual runs; its field carries derivative parts, its values are the primal

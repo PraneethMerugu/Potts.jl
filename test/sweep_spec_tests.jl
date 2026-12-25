@@ -82,7 +82,9 @@ end
         @test map(typeof ∘ last, H) == map(typeof ∘ last, Hc)
         @test isequal(PottsDynamics.drives(sys), PottsDynamics.drives(cs))
         # the payload of the compiled system is the authored one's
-        spec, specc = getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing),
+        spec, specc = getmetadata(
+                PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing
+            ),
             getmetadata(cs, PottsDynamics.PottsSweepSpec, nothing)
         @test isequal(spec.hamiltonian, specc.hamiltonian) && isequal(specc.hamiltonian, H)
         @test isequal(spec.drives, specc.drives) &&
@@ -91,7 +93,9 @@ end
         # the term reads the component's coupled parameter and observed quantity as written
         names = Set(
             Symbol(v)
-                for v in PottsDynamics.Symbolics.get_variables(PottsDynamics.Symbolics.unwrap(last(H[1])))
+                for v in PottsDynamics.Symbolics.get_variables(
+                    PottsDynamics.Symbolics.unwrap(last(H[1]))
+                )
         )
         @test any(n -> occursin("ss_r", string(n)), names) &&
             any(n -> occursin("ss_y", string(n)), names)
@@ -102,7 +106,9 @@ end
         @test getmetadata(cs, SsOtherKey, :none) === :none
         # the payload is the inner System's metadata, never PottsDynamics' own build record
         @test hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)
-        @test !any(kv -> kv[1] === PottsDynamics.PottsSweepSpec, PottsDynamics._p(sys, :metadata))
+        @test !any(
+            kv -> kv[1] === PottsDynamics.PottsSweepSpec, PottsDynamics._p(sys, :metadata)
+        )
     end
 end
 

@@ -41,7 +41,8 @@ See also [`Rod`](@ref), [`Fibers`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Bar
     length::Float64
@@ -87,7 +88,8 @@ See also [`Chains`](@ref), [`Bar`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Rod
     n::Int
@@ -539,7 +541,8 @@ See also [`Bar`](@ref), [`Fill`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Fibers{K} <: AbstractLayout
     kind::K
@@ -634,7 +637,8 @@ See also [`Rod`](@ref), [`link!`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Chains{K} <: AbstractLayout
     paths::Vector{Vector{Point}}

@@ -1,11 +1,12 @@
 # `[lattice_level = Coarse(k)]` on a field of `@potts_model`. The
 # field's array is its grid's (one value per node of k×k sites), its equation runs there
-# through the same lowering as standalone fields (`PottsDynamics.fields` → `discretize`), and a CPM
-# read of the field at a site reads the node whose block holds the site, so `integral(c) /
-# volume` is the cell's average over its sites. With σ frozen the coupled model equals its
-# PDESystem solved by LatticePDE (`PottsDynamics.fields` → `discretize`) bitwise. The fields are
-# coupled with `@fields` (`@fields`; before, written in `@equations`). Before the fix
-# (392dd404): `lattice_level` is not an option of `variable` (every model errors).
+# through the same lowering as standalone fields (`PottsDynamics.fields` → `discretize`),
+# and a CPM read of the field at a site reads the node whose block holds the site, so
+# `integral(c) / volume` is the cell's average over its sites. With σ frozen the coupled
+# model equals its PDESystem solved by LatticePDE (`PottsDynamics.fields` → `discretize`)
+# bitwise. The fields are coupled with `@fields` (`@fields`; before, written in
+# `@equations`). Before the fix (392dd404): `lattice_level` is not an option of `variable`
+# (every model errors).
 
 @testsetup module FieldsCoarseSetup
 using PottsDynamics, Test
@@ -515,8 +516,8 @@ end
         fco_throws(
             ArgumentError, ["drop one of the two options"],
             () -> PottsDynamics.variable(
-                only(PottsDynamics.Symbolics.@variables q), :field; lattice_level = Coarse(2),
-                clear_on_ownership_change = true
+                only(PottsDynamics.Symbolics.@variables q), :field;
+                lattice_level = Coarse(2), clear_on_ownership_change = true
             )
         )
         # a copy writes one site, which has no node of its own

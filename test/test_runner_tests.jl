@@ -227,7 +227,10 @@ end
     makie = root.groups["Makie"]
     for tags in ([:makie], [:potts, :makie], [:potts, :makie, :qa])
         @test selected([makie], tags)
-        for g in ("PottsDynamics", "PottsDynamics_core", "PottsDynamics_fields", "PottsDynamics_symbolic", "PottsDynamics_qa")
+        for g in (
+                "PottsDynamics", "PottsDynamics_core", "PottsDynamics_fields",
+                "PottsDynamics_symbolic", "PottsDynamics_qa",
+            )
             @test !selected([root.groups[g]], tags)
         end
     end
@@ -521,11 +524,12 @@ end
     tail = ["LatticeFields", "Makie", "Multithreaded"]
     # longest first: a free core set takes the next lane, so the short ones fill the tail
     @test [l.name for l in lanes] == [
-        "GPU-CorePDE", "PottsDynamics", "GPU-Potts", "LatticePDE", "CorePotts", models..., tail...,
+        "GPU-CorePDE", "PottsDynamics", "GPU-Potts", "LatticePDE", "CorePotts", models...,
+        tail...,
     ]
     @test [l.set for l in lanes] == [
-        "GPU", "PottsDynamics", "GPU", "Libs", "Libs", "PottsModels", "PottsModels", "PottsModels",
-        "Libs", "Libs", "Libs",
+        "GPU", "PottsDynamics", "GPU", "Libs", "Libs", "PottsModels", "PottsModels",
+        "PottsModels", "Libs", "Libs", "Libs",
     ]
     # one group per lane: each library group gets its own lane and process
     @test all(l -> l.groups == [l.name], lanes[[2; 4:5; 9:11]])
@@ -622,7 +626,8 @@ end
     libs = ["LatticePDE", "CorePotts", tail...]
     @test pick(nothing) == ["PottsDynamics", "LatticePDE", "CorePotts", models..., tail...]
     @test pick(r"GPU") == ["GPU-CorePDE", "GPU-Potts"]
-    @test pick(r"PottsDynamics|Libs") == ["PottsDynamics", libs...]  # a full match: no shards
+    @test pick(r"PottsDynamics|Libs") ==
+        ["PottsDynamics", libs...]  # a full match: no shards
     @test pick(r"Libs") == libs
     @test pick(r"PottsModels") == models
     @test pick(r"gpu"i) == ["GPU-CorePDE", "GPU-Potts"]

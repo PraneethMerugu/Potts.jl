@@ -3,8 +3,8 @@
 # `_PrecompileModel` goes through `@potts_model` (its expansion, the generated constructor's
 # build scope and `PottsSystem` keywords, the first MCS), which every user model shares.
 # Its cell ODE with an algebraic equation takes the first MTK `System` and `mtkcompile` of a
-# session (odes.jl): loading PottsDynamics invalidates MTK's own precompiled `mtkcompile` (≈ 1.2 s).
-# Its `@initialization_equations` take the first initialization `System`, MTK
+# session (odes.jl): loading PottsDynamics invalidates MTK's own precompiled `mtkcompile` (≈
+# 1.2 s). Its `@initialization_equations` take the first initialization `System`, MTK
 # `InitializationProblem` and solves of a session (initialization.jl; ≈ 9 s cold): a linear
 # model pair (MTK's linear initialization problem) and cells with an explicit and a
 # nonlinear condition (a solve from the guess); with `explicit_init = true`, explicit
@@ -103,8 +103,8 @@ end
     @observed lam(cell) ~ integral(kind == lamellipodium; over = cluster)
     @sweep Metropolis(; temperature = T)
 end
-# The workload: also run by the AMDGPU extension (PottsDynamicsAMDGPUExt), since loading AMDGPU
-# invalidates much of this cache (Symbolics, GPUArrays and BFloat16s methods; PG-11)
+# The workload: also run by the AMDGPU extension (PottsDynamicsAMDGPUExt), since loading
+# AMDGPU invalidates much of this cache (Symbolics, GPUArrays and BFloat16s methods; PG-11)
 function _precompile_workload()
     (; volume, surface, kind, neighbor_kind, owner, source, target, old, new) = B
     λ = parameter(:λ, 1.0)

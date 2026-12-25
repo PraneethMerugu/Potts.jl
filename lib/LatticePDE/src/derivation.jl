@@ -9,9 +9,10 @@ of the base parameters `base` (names, in the order of the values the derivation 
 Chains (`k3 = 2k2`, `k2 = 3a`) evaluate in their order; a cycle is an `ArgumentError`. The
 rules are those of `LatticeFields.Problems.Derivation`: the expression is compiled as
 written (Base and registered functions, `÷` as integer division, a lazy `ifelse`), and a
-kind-table read `value_at(t, k)` or `value_at(t, k, l)` takes kind numbers (medium 0). PottsDynamics
-and `discretize` call it; a caller that keeps computed values (PottsDynamics' parameter object,
-`LatticePDE`'s computed slots) evaluates it after every write of base values.
+kind-table read `value_at(t, k)` or `value_at(t, k, l)` takes kind numbers (medium 0).
+PottsDynamics and `discretize` call it; a caller that keeps computed values (PottsDynamics'
+parameter object, `LatticePDE`'s computed slots) evaluates it after every write of base
+values.
 
 # Arguments
 - `base::AbstractVector`: the names of the base parameters, in the order of the values the
@@ -23,7 +24,8 @@ and `discretize` call it; a caller that keeps computed values (PottsDynamics' pa
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function derivation(base::AbstractVector, computed::AbstractVector)
     names = Symbol[Symbol(first(c)) for c in computed]

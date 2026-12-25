@@ -29,7 +29,8 @@ See also `PottsModels.edge_guard`.
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function near_edge(σ::AbstractArray, margin::Integer)
     margin <= 0 && return false

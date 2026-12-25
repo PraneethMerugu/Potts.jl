@@ -6,8 +6,12 @@
         array" begin
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        cvar = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
+        cvar = only(
+            filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys))
+        )
+        uvar = only(
+            filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys))
+        )
         prob = PottsProblem(
             sys, op, (0, 2); field_solver = ExplicitEuler(substeps = 2),
             solvers = [uvar => ExplicitEuler(substeps = 3)]
@@ -50,7 +54,9 @@ end
 ] tags = [:potts, :fields] begin
     @testset "fields: the coupling between solver groups is bounded (K-unsafe)" begin
         sys = FdRot(; name = :r)
-        ovar = only(filter(x -> string(x) in ("o", "o(t)"), PottsDynamics.declared_variables(sys)))
+        ovar = only(
+            filter(x -> string(x) in ("o", "o(t)"), PottsDynamics.declared_variables(sys))
+        )
         function two(k; n = 1)
             return PottsProblem(
                 sys, [fd_empty((6, 6)); :k => k], (0, 4);
@@ -300,7 +306,8 @@ end
             (:kind__in, :kind, Int32), (:field1__in, :zz, Float64),
             (:field2__in, :aa, Float64), (:domain__in, :dom, Bool),
         ]
-        a, b = PottsDynamics._canonical_filled(raw), PottsDynamics._canonical_filled(reverse(raw))
+        a, b = PottsDynamics._canonical_filled(raw),
+            PottsDynamics._canonical_filled(reverse(raw))
         # the met order does not matter
         @test a == b
         @test first.(a) == [:kind__in, :field1__in, :field2__in, :domain__in] &&
@@ -315,8 +322,8 @@ end
     FieldsSetup, FieldsGroupsSetup,
 ] tags = [:potts, :fields] begin
     @testset "B FieldGroups equals a model's two groups (FdTwo, σ frozen)" begin
-        LP, Sy, SU, MTKB = PottsDynamics.LatticePDE, PottsDynamics.Symbolics, PottsDynamics.SymbolicUtils,
-            PottsDynamics.ModelingToolkitBase
+        LP, Sy, SU, MTKB = PottsDynamics.LatticePDE, PottsDynamics.Symbolics,
+            PottsDynamics.SymbolicUtils, PottsDynamics.ModelingToolkitBase
         sys = FdTwo(; name = :t)
         op = fd_source_op((12, 10))
         σ0 = copy(last(op[1]))
@@ -700,7 +707,9 @@ end
         not" begin
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
+        uvar = only(
+            filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys))
+        )
         prob = PottsProblem(
             sys, op, (0, 2); field_solver = ExplicitEuler(substeps = 2),
             solvers = [uvar => ExplicitEuler(substeps = 3)]
@@ -737,8 +746,12 @@ end
         end
         op = fd_source_op((12, 10))
         sys = FdTwo(; name = :t)
-        cvar = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
-        uvar = only(filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys)))
+        cvar = only(
+            filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys))
+        )
+        uvar = only(
+            filter(x -> string(x) in ("u", "u(t)"), PottsDynamics.declared_variables(sys))
+        )
         fg = PottsProblem(
             sys,
             op,
@@ -843,8 +856,8 @@ end
 
 # the solvers' inner algorithms are the same objects across both routes
 # (`LatticeFields.Solvers`, made public): `LatticePCG` and `LatticeMultigrid` exported,
-# `VCycle` public. Base (1079c4ff): neither PottsDynamics nor LatticePDE binds them (`UndefVarError:
-# DevicePCG`).
+# `VCycle` public. Base (1079c4ff): neither PottsDynamics nor LatticePDE binds them
+# (`UndefVarError: DevicePCG`).
 @testitem "the inner solvers in a model and in B" setup = [
     FieldsSetup,
     FieldsGroupsSetup,
@@ -855,9 +868,11 @@ end
         S, LP = PottsDynamics.LatticeFields.Solvers, PottsDynamics.LatticePDE
         for n in (:LatticePCG, :LatticeMultigrid)
             @test getfield(PottsDynamics, n) === getfield(LP, n) === getfield(S, n)
-            @test Base.isexported(PottsDynamics, n) && Base.isexported(LP, n) && Base.ispublic(S, n)
+            @test Base.isexported(PottsDynamics, n) &&
+                Base.isexported(LP, n) && Base.ispublic(S, n)
         end
-        @test PottsDynamics.VCycle === LP.VCycle === S.VCycle && Base.ispublic(PottsDynamics, :VCycle) &&
+        @test PottsDynamics.VCycle === LP.VCycle === S.VCycle &&
+            Base.ispublic(PottsDynamics, :VCycle) &&
             Base.ispublic(LP, :VCycle) && !Base.isexported(PottsDynamics, :VCycle)
         for n in (
                 :CellOperator, :FieldSolver, :steady!, :solve!,

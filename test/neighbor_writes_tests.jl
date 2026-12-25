@@ -214,11 +214,11 @@ end
         # site `n` reads 2 + 1 from the target
         far = nw_system(:((cue[n] ~ 1.0 for n in VonNeumann(2)(target))))
         farprob = PottsProblem(far, nw_state(StableRNG(1)), (0, 1))
-        # the lhs `x[gather(n, target, …)]` is itself a read over `R`, so a PottsDynamics footprint
-        # already has read ≥ write; `CorePotts.reach` (a written site counts as read) is
-        # defense in depth here and the safeguard for a hand-written `CorePotts.Footprint`
-        # (lib/CorePotts/test/neighbor_writes_tests.jl). A spacing of 2 + 2 keeps two work
-        # items' write balls apart.
+        # the lhs `x[gather(n, target, …)]` is itself a read over `R`, so a PottsDynamics
+        # footprint already has read ≥ write; `CorePotts.reach` (a written site counts as
+        # read) is defense in depth here and the safeguard for a hand-written
+        # `CorePotts.Footprint` (lib/CorePotts/test/neighbor_writes_tests.jl). A spacing of
+        # 2 + 2 keeps two work items' write balls apart.
         @test farprob.f.footprint.write == 2 && farprob.f.footprint.read == 2
         @test init(farprob, CheckerboardCPM()).cache.reach == 4
         beyond = nw_system(
@@ -659,7 +659,8 @@ end
     refused(cond) = nw_error(
         () -> nw_system(:((cue[n] ~ 1.0 for n in Moore(1)(target) if $cond)))
     )
-    says(e, word) = e isa PottsDynamics.PottsCompileError && occursin(word, sprint(showerror, e))
+    says(e, word) = e isa PottsDynamics.PottsCompileError &&
+        occursin(word, sprint(showerror, e))
     # `centroid(c, k)`: in copy scope only in drives (D-330)
     @test says(
         refused(:(centroid(owner[n], 1) > 4.0)),
@@ -720,7 +721,8 @@ end
     NeighborWritesSetup,
 ] tags = [:potts, :neighbor_writes] begin
     refused(i) = nw_error(() -> nw_system(:(tag[ifelse($i, new, old)] ~ tag[new] + 1.0)))
-    says(e, word) = e isa PottsDynamics.PottsCompileError && occursin(word, sprint(showerror, e))
+    says(e, word) = e isa PottsDynamics.PottsCompileError &&
+        occursin(word, sprint(showerror, e))
     # a contact-table read: exact between sweeps only
     @test says(
         refused(:(count(true for c in neighbors(new)) > 0)),

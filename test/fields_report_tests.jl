@@ -1,13 +1,13 @@
 # The PottsDynamics side of `field_report`: the report of a `PottsProblem`, a
 # `PottsIntegrator` and a `PottsSolution` prints each field group of the model as
 # LatticeFields prints the groups of a LatticePDE problem (`Problems.group_report`, one
-# function re-exported by PottsDynamics): the algorithm, the window (the MCS), the substep count and
-# its cause, the bound, the number types, the implicit facts, the coupling rule's κ, and the
-# run's counters. Oracle: the report of the bare PDESystem
-# (`discretize(PottsDynamics.fields(model))` stepped by the owned integrator) prints the same group
-# lines. The report reads what the objects hold: a warm `step!` still allocates nothing
-# after it. Negative control: at 5100e988 `field_report` is not defined in PottsDynamics (this file
-# fails at its first testset).
+# function re-exported by PottsDynamics): the algorithm, the window (the MCS), the substep
+# count and its cause, the bound, the number types, the implicit facts, the coupling rule's
+# κ, and the run's counters. Oracle: the report of the bare PDESystem
+# (`discretize(PottsDynamics.fields(model))` stepped by the owned integrator) prints the
+# same group lines. The report reads what the objects hold: a warm `step!` still allocates
+# nothing after it. Negative control: at 5100e988 `field_report` is not defined in
+# PottsDynamics (this file fails at its first testset).
 
 @testsetup module FieldsReportSetup
 using PottsDynamics, Test
@@ -17,7 +17,8 @@ using PottsDynamics, Test
 
 module FrPDE
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters
     const t = PottsDynamics.t
     const Dt = Differential(t)
     const laplacian = PottsDynamics.LatticePDE.laplacian
@@ -121,7 +122,8 @@ end
 ] begin
     @testset "field_report of a Merks-like model at Do = 50 shows the 223 substeps and \
         their cause" begin
-        @test isdefined(PottsDynamics, :field_report) && Base.isexported(PottsDynamics, :field_report)
+        @test isdefined(PottsDynamics, :field_report) &&
+            Base.isexported(PottsDynamics, :field_report)
         @test PottsDynamics.field_report === PottsDynamics.LatticePDE.field_report ===
             PottsDynamics.LatticeFields.Problems.field_report
         m = FrMerks(; name = :m)
@@ -335,7 +337,8 @@ end
         for (m, fs, own, ngroups) in cases
             integ = init(fr_prob(m; field_solver = fs), SequentialCPM())
             bare = LP.discretize(
-                PottsDynamics.fields(m), LP.LatticeDiscretization(LP.Grid((24, 20)); T = Float64);
+                PottsDynamics.fields(m),
+                LP.LatticeDiscretization(LP.Grid((24, 20)); T = Float64);
                 inputs = collect(PottsDynamics.field_inputs(integ))
             )
             oi = init(bare, own; dt = 1.0)

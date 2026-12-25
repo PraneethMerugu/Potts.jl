@@ -1,9 +1,9 @@
-# Entity-local initialization (`@initialization_equations`, `PottsDynamics.initialization_system`),
-# beside the acceptance file lib/PottsModels/test/acceptance/initialization_tests.jl: the
-# `kind` built-in, parameter expressions as fixed values, vector components with guesses,
-# `D(m)` of a model ODE, `extend`, `Float32` problems, algebraic model variables from the
-# operating point, many cells, and the rejections the acceptance file leaves to the
-# implementer.
+# Entity-local initialization (`@initialization_equations`,
+# `PottsDynamics.initialization_system`), beside the acceptance file
+# lib/PottsModels/test/acceptance/initialization_tests.jl: the `kind` built-in, parameter
+# expressions as fixed values, vector components with guesses, `D(m)` of a model ODE,
+# `extend`, `Float32` problems, algebraic model variables from the operating point, many
+# cells, and the rejections the acceptance file leaves to the implementer.
 
 @testsetup module InitializationSetup
 using PottsDynamics, Test
@@ -784,7 +784,9 @@ end
     again = PottsDynamics.SciMLBase.remake(none; kwargs = (; saveat = 1))
     @test again.kwargs.initializealg === SB.NoInit() &&
         ini_u0(PottsDynamics.SciMLBase.remake(again; u0 = op), :y) == [0.0, 0.0]
-    @test ini_u0(PottsDynamics.SciMLBase.remake(base; u0 = op, initializealg = SB.NoInit()), :y) ==
+    @test ini_u0(
+        PottsDynamics.SciMLBase.remake(base; u0 = op, initializealg = SB.NoInit()), :y
+    ) ==
         [0.0, 0.0]
     @test ini_u0(
         PottsDynamics.SciMLBase.remake(none; u0 = op, initializealg = SB.OverrideInit()),
@@ -796,7 +798,9 @@ end
     @test !haskey(reset.kwargs, :initializealg)
     @test ini_u0(reset, :y) ≈ solved rtol = 1.0e-12
     # a new algorithm needs a new `u0`; an unknown one is refused whenever it is given
-    @test_throws ArgumentError PottsDynamics.SciMLBase.remake(base; initializealg = SB.NoInit())
+    @test_throws ArgumentError PottsDynamics.SciMLBase.remake(
+        base; initializealg = SB.NoInit()
+    )
     @test_throws ArgumentError PottsDynamics.SciMLBase.remake(
         base; kwargs = (;
             initializealg = SB.NoInit(),
@@ -806,7 +810,9 @@ end
         base; u0 = op,
         initializealg = :newton
     )
-    @test PottsDynamics.SciMLBase.remake(none; initializealg = SB.NoInit()).kwargs.initializealg ===
+    @test PottsDynamics.SciMLBase.remake(
+        none; initializealg = SB.NoInit()
+    ).kwargs.initializealg ===
         SB.NoInit()
     # at `init`/`solve`: the problem's own or `NoInit()` change nothing
     @test init(base, SequentialCPM(); initializealg = SB.NoInit()).t == 0

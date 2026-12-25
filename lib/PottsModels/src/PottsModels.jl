@@ -1,22 +1,22 @@
 """
     PottsModels
 
-Published cellular Potts models written in the `PottsDynamics` authoring surface, with the initial
-conditions used to validate them against the legacy implementations.
+Published cellular Potts models written in the `PottsDynamics` authoring surface, with the
+initial conditions used to validate them against the legacy implementations.
 Each model is an ordinary `@potts_model` constructor: `GranerGlazier(; name = :sorting)`,
 keywords override structural parameters and parameter defaults, and `@extend` builds on it.
 """
 module PottsModels
 
-using PottsDynamics: PottsDynamics, @potts_model, Closed, DiscreteCallback, Lattice, Metropolis, Moore,
-    NeighborOrder, Periodic,
+using PottsDynamics: PottsDynamics, @potts_model, Closed, DiscreteCallback, Lattice,
+    Metropolis, Moore, NeighborOrder, Periodic,
     RandomPlane, VonNeumann, kind, major_length, ownership, terminate!
-using PottsDynamics.Layouts: Border, Center, Circle, Eden, Fill, Group, InsertUntil, Interior,
-    Objects, Point, RandomPoints, Scattered, Sphere, Splits, Tiling, Voronoi,
+using PottsDynamics.Layouts: Border, Center, Circle, Eden, Fill, Group, InsertUntil,
+    Interior, Objects, Point, RandomPoints, Scattered, Sphere, Splits, Tiling, Voronoi,
     layout, overlay
 # for the compile workload (end of this file)
-using PottsDynamics: CheckerboardCPM, ExplicitEuler, PottsProblem, SequentialCPM, init, mtkcompile,
-    step!
+using PottsDynamics: CheckerboardCPM, ExplicitEuler, PottsProblem, SequentialCPM, init,
+    mtkcompile, step!
 using DelimitedFiles: readdlm
 using Printf: @sprintf
 using PrecompileTools: PrecompileTools
@@ -53,13 +53,14 @@ include("fortuna.jl")
 include("benchmarks/openvt_analysis.jl")
 
 # Precompile the models (D-047; in this file because the guardrails build every other src
-# file from `using PottsDynamics` alone): every constructor and its `mtkcompile`, and for the
-# published models the first `PottsProblem` and sequential MCS in their usual configuration
-# (Akeeb also in Float32, sequential and checkerboard; Merks and Fortuna also in Float32
-# under checkerboard), so a session's first construction, problem and MCS reuse cached
-# code. The generated code does not depend on the lattice size and RGF ids are content
-# hashes, so the small lattices here compile the same functions as any other. Developers
-# switch it off with the PrecompileTools preference `precompile_workload = false`.
+# file from `using PottsDynamics` alone): every constructor and its `mtkcompile`, and for
+# the published models the first `PottsProblem` and sequential MCS in their usual
+# configuration (Akeeb also in Float32, sequential and checkerboard; Merks and Fortuna also
+# in Float32 under checkerboard), so a session's first construction, problem and MCS reuse
+# cached code. The generated code does not depend on the lattice size and RGF ids are
+# content hashes, so the small lattices here compile the same functions as any other.
+# Developers switch it off with the PrecompileTools preference
+# `precompile_workload = false`.
 function _first_mcs(c, op, alg = SequentialCPM(); kw...)
     prob = PottsProblem(c, op, (0, 10); kw...)
     step!(init(prob, alg; save_start = false, save_everystep = false))

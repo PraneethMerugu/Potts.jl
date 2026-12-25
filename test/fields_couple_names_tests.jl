@@ -82,7 +82,8 @@ end
         # (measured 4.4e-16, 2026-11-10: one rounding)
         @test n == 12 && err <= 1.0e-14 || (println("CeAny: $err"); false)
         host = CpHost(; name = :m)
-        k, vol = PottsDynamics.kind, PottsDynamics.value_at(PottsDynamics.B.volume, PottsDynamics.B.owner)
+        k, vol = PottsDynamics.kind,
+            PottsDynamics.value_at(PottsDynamics.B.volume, PottsDynamics.B.owner)
         # the other truth-valued forms couple; a numeric one is refused
         for b in (
                 (k == 1) & (vol > 3.0), (k == 1) | (k == 0), !(k == 1),

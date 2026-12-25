@@ -142,22 +142,29 @@ end
                 show, MIME"text/plain"(),
                 PottsDynamics.PottsSystem(;
                     name = :x, kinds = [:medium, :ka],
-                    lattice = PottsDynamics.lattice_spec((8, 8)), sweep = PottsDynamics.sweep_spec(
+                    lattice = PottsDynamics.lattice_spec((8, 8)),
+                    sweep = PottsDynamics.sweep_spec(
                         :metropolis; temperature = 1.0
                     ),
-                    divisions = [PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4)]
+                    divisions = [
+                        PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4),
+                    ]
                 )
             )
         )
         # the macro passes a cadence through to @link as well (it used to be dropped
         # silently)
         rel = PottsDynamics.RelationshipRef(:bond)
-        @test PottsDynamics.link_rule(:link, rel, PottsDynamics.Every(4); when = true).every == 4
+        @test PottsDynamics.link_rule(
+            :link, rel, PottsDynamics.Every(4); when = true
+        ).every == 4
         @test PottsDynamics.link_rule(:link, rel; when = true, every = 4).every == 4
         @test_throws ArgumentError PottsDynamics.link_rule(:link, rel, 3; when = true)
         @test only(PottsDynamics._p(LinkCadence(; name = :l), :link_rules)).every == 7
         # a division's description names a non-default cadence (errors located at the rule)
-        @test PottsDynamics._describe(PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4)) ==
+        @test PottsDynamics._describe(
+            PottsDynamics.divide(dom, PottsDynamics.Every(3); when = V >= 4)
+        ) ==
             "@divide cells(1) Every(3) when = volume >= 4"
         @test PottsDynamics._describe(PottsDynamics.divide(dom; when = V >= 4)) ==
             "@divide cells(1) when = volume >= 4"

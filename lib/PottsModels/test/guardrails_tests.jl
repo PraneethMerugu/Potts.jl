@@ -9,9 +9,11 @@ using ExplicitImports
 # - every qualified access `M.x` must name a public binding, chains link by link
 #   (`PottsDynamics.CorePotts.x` checks `PottsDynamics.CorePotts`, then `CorePotts.x`);
 # - every `using/import` path must be public link by link, with or without a colon
-#   (`using PottsDynamics.CorePotts: x`, `import PottsDynamics.x`), and so must each imported name;
+#   (`using PottsDynamics.CorePotts: x`, `import PottsDynamics.x`), and so must each
+#   imported name;
 # - a family module may not be bound to another name (`import PottsDynamics as P`,
-#   `using PottsDynamics: CorePotts as C`, `const P = PottsDynamics`): an alias would hide later accesses.
+#   `using PottsDynamics: CorePotts as C`, `const P = PottsDynamics`): an alias would hide
+#   later accesses.
 # Not handled: reflection (`getproperty(PottsDynamics, :x)`, `getfield`, `@eval`).
 const POTTS_FAMILY = Dict(
     :PottsDynamics => PottsDynamics, :CorePotts => PottsDynamics.CorePotts, :PottsModels =>
@@ -127,23 +129,28 @@ end
             @test isempty(nonpublic_accesses(read(joinpath(dir, f), String)))
         end
         # negative controls: each form is caught, and public names pass
-        @test nonpublic_accesses("PottsDynamics.lattice_spec((4, 4))") == ["PottsDynamics.lattice_spec"]
+        @test nonpublic_accesses("PottsDynamics.lattice_spec((4, 4))") ==
+            ["PottsDynamics.lattice_spec"]
         @test nonpublic_accesses(
             "f(x) = CorePotts.linear_index(l, x) + CorePotts._embed(g, x)"
         ) ==
             ["CorePotts._embed"]
-        @test nonpublic_accesses("PottsDynamics.CorePotts.shift(l, x, o)") == ["PottsDynamics.CorePotts"]
+        @test nonpublic_accesses("PottsDynamics.CorePotts.shift(l, x, o)") ==
+            ["PottsDynamics.CorePotts"]
         @test nonpublic_accesses("PottsDynamics.CorePotts._embed(g, x)") ==
             ["PottsDynamics.CorePotts", "CorePotts._embed"]
         @test nonpublic_accesses("using PottsDynamics: layout, lattice_spec") ==
             ["PottsDynamics.lattice_spec (imported)"]
         @test nonpublic_accesses("import PottsDynamics: lattice_spec as ls") ==
             ["PottsDynamics.lattice_spec (imported)"]
-        @test nonpublic_accesses("using PottsDynamics.CorePotts: shift") == ["PottsDynamics.CorePotts"]
+        @test nonpublic_accesses("using PottsDynamics.CorePotts: shift") ==
+            ["PottsDynamics.CorePotts"]
         @test nonpublic_accesses("using CorePotts: shift, _embed") ==
             ["CorePotts._embed (imported)"]
-        @test nonpublic_accesses("import PottsDynamics.lattice_spec") == ["PottsDynamics.lattice_spec"]
-        @test nonpublic_accesses("using PottsDynamics, PottsDynamics.CorePotts") == ["PottsDynamics.CorePotts"]
+        @test nonpublic_accesses("import PottsDynamics.lattice_spec") ==
+            ["PottsDynamics.lattice_spec"]
+        @test nonpublic_accesses("using PottsDynamics, PottsDynamics.CorePotts") ==
+            ["PottsDynamics.CorePotts"]
         @test nonpublic_accesses("import PottsDynamics as P") == ["alias P = PottsDynamics"]
         @test nonpublic_accesses("import CorePotts as C") == ["alias C = CorePotts"]
         @test nonpublic_accesses("import PottsDynamics.CorePotts as C") ==
@@ -158,22 +165,22 @@ end
         @test isempty(
             nonpublic_accesses(
                 """
-                using PottsDynamics, PottsModels; using PottsDynamics: layout, paint!; import \
-                CorePotts.shift
-                PottsDynamics.paint!(op, l, lat); PottsDynamics.new_cell!(op, k); CorePotts.shift(l, x, \
-                o); Makie.wong_colors()
+                using PottsDynamics, PottsModels; using PottsDynamics: layout, paint!; \
+                import CorePotts.shift
+                PottsDynamics.paint!(op, l, lat); PottsDynamics.new_cell!(op, k); \
+                CorePotts.shift(l, x, o); Makie.wong_colors()
                 const alg = SequentialCPM(); f(x) = PottsDynamics.layout(x)"""
             )
         )
     end
 end
 
-@testitem "every model builds from `using PottsDynamics` and `using PottsDynamics.Layouts` alone" setup = [
-    GuardrailsSetup,
-] tags = [
+@testitem "every model builds from `using PottsDynamics` and \
+    `using PottsDynamics.Layouts` alone" setup = [GuardrailsSetup] tags = [
     :pottsmodels, :guardrails,
 ] begin
-    @testset "every model builds from `using PottsDynamics` and `using PottsDynamics.Layouts` alone" begin
+    @testset "every model builds from `using PottsDynamics` and \
+        `using PottsDynamics.Layouts` alone" begin
         src = joinpath(@__DIR__, "..", "src")
         for f in sort(
                 filter(f -> f != "PottsModels.jl" && endswith(f, ".jl"), readdir(src))
@@ -220,7 +227,9 @@ end
         @test all(r -> occursin(r, msg), ("Local()", "ArcOrPair()", "Simple()", "Global()"))
         # control: every accepted rule (DSL vocabulary) builds
         for r in (:Local, :ArcOrPair, :Simple, :Global)
-            @test PottsDynamics.DSL.connectivity(1; rule = getproperty(PottsDynamics.DSL, r)()) !== nothing
+            @test PottsDynamics.DSL.connectivity(
+                1; rule = getproperty(PottsDynamics.DSL, r)()
+            ) !== nothing
         end
     end
 end

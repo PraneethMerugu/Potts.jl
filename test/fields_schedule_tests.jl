@@ -53,7 +53,8 @@ end
 ] tags = [:potts, :fields] begin
     @testset "@schedule repeat: n passes of 1/n sweeps" begin
         sys = FdChemoInter(; name = :i)
-        @test PottsDynamics._p(sys, :schedule) == Any[PottsDynamics.ScheduleRepeat(4, [:sweep, :fields])]
+        @test PottsDynamics._p(sys, :schedule) ==
+            Any[PottsDynamics.ScheduleRepeat(4, [:sweep, :fields])]
         @test occursin(
             "repeat(4, sweep(fraction = 1//4), fields)",
             sprint(show, MIME"text/plain"(), sys)

@@ -371,7 +371,9 @@ end
         )
         @test vals[:λ] == 6.0 && vals[:T] == 5.0
         sys2 = Helpers(; name = :h, λ = 2.0)
-        @test PottsDynamics.info(first(PottsDynamics.declared_parameters(sys2))).default == 2.0
+        @test PottsDynamics.info(
+            first(PottsDynamics.declared_parameters(sys2))
+        ).default == 2.0
         # constructing a model twice yields the same generated code (gathers numbered per
         # model)
         σ = zeros(Int32, 8, 8)
@@ -687,7 +689,10 @@ end
         σ = zeros(Int32, 6, 6)
         σ[2:3, 2:3] .= 1
         sys = ParamDiamond(; name = :pd)
-        p₁ = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :p₁)
+        p₁ = only(
+            x for x in PottsDynamics._p(sys, :parameters)
+                if PottsDynamics.info(x).name === :p₁
+        )
         vals(q) = map(n -> getp(q, n)(q), (p₁ = :p₁, p₃ = :p₃, p₄ = :p₄, p₅ = :p₅))
         op = Any[ownership => σ, kind => [:A]]
         # evaluated once with the other values, then the computed parameters derived
@@ -788,9 +793,11 @@ end
         sol = solve(prob, SequentialCPM())
         @test total_energy(prob, sol.u[end]) ≈ oracle(sol.u[end].cell.volume[1:2], 7.0)
         # on numbers: Julia's `div` (integers stay integers; floats in their own type)
-        @test PottsDynamics._intdiv(7, 2) === 3 && PottsDynamics._intdiv(Int32(7), 2) === 3 &&
+        @test PottsDynamics._intdiv(7, 2) === 3 &&
+            PottsDynamics._intdiv(Int32(7), 2) === 3 &&
             PottsDynamics._intdiv(7.0, 2) === 3.0
-        @test PottsDynamics._intdiv(7.5f0, 2.0f0) === 3.0f0 && PottsDynamics._intdiv(-7.5f0, 2) === -3.0f0
+        @test PottsDynamics._intdiv(7.5f0, 2.0f0) === 3.0f0 &&
+            PottsDynamics._intdiv(-7.5f0, 2) === -3.0f0
         # equal to Base where the quotient is exact in Float32 (|a / b| < 2^24)
         xs = Float32[0.3, -7.5, 1.0f5, 12.0, 5.0f-3, 9.0, -9.5]
         @test all(

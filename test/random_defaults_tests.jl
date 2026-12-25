@@ -439,7 +439,10 @@ end
         # the constructor's operating point reused, with a parameter written as an
         # expression: evaluated from the raw values and rounded once, as the constructor
         # does (`Float32(0.3 / 11)` is not `0.3f0 / 11`), so accepted
-        a0 = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :a0)
+        a0 = only(
+            x for x in PottsDynamics._p(sys, :parameters)
+                if PottsDynamics.info(x).name === :a0
+        )
         ope = [op; :a0 => 0.3; :pp => a0 / 11]
         pe = PottsProblem(sys, ope, (0, 1); seed = 1, T = Float32)
         @test pe.p.pp === Float32(0.3 / 11) && pe.p.pp != 0.3f0 / 11
@@ -466,7 +469,10 @@ end
             @sweep Metropolis(; temperature = 2.0)
         end
         tsys = RDTableF32(; name = :tf)
-        ta0 = only(x for x in PottsDynamics._p(tsys, :parameters) if PottsDynamics.info(x).name === :a0)
+        ta0 = only(
+            x for x in PottsDynamics._p(tsys, :parameters)
+                if PottsDynamics.info(x).name === :a0
+        )
         opt = [rr_op(); :g => [:A => ta0 / 11]]
         pt = PottsProblem(tsys, opt, (0, 1); seed = 1, T = Float32)
         @test pt.p.g[2] === Float32(0.3 / 11)
@@ -536,7 +542,10 @@ end
             @sweep Metropolis(; temperature = 2.0)
         end
         sys = RDF32All(; name = :all)
-        c0 = only(x for x in PottsDynamics._p(sys, :parameters) if PottsDynamics.info(x).name === :c0)
+        c0 = only(
+            x for x in PottsDynamics._p(sys, :parameters)
+                if PottsDynamics.info(x).name === :c0
+        )
         op = [rr_op(); :bond => [(1, 2)]; :z => c0 / 11; :rest => c0 / 11]
         kinds = [1, 2, 1, 2, 1, 2, 1, 2, 1]
         col(prob, x) = Array(getproperty(prob.u0.cell, x))[1:9]
@@ -617,7 +626,10 @@ end
     @testset "random defaults: remake with another solver" begin
         sys = RandODE(; name = :ro)
         prob = PottsProblem(sys, rr_op(), (0, 3); seed = 1)
-        for kw in ((; ode_solver = PottsDynamics.RK4()), (; solvers = [:s => PottsDynamics.RK4()]))
+        for kw in (
+                (; ode_solver = PottsDynamics.RK4()),
+                (; solvers = [:s => PottsDynamics.RK4()]),
+            )
             fresh = PottsProblem(sys, rr_op(), (0, 3); seed = 2, kw...)
             for q in (
                     remake(prob; seed = 2, kw...),
@@ -629,10 +641,14 @@ end
             end
         end
         # two solver groups: the ODE scratch columns are drawn again with their variables
-        split = PottsProblem(sys, rr_op(), (0, 3); seed = 1, solvers = [:s => PottsDynamics.RK4()])
+        split = PottsProblem(
+            sys, rr_op(), (0, 3); seed = 1, solvers = [:s => PottsDynamics.RK4()]
+        )
         @test haskey(split.u0.cell, :s__ode) && haskey(split.u0.cell, :y__ode)
         r = remake(split; seed = 5)
-        f5 = PottsProblem(sys, rr_op(), (0, 3); seed = 5, solvers = [:s => PottsDynamics.RK4()])
+        f5 = PottsProblem(
+            sys, rr_op(), (0, 3); seed = 5, solvers = [:s => PottsDynamics.RK4()]
+        )
         @test rd_same(r.u0, f5.u0)
         @test Array(r.u0.cell.s__ode) == Array(r.u0.cell.s) != Array(split.u0.cell.s)
         @test Array(r.u0.cell.y__ode) == Array(r.u0.cell.y)
@@ -781,7 +797,9 @@ end
         ins = Dict{Symbol, Any}(Symbol(k) => copy(v) for (k, v) in inputs)
         ix = SecreteIndex(collect(keys(ins)))
         f = PottsDynamics.SciMLBase.ODEFunction{true}(secrete_rhs!; sys = ix)
-        return PottsDynamics.SciMLBase.ODEProblem(f, zeros(576), (0.0, 1.0), SecreteParams(ins))
+        return PottsDynamics.SciMLBase.ODEProblem(
+            f, zeros(576), (0.0, 1.0), SecreteParams(ins)
+        )
     end
     # the message of an `ArgumentError` thrown by `f()`
     function arg_msg(f)
@@ -1110,8 +1128,8 @@ end
                     [clear_on_ownership_change = true]
                 iu(cell) = case === :init ? rand() : k
                 # a draw numbered among the model's (not made by the default's `rand()`)
-                ru(cell) = case === :rule ? PottsDynamics.random_uniform(PottsDynamics.Symbolics.Num(3)) :
-                    0.0
+                ru(cell) = case === :rule ?
+                    PottsDynamics.random_uniform(PottsDynamics.Symbolics.Num(3)) : 0.0
                 iy(cell)
             end
             @lattice Lattice((16, 16))
@@ -1120,7 +1138,8 @@ end
             @sweep Metropolis(; temperature = 1.0)
         end
         bad(case) = () -> mtkcompile(RDBad(; name = :b, case))
-        @test mtkcompile(RDBad(; name = :b, case = :none)) isa PottsDynamics.CompiledPottsSystem
+        @test mtkcompile(RDBad(; name = :b, case = :none)) isa
+            PottsDynamics.CompiledPottsSystem
         @test rd_compile_error(bad(:site), "only a cell variable's default may draw")
         @test rd_compile_error(bad(:model), "only a cell variable's default may draw")
         @test rd_compile_error(bad(:cellpos), "only a site variable's default may read it")

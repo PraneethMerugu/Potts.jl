@@ -432,9 +432,9 @@ end
 # fills the cache with dummy types up to the same number of entries, so both sides of an
 # A/B time against a table of the same size and load. In bare Julia 1.12 (no packages) the
 # table holds ~53k entries in 65536 slots and grows fourfold at about 60k (measured
-# 2026-10-07 on the Mac); with PottsDynamics, PottsModels and BenchmarkTools loaded on the NucBox it
-# holds 222k (CPU) to 243k (AMDGPU) entries in 262144 slots, close to its next fourfold
-# growth. Where a session stands relative to a growth decides its probe
+# 2026-10-07 on the Mac); with PottsDynamics, PottsModels and BenchmarkTools loaded on the
+# NucBox it holds 222k (CPU) to 243k (AMDGPU) entries in 262144 slots, close to its next
+# fourfold growth. Where a session stands relative to a growth decides its probe
 # lengths; 500k entries is past it (1048576 slots, ~48 % full) on every side, and far
 # from the one after.
 

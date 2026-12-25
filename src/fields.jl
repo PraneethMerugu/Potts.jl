@@ -1,6 +1,6 @@
 # Fields. A model's field equations `D(c) ~ rate` and their
-# conditions, from its coupled PDESystems (`@fields`, `PottsDynamics.couple`, `compose`), are a
-# ModelingToolkitBase `PDESystem` (`PottsDynamics.fields(csys)`) over
+# conditions, from its coupled PDESystems (`@fields`, `PottsDynamics.couple`, `compose`),
+# are a ModelingToolkitBase `PDESystem` (`PottsDynamics.fields(csys)`) over
 # the lattice's coordinates; LatticePDE discretizes it into a LatticeFields program and
 # `CorePotts.FieldPhase` runs the program's step plan inside the MCS.
 #
@@ -23,8 +23,8 @@ const _FIELD_X = Tuple(
 )
 # the lattice coordinates `x`, `y`, `z`, the spatial variables of the fields'
 # PDESystem: a model body binds them (an `@fields` binding may read them), and
-# `PottsDynamics.Fields` exports them. A model that declares a quantity of one of these names keeps
-# its own.
+# `PottsDynamics.Fields` exports them. A model that declares a quantity of one of these
+# names keeps its own.
 const FIELD_NAMES = (;
     x = Symbolics.wrap(_FIELD_X[1]),
     y = Symbolics.wrap(_FIELD_X[2]), z = Symbolics.wrap(_FIELD_X[3]),
@@ -239,8 +239,8 @@ function _field_term(x, cv)
         )
     elseif f === value_at && info(a[1]) !== nothing && info(a[1]).role === :kindtable &&
             length(a) == 2
-        # PottsDynamics kind tables include the medium at entry 1 (kind 0); the lattice table is
-        # 1-based
+        # PottsDynamics kind tables include the medium at entry 1 (kind 0); the lattice
+        # table is 1-based
         push!(cv.params, _unwrap(a[1]))
         return _unwrap(
             value_at(
@@ -1848,8 +1848,8 @@ end
 
 # The fields of a problem with a `discretization` other than the fused lattice one: the fill
 # phase (the CPM inputs into their site arrays), then one host phase that steps the problem
-# `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS window with
-# `field_solver`, from the fields' site arrays and back
+# `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS window
+# with `field_solver`, from the fields' site arrays and back
 function _discretized_phases(c::CompiledPottsSystem, T, spec::SolverSpec)
     sys = getfield(c, :sys)
     _field_dt(sys) == Float64(_p(sys, :sweep).mcs_duration) || throw(

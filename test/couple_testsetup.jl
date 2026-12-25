@@ -13,7 +13,8 @@ using OrdinaryDiffEqTsit5: Tsit5
 
 module CpPDE
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters
     const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
     const t = PottsDynamics.t
     const Dt = Differential(t)
@@ -246,7 +247,8 @@ end
 
 module CpCases
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters
     const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
     const t = PottsDynamics.t
     const Dt = Differential(t)
@@ -387,7 +389,8 @@ end
 # ---------------------------------------------------------------------------
 module FsMerks
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters
     using PottsDynamics.LatticePDE: laplacian, lattice_domain
     const t = PottsDynamics.t
     @parameters x y Dc = 0.75 σc = 5.4e-3 δc = 5.4e-3
@@ -943,7 +946,10 @@ module Input
     end
     function kindlong()
         return PDESystem(
-            [Differential(t)(C) ~ Dc * laplacian(C) + s * (PottsDynamics.kind == 1) - k * C], [],
+            [
+                Differential(t)(C) ~
+                    Dc * laplacian(C) + s * (PottsDynamics.kind == 1) - k * C,
+            ], [],
             [], [
                 t, x, y,
             ], [C], [Dc, s, k];

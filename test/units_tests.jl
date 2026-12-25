@@ -87,7 +87,8 @@ function unit_refuses(kind_case)
         e isa PottsDynamics.PottsCompileError || rethrow()
         e
     end
-    return err isa PottsDynamics.PottsCompileError && occursin("units", sprint(showerror, err))
+    return err isa PottsDynamics.PottsCompileError &&
+        occursin("units", sprint(showerror, err))
 end
 
 # a difference with the value before the block, `m - Pre(m)`: the unit check keeps `Pre(m)`
@@ -165,9 +166,10 @@ end
     end
 end
 
-# PottsDynamics' unit rules for `Pre` and the logic operations live in PottsDynamics' own unit check
-# (the model cases above); MTK's `get_unit` answers those operations with its own methods
-# for every other expression, so loading PottsDynamics changes no MTK model's unit check
+# PottsDynamics' unit rules for `Pre` and the logic operations live in PottsDynamics' own
+# unit check (the model cases above); MTK's `get_unit` answers those operations with its own
+# methods for every other expression, so loading PottsDynamics changes no MTK model's unit
+# check
 @testitem "units: MTK's get_unit is not extended for MTK's operations" setup = [
     UnitsSetup,
 ] tags = [

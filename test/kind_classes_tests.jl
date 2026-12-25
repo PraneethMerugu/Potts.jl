@@ -285,12 +285,18 @@ end
             )
         end
         @test with([PottsDynamics.KindClass(:ok, [1, 3])]) === nothing
-        @test has(with([PottsDynamics.KindClass(:volume, [1])]), "kind class `volume`", "built-in")
+        @test has(
+            with([PottsDynamics.KindClass(:volume, [1])]), "kind class `volume`", "built-in"
+        )
         @test has(with([PottsDynamics.KindClass(:a, [1])]), "reserved")
         # a kind's name
         @test has(with([PottsDynamics.KindClass(:tip, [1])]), "tip")
-        @test has(with([PottsDynamics.KindClass(:g, [0])]), "kind class `g`", "not a cell kind")
-        @test has(with([PottsDynamics.KindClass(:g, [4])]), "kind class `g`", "not a cell kind")
+        @test has(
+            with([PottsDynamics.KindClass(:g, [0])]), "kind class `g`", "not a cell kind"
+        )
+        @test has(
+            with([PottsDynamics.KindClass(:g, [4])]), "kind class `g`", "not a cell kind"
+        )
         @test has(with([PottsDynamics.KindClass(:g, Int[])]), "empty")
         @test has(with([PottsDynamics.KindClass(:g, [1, 1])]), "twice")
         @test has(

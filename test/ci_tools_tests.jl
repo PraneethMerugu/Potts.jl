@@ -171,7 +171,8 @@ end
     end
     @test AFF.readers(tree, "lib/CorePotts/test/shared/leaf.jl") ==
         Set(["CorePotts", "LatticePDE", "PottsDynamics", "Multithreaded"])
-    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") == Set(["PottsDynamics", "Multithreaded"])
+    @test AFF.readers(tree, "lib/CorePotts/test/mid.jl") ==
+        Set(["PottsDynamics", "Multithreaded"])
     @test isempty(AFF.readers(tree, "test/a_tests.jl"))
     # with `any` (a push to `main`), one selected job selects every job
     @test every ==

@@ -7,9 +7,9 @@
 # field windows per MCS between quarter sweeps (Fig. 3: `repeat(4, sweep(fraction = 1//4),
 # fields)`). The rates are the paper's ratios in lattice units, with O₂'s diffusion scaled
 # so that its shift `h²/(D dt)` on the coarse grid is about 0.022. The cell average of O₂ is
-# read through `integral(o) / volume`. With σ frozen the model equals B (`PottsDynamics.fields` →
-# `discretize`) bitwise. Before the fix (392dd404): `lattice_level` is not an option of
-# `variable`.
+# read through `integral(o) / volume`. With σ frozen the model equals B
+# (`PottsDynamics.fields` → `discretize`) bitwise. Before the fix (392dd404):
+# `lattice_level` is not an option of `variable`.
 
 @testsetup module FieldsJiangSetup
 using PottsDynamics, Test
@@ -44,8 +44,10 @@ end
                 )
             ) for _ in 1:k
         ]
-        @test integ.retcode in
-            (PottsDynamics.SciMLBase.ReturnCode.Default, PottsDynamics.SciMLBase.ReturnCode.Success)
+        @test integ.retcode in (
+            PottsDynamics.SciMLBase.ReturnCode.Default,
+            PottsDynamics.SciMLBase.ReturnCode.Success,
+        )
         @test size(a[1].o) == JG_DIMS .÷ 4
         # B: the same fields at the same window (a quarter MCS), the kind map of the frozen
         # cells
@@ -87,10 +89,10 @@ end
 end
 
 # The coupled model equals its own PDESystem (`JgPDE.jiang`)
-# solved by LatticePDE with `PottsDynamics.field_inputs(integ, pdesys)`. The kind bindings (`pq =>
-# ismember(kind, (P, Q))`, `kQ => kind == Q`, ...) and the PDESystem's Bool inputs fold by
-# one rule on the Coarse(4) grid, the block mean, so the two agree on the spheroid's rim,
-# where blocks are covered in part. This replaces the F2 guard's digests of this model
+# solved by LatticePDE with `PottsDynamics.field_inputs(integ, pdesys)`. The kind bindings
+# (`pq => ismember(kind, (P, Q))`, `kQ => kind == Q`, ...) and the PDESystem's Bool inputs
+# fold by one rule on the Coarse(4) grid, the block mean, so the two agree on the spheroid's
+# rim, where blocks are covered in part. This replaces the F2 guard's digests of this model
 # (D-274). Before the fix (5e972579): the bindings are read at the block's owner.
 @testitem "the Jiang-like model equals its PDESystem with field_inputs (blocks covered in \
     part)" setup = [FieldsJiangSetup] tags = [
@@ -230,7 +232,8 @@ end
         )
         @test only(a2.runtimes).cache.newton == 2
         # healthy, in progress
-        @test PottsDynamics.SciMLBase.check_error(a2) == PottsDynamics.SciMLBase.ReturnCode.Success
+        @test PottsDynamics.SciMLBase.check_error(a2) ==
+            PottsDynamics.SciMLBase.ReturnCode.Success
         @test PottsDynamics.LatticeFields.Problems.field_stats(a2).newton_budget == 0
         b = run(BackwardEuler(; nlsolve = LatticeNewton(; max_iter = 12), linsolve = tight))
         # The acceptance is

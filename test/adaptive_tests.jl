@@ -373,7 +373,9 @@ end
         R = PottsDynamics._state_reads
         @test R([:(st.cell.r[c] * p.k)]) ==
             (; ownership = false, cell = (:r,), site = (), model = (), history = ())
-        @test R([:(PottsDynamics._cellkind(st, c) + st.model.g[1] + st.site.h[i])]).cell == (:kind,)
+        @test R(
+            [:(PottsDynamics._cellkind(st, c) + st.model.g[1] + st.site.h[i])]
+        ).cell == (:kind,)
         @test R([:(CorePotts.owner_kind(st, i))]) ==
             (; ownership = true, cell = (:kind,), site = (), model = (), history = ())
         # shape only
@@ -450,7 +452,8 @@ end
             "CorePotts.centroid" => c -> CorePotts.centroid(Float64, c, lat, 2),
             "CorePotts.centroid_position" =>
                 c -> CorePotts.centroid_position(Float64, c, lat, 2),
-            "PottsDynamics._centroid_axis" => c -> PottsDynamics._centroid_axis(Float64, c, lat, 2, 1),
+            "PottsDynamics._centroid_axis" =>
+                c -> PottsDynamics._centroid_axis(Float64, c, lat, 2, 1),
             "PottsDynamics._displacement_axis" =>
                 c -> PottsDynamics._displacement_axis(Float64, c, lat, prop, 1, 1),
             "CorePotts.major_length" => c -> CorePotts.major_length(Float64, c, lat, 2),

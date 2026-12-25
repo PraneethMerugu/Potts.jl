@@ -1,8 +1,9 @@
-# D-139: `PottsDynamics.boundary_lengths` against an independent brute-force count over all site
-# pairs, and `PottsDynamics.anneal`'s contract (T = 0 whatever the temperature, the run's own ΔH
-# with drives and acceptance law, copy attempts only), each claim with a negative control.
-# The frozen acceptance file (lib/PottsModels/test/acceptance/boundary_anneal_tests.jl) has
-# the hand-counted fixtures and the agreement with reproduction 09.
+# D-139: `PottsDynamics.boundary_lengths` against an independent brute-force count over all
+# site pairs, and `PottsDynamics.anneal`'s contract (T = 0 whatever the temperature, the
+# run's own ΔH with drives and acceptance law, copy attempts only), each claim with a
+# negative control. The frozen acceptance file
+# (lib/PottsModels/test/acceptance/boundary_anneal_tests.jl) has the hand-counted fixtures
+# and the agreement with reproduction 09.
 
 @testsetup module AnalysisSetup
 using PottsDynamics, Test
@@ -428,7 +429,9 @@ end
             () -> PottsDynamics.anneal(driven, -1)
         )
         # an annealed state can be annealed again and measured
-        @test valtype(PottsDynamics.boundary_lengths(driven, PottsDynamics.anneal(driven, z, 1))) === Int
+        @test valtype(
+            PottsDynamics.boundary_lengths(driven, PottsDynamics.anneal(driven, z, 1))
+        ) === Int
     end
 end
 
@@ -452,8 +455,8 @@ end
         f = prob.f
         frozen = CorePotts.CPMFunction(
             f.delta_H; f.commit!, f.constraint,
-            temperature = PottsDynamics._ZeroTemperature(f.temperature), f.bias, f.acceptance,
-            f.footprint, f.fingerprint, f.sys
+            temperature = PottsDynamics._ZeroTemperature(f.temperature), f.bias,
+            f.acceptance, f.footprint, f.fingerprint, f.sys
         )
         for alg in (SequentialCPM(), CheckerboardCPM())
             differs = 0
@@ -462,7 +465,8 @@ end
                     remake(prob; p = [:T => 0.0], seed = s, tspan = (0, 6)),
                     alg
                 ).u[end]
-                @test PottsDynamics.anneal(prob, 6; seed = s, alg).ownership == run0.ownership
+                @test PottsDynamics.anneal(prob, 6; seed = s, alg).ownership ==
+                    run0.ownership
                 stale = solve(
                     remake(prob; f = frozen, seed = s, tspan = (0, 6)), alg;
                     save_start = false
@@ -494,7 +498,9 @@ end
                 () -> PottsDynamics.anneal(prob, 5; seed = 1, alg)
             )
         end
-        @test sprint(showerror, PottsDynamics.PottsSolveError("step failed")) == "step failed"
+        @test sprint(
+            showerror, PottsDynamics.PottsSolveError("step failed")
+        ) == "step failed"
         # negative control: away from volume 8 the same model anneals
         σ2 = zeros(Int32, 16, 16)
         # volume 16: T = 0 grows it, ΔH finite

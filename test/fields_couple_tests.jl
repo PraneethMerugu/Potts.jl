@@ -1,26 +1,27 @@
 # A plain MTK `PDESystem` couples
-# into a model, `PottsDynamics.couple(model, pdesys; inputs)` or `@fields pdesys (bindings…)` in
-# `@potts_model`. Its fields join the model under their own names (`c`, not `name₊c`); each
-# input of the PDESystem (a plain 0/1 or numeric input field) is bound to a CPM expression
-# (`kind == A`, `volume[owner]`), filled per site by the field compiler. Oracles:
-# LatticePDE's own run of the same PDESystem over each MCS window (`cp_replay`), from the
-# coupled run's field before the window, with the inputs computed by hand from σ after the
-# sweep (until the oracle was the same field in the model's `@equations`, bitwise); the
-# routes (`PottsDynamics.couple`, `@fields`, `@extend` with a drive) against each other, bitwise;
-# ForwardDiff against central differences at a fixed CPM path (the derivative shadow store);
-# the ODE path, the PDESystem solved by Tsit5 with `PottsDynamics.field_inputs(integ)` against the
-# owned explicit run at 400 substeps (max difference 4.05e-5, tolerance 6e-5), and the
-# inputs against hand-computed site arrays. Negative controls: at the base 4d025fa8
-# `PottsDynamics.couple`, `PottsDynamics.field_inputs` and `@fields` do not exist (a LoadError). A mutation
-# that gives each of two bound inputs the other's expression fails the bitwise testsets, and
-# a wrong binding (`kind == medium`) is checked to differ in this file.
+# into a model, `PottsDynamics.couple(model, pdesys; inputs)` or
+# `@fields pdesys (bindings…)` in `@potts_model`. Its fields join the model under their own
+# names (`c`, not `name₊c`); each input of the PDESystem (a plain 0/1 or numeric input
+# field) is bound to a CPM expression (`kind == A`, `volume[owner]`), filled per site by the
+# field compiler. Oracles: LatticePDE's own run of the same PDESystem over each MCS window
+# (`cp_replay`), from the coupled run's field before the window, with the inputs computed by
+# hand from σ after the sweep (until the oracle was the same field in the model's
+# `@equations`, bitwise); the routes (`PottsDynamics.couple`, `@fields`, `@extend` with a
+# drive) against each other, bitwise; ForwardDiff against central differences at a fixed CPM
+# path (the derivative shadow store); the ODE path, the PDESystem solved by Tsit5 with
+# `PottsDynamics.field_inputs(integ)` against the owned explicit run at 400 substeps (max
+# difference 4.05e-5, tolerance 6e-5), and the inputs against hand-computed site arrays.
+# Negative controls: at the base 4d025fa8 `PottsDynamics.couple`,
+# `PottsDynamics.field_inputs` and `@fields` do not exist (a LoadError). A mutation that
+# gives each of two bound inputs the other's expression fails the bitwise testsets, and a
+# wrong binding (`kind == medium`) is checked to differ in this file.
 
-@testitem "PottsDynamics.couple runs the PDESystem (owned oracle), under its own names" setup = [
-    CoupleSetup,
-] tags = [
+@testitem "PottsDynamics.couple runs the PDESystem (owned oracle), under its own \
+    names" setup = [CoupleSetup] tags = [
     :potts, :fields_couple,
 ] begin
-    @testset "PottsDynamics.couple runs the PDESystem (owned oracle), under its own names" begin
+    @testset "PottsDynamics.couple runs the PDESystem (owned oracle), under its own \
+        names" begin
         T, X, Y = CpPDE.t, CpPDE.x, CpPDE.y
         vol = PottsDynamics.value_at(PottsDynamics.B.volume, PottsDynamics.B.owner)
         # keys as the callable, the applied variable and the name
@@ -30,8 +31,12 @@
             )
             m = PottsDynamics.couple(CpHost(; name = :m), CpPDE.sys(); inputs = ins)
             # `c`, not `fields₊c`
-            @test any(x -> PottsDynamics.info(x).name === :c, PottsDynamics.declared_variables(m))
-            @test Set(PottsDynamics.info(q).name for q in PottsDynamics.declared_parameters(m)) ==
+            @test any(
+                x -> PottsDynamics.info(x).name === :c, PottsDynamics.declared_variables(m)
+            )
+            @test Set(
+                PottsDynamics.info(q).name for q in PottsDynamics.declared_parameters(m)
+            ) ==
                 Set([:Dc, :s, :kd, :av])
             for fs in (ExplicitEuler(), BackwardEuler())
                 err, n = cp_replay(m, CpPDE.sys(), cp_hand, fs; fs)
@@ -216,13 +221,19 @@ end
         e = cp_msg(
             () -> PottsDynamics.couple(
                 host, CpPDE.sys();
-                inputs = [CpPDE.endo => PottsDynamics.kind == 1, :endo => PottsDynamics.kind == 0]
+                inputs = [
+                    CpPDE.endo => PottsDynamics.kind == 1, :endo => PottsDynamics.kind == 0,
+                ]
             )
         )
         @test occursin("`endo`", e)
-        e = cp_msg(() -> PottsDynamics.couple(host, CpPDE.sys(); inputs = [CpPDE.endo => vol]))
+        e = cp_msg(
+            () -> PottsDynamics.couple(host, CpPDE.sys(); inputs = [CpPDE.endo => vol])
+        )
         @test occursin("`endo`", e)
-        e = cp_msg(() -> PottsDynamics.couple(host, CpPDE.sys(); inputs = [CpPDE.vol => CpPDE.kd]))
+        e = cp_msg(
+            () -> PottsDynamics.couple(host, CpPDE.sys(); inputs = [CpPDE.vol => CpPDE.kd])
+        )
         @test occursin("`kd`", e)
         e = cp_msg(
             () -> PottsDynamics.couple(
@@ -326,14 +337,14 @@ end
     end
 end
 
-# `PottsDynamics.field_inputs` through the coupling: the PDESystem stays a plain MTK system, and
-# `PottsDynamics.field_inputs(integ)` gives its inputs at the CPM state of an integrator
-@testitem "PottsDynamics.field_inputs and the ODE path (Tsit5) of the coupled PDESystem" setup = [
-    CoupleSetup,
-] tags = [
+# `PottsDynamics.field_inputs` through the coupling: the PDESystem stays a plain MTK system,
+# and `PottsDynamics.field_inputs(integ)` gives its inputs at the CPM state of an integrator
+@testitem "PottsDynamics.field_inputs and the ODE path (Tsit5) of the coupled \
+    PDESystem" setup = [CoupleSetup] tags = [
     :potts, :fields_couple,
 ] begin
-    @testset "PottsDynamics.field_inputs and the ODE path (Tsit5) of the coupled PDESystem" begin
+    @testset "PottsDynamics.field_inputs and the ODE path (Tsit5) of the coupled \
+        PDESystem" begin
         # the inputs at MCS 5 of a moving run, against site arrays computed by hand
         integ = init(
             PottsProblem(CpFields(; name = :m), cp_op(), (0, 10); seed = 3),
@@ -346,8 +357,9 @@ end
         σ = Array(current_state(integ).ownership)
         k = Array(current_state(integ).cell.kind)
         V = [count(==(j), σ) for j in 1:length(k)]
-        # (the inputs of `PottsDynamics.fields`: the binding `endo => kind == A` is written in as
-        # `kind == 1`, so its input is `kind`; `vol` binds a CPM read and keeps its name)
+        # (the inputs of `PottsDynamics.fields`: the binding `endo => kind == A` is written
+        # in as `kind == 1`, so its input is `kind`; `vol` binds a CPM read and keeps its
+        # name)
         @test Set(keys(inp)) == Set([:kind, :vol])
         @test eltype(inp[:kind]) === Int32 && inp[:kind] == [s == 0 ? 0 : k[s] for s in σ]
         @test eltype(inp[:vol]) === Float64 &&
@@ -480,7 +492,8 @@ end
         @test occursin("`Bool` input `kind`", e) &&
             occursin("bind it: `kb => kind == A`", e) || (println(e); false)
         e = cp_msg(() -> PottsDynamics.couple(CrHost2(; name = :m), CpCases.kind_bool()))
-        @test occursin("bind it: `kb => PottsDynamics.kind == :A`", e) || (println(e); false)
+        @test occursin("bind it: `kb => PottsDynamics.kind == :A`", e) ||
+            (println(e); false)
         # a numeric input filled by `kind` reads the kind number; `field_inputs` gives the
         # same values
         err, n = cp_replay(
@@ -490,7 +503,9 @@ end
         )
         # (measured 4.4e-16, 2026-11-10)
         @test n == 10 && err <= 1.0e-14 || (println("CrKindReal: $err"); false)
-        fi = PottsDynamics.field_inputs(PottsProblem(CrKindReal(; name = :m), cr_kop(), (0, 1)))
+        fi = PottsDynamics.field_inputs(
+            PottsProblem(CrKindReal(; name = :m), cr_kop(), (0, 1))
+        )
         @test fi[:kind][6, 6] === Int32(1) && fi[:kind][15, 11] === Int32(2) &&
             fi[:kind][1, 1] === Int32(0)
     end
@@ -534,10 +549,12 @@ end
     end
 end
 
-# (`PottsDynamics.kind == :A` is Julia's constant `false`: the name cannot be resolved, so a binding
-# to a constant truth value is refused with the route, and the route gives the `kind == 1`
-# model)
-@testitem "kind names in PottsDynamics.couple" setup = [CoupleSetup, CoupleOracleSetup] tags = [
+# (`PottsDynamics.kind == :A` is Julia's constant `false`: the name cannot be resolved, so a
+# binding to a constant truth value is refused with the route, and the route gives the
+# `kind == 1` model)
+@testitem "kind names in PottsDynamics.couple" setup = [
+    CoupleSetup, CoupleOracleSetup,
+] tags = [
     :potts, :fields_couple,
 ] begin
     @testset "kind names in PottsDynamics.couple" begin
@@ -577,7 +594,9 @@ end
         a, b = cr_run(ma, ExplicitEuler(); op = cr_kop()),
             cr_run(m1, ExplicitEuler(); op = cr_kop())
         @test cp_same(b, a) && maximum(a.u[end].site.c) > 0.5
-        @test PottsDynamics.field_inputs(PottsProblem(ma, cr_kop(), (0, 1)))[:kind][6, 6] ===
+        @test PottsDynamics.field_inputs(
+            PottsProblem(ma, cr_kop(), (0, 1))
+        )[:kind][6, 6] ===
             Int32(1)
     end
 end
@@ -688,9 +707,9 @@ end
         e = cp_fresh_err(cp_a_model(:(@equations D(c) ~ 0.1 * laplacian(c))))
         @test occursin("`laplacian` is not defined in the model body", e) &&
             occursin("@fields", e) || (println(e); false)
-        # control: a module that defines the name reads its own (`using PottsDynamics.Fields`:
-        # `laplacian` is LatticePDE's operator, which a model statement refuses where it is
-        # lowered, naming the route)
+        # control: a module that defines the name reads its own
+        # (`using PottsDynamics.Fields`: `laplacian` is LatticePDE's operator, which a model
+        # statement refuses where it is lowered, naming the route)
         m = Module(:CpFreshFields)
         Core.eval(m, :(using PottsDynamics; using PottsDynamics.Fields: laplacian))
         Core.eval(m, cp_a_model(:(@observed lap ~ laplacian(c))))
@@ -729,21 +748,23 @@ end
         # control: the route runs, and a coupled model rebuilt through the keyword
         # constructor (an extension) keeps its fields
         host = PottsDynamics.PottsSystem(; base...)
-        m = PottsDynamics.couple(host, CpPDE.sys2(); inputs = [CpPDE.endo => PottsDynamics.kind == 1])
+        m = PottsDynamics.couple(
+            host, CpPDE.sys2(); inputs = [CpPDE.endo => PottsDynamics.kind == 1]
+        )
         @test maximum(cp_run(m, ExplicitEuler()).u[end].site.c) > 0.5
         @test extend(PottsDynamics.PottsSystem(; base...), m) isa PottsSystem
     end
 end
 
 # The inner System of a coupled model holds no field (a field equation there was a scalar
-# ODE with a free `x`); the fields are in `PottsDynamics.fields`. A field that a remaining equation
-# reads (`integral(c)` in a cell equation) is an input of the System, so the free symbols of
-# its equations are its unknowns, inputs, parameters and time, and it compiles only with the
-# input bound. MTK's hierarchy walkers answer (`get_systems` is empty: a Potts model has no
-# subsystem hierarchy). Oracles: the cell ODE alone, compiled from `PottsDynamics.inner`, solves to
-# `exp(-r t)`; the reader's System builds an `ODEProblem` once its input is bound. Controls
-# on the code before this change: the field equation's free symbols, an unbalanced ODE, and
-# errors from the walkers.
+# ODE with a free `x`); the fields are in `PottsDynamics.fields`. A field that a remaining
+# equation reads (`integral(c)` in a cell equation) is an input of the System, so the free
+# symbols of its equations are its unknowns, inputs, parameters and time, and it compiles
+# only with the input bound. MTK's hierarchy walkers answer (`get_systems` is empty: a Potts
+# model has no subsystem hierarchy). Oracles: the cell ODE alone, compiled from
+# `PottsDynamics.inner`, solves to `exp(-r t)`; the reader's System builds an `ODEProblem`
+# once its input is bound. Controls on the code before this change: the field equation's
+# free symbols, an unbalanced ODE, and errors from the walkers.
 @testitem "a coupled model's System holds no field; MTK's walkers answer" setup = [
     CoupleSetup,
 ] tags = [
@@ -818,7 +839,9 @@ end
         @test isequal(M.inputs(ro), [S.unwrap(reader.c)]) && length(M.unknowns(ro)) == 1
         # (a bound input is a parameter of the compiled System)
         pars = [p => (isequal(p, S.unwrap(reader.c)) ? 2.0 : 0.5) for p in M.parameters(ro)]
-        rp = PottsDynamics.SciMLBase.ODEProblem(ro, [only(M.unknowns(ro)) => 1.0; pars], (0.0, 1.0))
+        rp = PottsDynamics.SciMLBase.ODEProblem(
+            ro, [only(M.unknowns(ro)) => 1.0; pars], (0.0, 1.0)
+        )
         @test rp isa PottsDynamics.SciMLBase.ODEProblem
     end
 end

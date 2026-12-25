@@ -108,7 +108,10 @@ end
                 :(randn(q, 2.0; lower_bound = 0.0)),
             )
             c = _df_build(:(@after_mcs x ~ $call))
-            @test any(u -> PottsDynamics._has_draw(u.eq.rhs), PottsDynamics._p(getfield(c, :sys), :updates))
+            @test any(
+                u -> PottsDynamics._has_draw(u.eq.rhs),
+                PottsDynamics._p(getfield(c, :sys), :updates)
+            )
         end
         # a negative SD is an error when it is a number
         @test occursin(
@@ -179,7 +182,8 @@ end
             )
         )
         @test length(PottsDynamics._contact_folds(getfield(a, :sys))) == 2
-        @test sort(last.(PottsDynamics._contact_trackers(a))) == [UInt64(0b011), UInt64(0b100)]
+        @test sort(last.(PottsDynamics._contact_trackers(a))) ==
+            [UInt64(0b011), UInt64(0b100)]
         # rejected, each with a message naming the rule
         for (sections, needle) in (
                 (
@@ -223,7 +227,8 @@ end
             u -> occursin("contacts_", string(u.eq.rhs)),
             PottsDynamics._p(getfield(p, :sys), :updates)
         )
-        @test PottsDynamics.DSL.count(isodd, [1, 2, 3]) == 2 && nameof(PottsDynamics.DSL.count) === :count
+        @test PottsDynamics.DSL.count(isodd, [1, 2, 3]) == 2 &&
+            nameof(PottsDynamics.DSL.count) === :count
     end
 end
 
@@ -333,7 +338,9 @@ end
     end
     @testset "Float32 and Float64 indices" begin
         for T in (Float32, Float64), n in (1, 2, 6, 10_000, 2^23)
-            ks = map(u -> PottsDynamics._range_index(n * u, n), T[1.0e-7, 0.5, prevfloat(T(1))])
+            ks = map(
+                u -> PottsDynamics._range_index(n * u, n), T[1.0e-7, 0.5, prevfloat(T(1))]
+            )
             @test eltype(ks) === Int32 && all(k -> 0 <= k < n, ks)
         end
         @test PottsDynamics._range_index(6.0f0, 6) === Int32(5)

@@ -165,7 +165,8 @@ end
     lattice = ["pottsplot", "pottsboundaries", "contactmap"]
     cases = Dict(
         "CorePotts" => (lattice, [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
-        "PottsDynamics" => ([lattice; "fieldplot"], [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
+        "PottsDynamics" =>
+            ([lattice; "fieldplot"], [:CorePottsMakieExt, :LatticeFieldsMakieExt]),
         "LatticeFields" => (["fieldplot"], [:LatticeFieldsMakieExt]),
         "LatticePDE" => (["fieldplot"], [:LatticeFieldsMakieExt]),
     )

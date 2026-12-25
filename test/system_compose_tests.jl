@@ -20,13 +20,19 @@
         )
         # an uncompleted system is completed (flattened) by wrap
         w = PottsDynamics.wrap_system(:allparts, inner_all, nothing, ContainerModels.part())
-        @test iscomplete(PottsDynamics.inner(w)) && isempty(WL_MTKB.get_systems(PottsDynamics.inner(w))) &&
+        @test iscomplete(PottsDynamics.inner(w)) &&
+            isempty(WL_MTKB.get_systems(PottsDynamics.inner(w))) &&
             issetequal(unknowns(w), unknowns(complete(inner_all)))
-        @test PottsDynamics.fields(W_all) isa PDESystem && PottsDynamics.fields(W_empty) === nothing
+        @test PottsDynamics.fields(W_all) isa PDESystem &&
+            PottsDynamics.fields(W_empty) === nothing
         # the sweep payload is the inner System's metadata
-        @test WL_MTKB.getmetadata(PottsDynamics.inner(w), PottsDynamics.PottsSweepSpec, nothing) isa
+        @test WL_MTKB.getmetadata(
+            PottsDynamics.inner(w), PottsDynamics.PottsSweepSpec, nothing
+        ) isa
             PottsDynamics.PottsSweepSpec
-        @test WL_MTKB.getmetadata(inner_all, PottsDynamics.PottsSweepSpec, nothing) === nothing
+        @test WL_MTKB.getmetadata(
+            inner_all, PottsDynamics.PottsSweepSpec, nothing
+        ) === nothing
     end
 end
 
@@ -49,7 +55,9 @@ end
                 ]
             )
         )
-        wmodel = PottsDynamics.wrap_system(:model, M_, nothing, part(; bindings = bind(:model)))
+        wmodel = PottsDynamics.wrap_system(
+            :model, M_, nothing, part(; bindings = bind(:model))
+        )
         wtop = PottsDynamics.wrap_system(:top, T_, nothing, part())
         function same(W, ref)
             I = PottsDynamics.inner(W)
@@ -77,7 +85,11 @@ end
         # hierarchy (trap 1)
         flat = PottsDynamics.wrap_system(
             :model,
-            complete(compose(PottsDynamics.inner(wmodel), [PottsDynamics.inner(wcell)]; name = :model)),
+            complete(
+                compose(
+                    PottsDynamics.inner(wmodel), [PottsDynamics.inner(wcell)]; name = :model
+                )
+            ),
             nothing, part()
         )
         @test_throws ArgumentError flat.cell
@@ -92,7 +104,8 @@ end
         )
         for b in bs
             r = unwrap(PottsDynamics.resolve(Wn, b))
-            @test any(isequal(r), unknowns(Wn)) && PottsDynamics.ModelingToolkitBase.isinput(r)
+            @test any(isequal(r), unknowns(Wn)) &&
+                PottsDynamics.ModelingToolkitBase.isinput(r)
         end
         inputs = filter(PottsDynamics.ModelingToolkitBase.isinput, unknowns(Wn))
         # every input is bound
@@ -102,7 +115,9 @@ end
             sprint(show, MIME"text/plain"(), Wn)
         )
         # the resolved terms are template-compile inputs
-        @test PottsDynamics.ModelingToolkitBase.mtkcompile(PottsDynamics.inner(Wn); inputs) isa System
+        @test PottsDynamics.ModelingToolkitBase.mtkcompile(
+            PottsDynamics.inner(Wn); inputs
+        ) isa System
         # Subsystems are lowered into the payload as model-scope components;
         # top-level content of a hand-built System (wmodel's `D(w)`) and component inputs
         # (wcell's `cbar`, `vol`) are refused by name, never dropped
@@ -122,7 +137,9 @@ end
                 () -> PottsDynamics.ModelingToolkitBase.structural_simplify(W), refused,
                 PottsDynamics.PottsCompileError
             )
-            @test loud(() -> PottsProblem(W, [], (0, 1)), refused, PottsDynamics.PottsCompileError)
+            @test loud(
+                () -> PottsProblem(W, [], (0, 1)), refused, PottsDynamics.PottsCompileError
+            )
             @test loud(() -> extend(W, wtop), refused) &&
                 loud(() -> extend(PottsModels.GranerGlazier(; name = :gg), W), refused)
         end
@@ -156,10 +173,13 @@ end
         a, own = u.site.c, Array(u.ownership) .== 1
         @test any(own) && all(a[own] .== 5.0) && maximum(a) == 5.0
         @test any(!=(0.0), a[.!own]) && all(a[.!own] .!= 5.0)
-        @test any(b -> occursin("masked", string(b)), getfield(PottsDynamics.fields(sys), :bcs))
+        @test any(
+            b -> occursin("masked", string(b)), getfield(PottsDynamics.fields(sys), :bcs)
+        )
         @test isempty(
             PottsDynamics.getfield(
-                PottsDynamics.getfield(ContainerBcs(; name = :n, with_bcs = false), :part), :bcs
+                PottsDynamics.getfield(ContainerBcs(; name = :n, with_bcs = false), :part),
+                :bcs
             )
         )
     end
@@ -236,13 +256,19 @@ end
             )
         )
         @variables yd(PottsDynamics.t)
-        dsys = System([WL_MTKB.Differential(PottsDynamics.t)(yd) ~ -yd], PottsDynamics.t; name = :dsys)
+        dsys = System(
+            [
+                WL_MTKB.Differential(PottsDynamics.t)(yd) ~ -yd,
+            ], PottsDynamics.t; name = :dsys
+        )
         par = WL_MTKB.get_parent(PottsDynamics.inner(g))
         for derived in (
                 complete(WL_MTKB.extend(dsys, par; name = :g)),
                 complete(WL_MTKB.extend(par, dsys)),
             )
-            @test WL_MTKB.getmetadata(derived, PottsDynamics._BuiltFrom, nothing) !== nothing
+            @test WL_MTKB.getmetadata(
+                derived, PottsDynamics._BuiltFrom, nothing
+            ) !== nothing
             msg = try
                 mtkcompile(PottsDynamics.wrap_system(:g, derived, nothing, part))
                 "built"
@@ -307,7 +333,8 @@ end
         @test solve(pd, SequentialCPM()).u[end].model.decay₊inner2₊zz[1] ≈
             rk4(0.1 / 4)^40 rtol = 1.0e-12
         pk = PottsProblem(
-            W, [PottsDynamics.ownership => σ, PottsDynamics.kind => [1], W.decay.yd => 5.0], (
+            W, [PottsDynamics.ownership => σ, PottsDynamics.kind => [1], W.decay.yd => 5.0],
+            (
                 0, 1,
             )
         )
@@ -384,7 +411,9 @@ end
                 PottsDynamics.wrap_system(
                     :g, complete(
                         M.compose(
-                            M.toggle_namespacing(M.get_parent(PottsDynamics.inner(g)), true),
+                            M.toggle_namespacing(
+                                M.get_parent(PottsDynamics.inner(g)), true
+                            ),
                             [ComposeSys.decay(), ComposeSys.decay()]
                         )
                     ),
@@ -508,7 +537,9 @@ end
         @test msg(
             () -> mtkcompile(
                 compose(
-                    fsys, PottsDynamics.wrap_system(:decay, ComposeSys.decay(), nothing, part())
+                    fsys, PottsDynamics.wrap_system(
+                        :decay, ComposeSys.decay(), nothing, part()
+                    )
                 )
             )
         ) ==
@@ -552,19 +583,27 @@ end
             nothing,
             PottsDynamics.getfield(g, :part)
         )
-        @test occursin("@components", msg(() -> mtkcompile(hand), PottsDynamics.PottsCompileError))
+        @test occursin(
+            "@components", msg(() -> mtkcompile(hand), PottsDynamics.PottsCompileError)
+        )
         @test occursin(
             "`x`",
             msg(
                 () ->
-                compose(g, PottsDynamics.wrap_system(:x, ComposeNeg.xsys(), nothing, part()))
+                compose(
+                    g, PottsDynamics.wrap_system(:x, ComposeNeg.xsys(), nothing, part())
+                )
             )
         )
         @test occursin(
             "input",
             msg(
                 () -> mtkcompile(
-                    compose(g, PottsDynamics.wrap_system(:vv, ComposeNeg.vsys(), nothing, part()))
+                    compose(
+                        g, PottsDynamics.wrap_system(
+                            :vv, ComposeNeg.vsys(), nothing, part()
+                        )
+                    )
                 ),
                 PottsDynamics.PottsCompileError
             )
@@ -586,12 +625,12 @@ end
     end
 end
 
-@testitem "PottsDynamics.component composes an MTK System into a model with an energy" setup = [
-    SystemContainerSetup,
-] tags = [
+@testitem "PottsDynamics.component composes an MTK System into a model with an \
+    energy" setup = [SystemContainerSetup] tags = [
     :potts, :system_container,
 ] begin
-    @testset "PottsDynamics.component composes an MTK System into a model with an energy" begin
+    @testset "PottsDynamics.component composes an MTK System into a model with an \
+        energy" begin
         function msg(f, E::Type{<:Exception} = ArgumentError)
             return try
                 f()
@@ -603,7 +642,8 @@ end
         m = DecayWithEnergy(; name = :m)
         @test !isempty(PottsDynamics.hamiltonian(m))
         comp = PottsDynamics.component(:decay, ComposeSys.decay(), m)
-        @test isempty(PottsDynamics.hamiltonian(comp)) && PottsDynamics.lattice(comp) == PottsDynamics.lattice(m)
+        @test isempty(PottsDynamics.hamiltonian(comp)) &&
+            PottsDynamics.lattice(comp) == PottsDynamics.lattice(m)
         W = compose(m, comp)
         @test any(isequal(unwrap(W.decay.yd)), unknowns(W)) &&
             !isempty(PottsDynamics.hamiltonian(W))
@@ -621,7 +661,9 @@ end
         old = msg(
             () -> compose(
                 m,
-                PottsDynamics.wrap_system(:decay, ComposeSys.decay(), nothing, PottsDynamics.part(m))
+                PottsDynamics.wrap_system(
+                    :decay, ComposeSys.decay(), nothing, PottsDynamics.part(m)
+                )
             )
         )
         @test occursin("energies", old)

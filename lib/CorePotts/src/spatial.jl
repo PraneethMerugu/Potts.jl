@@ -35,7 +35,8 @@ See also [`count_neighbors`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 @inline function is_boundary_site(σ, ctx, i; relation = ctx.contact)
     lat = ctx.lattice
@@ -84,7 +85,8 @@ See also [`is_boundary_site`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 @inline function count_neighbors(pred::F, σ, ctx, i; relation = ctx.contact) where {F}
     lat = ctx.lattice
@@ -135,8 +137,8 @@ written.
 
 A float or `Dual` sum needs the reduction scratch in the state. Merge
 `sc = CorePotts.reduce_scratch(ncell)` into the cell and model state, as in
-`initial_state(σ, kinds; cell = (; …, sc.cell...), model = sc.model)`. PottsDynamics adds it to
-every model with an `integral`.
+`initial_state(σ, kinds; cell = (; …, sc.cell...), model = sc.model)`. PottsDynamics adds it
+to every model with an `integral`.
 
 # Arguments
 - `(:cell, :name)`: the destination cell column.
@@ -149,7 +151,8 @@ See also [`reduce_scratch`](@ref), [`REDUCE_STATUS`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct CellReduce{D <: Part, F, O}
     dst::D
@@ -891,7 +894,8 @@ See also [`empty_contacts`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct ContactPhase{R} end
 ContactPhase(relation::Symbol = :contact) = ContactPhase{relation}()

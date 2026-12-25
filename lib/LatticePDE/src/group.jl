@@ -21,15 +21,16 @@ end with two field groups steps them (one after the other, each reading the othe
 values).
 
 **Values.** With `values = false` the caller binds the parameter and table values itself (a
-front end with its own parameter object, such as PottsDynamics): the system's defaults are not read,
-so a parameter whose default reads other parameters is not folded into the equations (it
-stays a slot) and an array parameter needs no default.
+front end with its own parameter object, such as PottsDynamics): the system's defaults are
+not read, so a parameter whose default reads other parameters is not folded into the
+equations (it stays a slot) and an array parameter needs no default.
 
 **Slots.** The spec's parameter slots, tables and inputs keep the program's order (`string`
 of each is its key). A slot holds its default when `values` (else `nothing`) and its role
 (`:computed` with its expression for a computed default, `:clock` for the clock's slot); an
 input holds its element type, its declared bounds, its default and whether it is `filled`:
-the input keys in `filled` are written by the front end at every step (PottsDynamics' CPM reads).
+the input keys in `filled` are written by the front end at every step (PottsDynamics' CPM
+reads).
 
 **Bound.** With `bound = false` the stability bound is not built yet: the spec's `stability`
 is a [`DeferredBound`](@ref), and [`resolve_bound`](@ref) builds it when the group is first
@@ -111,9 +112,10 @@ function resolve_bound(spec::Problems.GroupSpec)
     )
 end
 
-# `values = false`: the front end binds the parameter and table values itself (PottsDynamics: its
-# parameter object, with its own computed parameters), so the system's computed defaults are
-# not read (`_fold_computed`) and its tables not checked (`_check_tables`)
+# `values = false`: the front end binds the parameter and table values itself
+# (PottsDynamics: its parameter object, with its own computed parameters), so the system's
+# computed defaults are not read (`_fold_computed`) and its tables not checked
+# (`_check_tables`)
 function _lower_group(
         sys::PDESystem, disc::LatticeDiscretization; fields = nothing,
         values::Bool = true, bound::Bool = true,

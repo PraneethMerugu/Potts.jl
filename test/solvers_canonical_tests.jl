@@ -26,7 +26,9 @@
             canon(SolverFakeAlg(nothing, nothing, d2))                   # no hash slots
         @test canon(SolverFakeAlg(nothing, nothing, d1)) !=
             canon(SolverFakeAlg(nothing, nothing, Dict(:a => 1, :b => 2, :c => 4)))
-        @test PottsDynamics._canonical(Adaptive(Tsit5(); reltol = 1.0e-6, abstol = 1.0e-8)) ==
+        @test PottsDynamics._canonical(
+            Adaptive(Tsit5(); reltol = 1.0e-6, abstol = 1.0e-8)
+        ) ==
             # sorted kwargs
             PottsDynamics._canonical(Adaptive(Tsit5(); abstol = 1.0e-8, reltol = 1.0e-6))
         # solvers that differ only in a closure's captures never share a phase
@@ -79,7 +81,8 @@ end
         # the case the hash must ignore
         @test any(hasmacroline, exprs)
         @test PottsDynamics._code_hash(exprs) == PottsDynamics._code_hash(map(moved, exprs))
-        @test PottsDynamics._code_hash(exprs) != PottsDynamics._code_hash(exprs[2:end])  # negative control
+        @test PottsDynamics._code_hash(exprs) !=
+            PottsDynamics._code_hash(exprs[2:end])  # negative control
         # Symbolics' term order is build dependent: sums and products hash in a canonical
         # order
         @test PottsDynamics._code_hash([:(f(x) = (+)(a, (*)(-1, b), c))]) ==
@@ -88,10 +91,13 @@ end
             PottsDynamics._code_hash([:(f(x) = (-)(b, a))])
         # regrouping of nested sums/products is read flattened (Symbolics' grouping is
         # build-dependent)
-        @test PottsDynamics._code_hash(Any[:(x + (y + z))]) == PottsDynamics._code_hash(Any[:(y + (z + x))])
-        @test PottsDynamics._code_hash(Any[:(a * (b * c))]) == PottsDynamics._code_hash(Any[:((c * a) * b)])
+        @test PottsDynamics._code_hash(Any[:(x + (y + z))]) ==
+            PottsDynamics._code_hash(Any[:(y + (z + x))])
+        @test PottsDynamics._code_hash(Any[:(a * (b * c))]) ==
+            PottsDynamics._code_hash(Any[:((c * a) * b)])
         # nesting across operators kept
-        @test PottsDynamics._code_hash(Any[:(a * (b + c))]) != PottsDynamics._code_hash(Any[:(a * b + c)])
+        @test PottsDynamics._code_hash(Any[:(a * (b + c))]) !=
+            PottsDynamics._code_hash(Any[:(a * b + c)])
     end
 end
 
@@ -240,7 +246,9 @@ end
                         "alias on lattice"
                     end,
                 ],
-                () -> PottsDynamics.CorePotts.relation(VonNeumann(1), PottsDynamics.CorePotts.Lattice(dims))
+                () -> PottsDynamics.CorePotts.relation(
+                    VonNeumann(1), PottsDynamics.CorePotts.Lattice(dims)
+                )
             )
             p = PottsProblem(thin_model(dims, line, nbhd), op, (0, 3); seed = 1)
             @test Symbol(solve(p, SequentialCPM()).retcode) === :Success
@@ -338,7 +346,8 @@ end
                 using PottsDynamics.LatticeFields.Problems: ExplicitEuler, ExplicitMap,
                     LatticeNewton, BackwardEuler,
                     CrankNicolson, BDF2, QuasiSteady
-                using PottsDynamics.LatticeFields.Solvers: LatticePCG, LatticeMultigrid, VCycle
+                using PottsDynamics.LatticeFields.Solvers: LatticePCG, LatticeMultigrid,
+                    VCycle
             end
         )
         roundtrip(x) = Core.eval(rt_mod, Meta.parse(repr(x)))

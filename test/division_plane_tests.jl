@@ -295,10 +295,16 @@ end
     # construction: the side (`RandomSide()` by default, as in CompuCell3D), the plane and
     # the set
     @test PottsDynamics.divide(PottsDynamics.DSL.cells; when = true).side isa RandomSide
-    @test_throws ArgumentError PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, side = :left)
+    @test_throws ArgumentError PottsDynamics.divide(
+        PottsDynamics.DSL.cells; when = true, side = :left
+    )
     @test_throws "side" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, side = 1)
-    @test_throws "along" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, along = "x")
-    @test_throws "normal" PottsDynamics.divide(PottsDynamics.DSL.cells; when = true, normal = ())
+    @test_throws "along" PottsDynamics.divide(
+        PottsDynamics.DSL.cells; when = true, along = "x"
+    )
+    @test_throws "normal" PottsDynamics.divide(
+        PottsDynamics.DSL.cells; when = true, normal = ()
+    )
     @test_throws "empty" PottsDynamics.DSL.rand(())
     @test_throws "one length" PottsDynamics.DSL.rand(((1.0, 0.0), (1.0, 0.0, 0.0)))
     @test_throws "rand(set)" PottsDynamics.DSL.rand(((1.0, "a"),))

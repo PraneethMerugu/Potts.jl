@@ -397,7 +397,9 @@ end
             return _op(
                 layout(
                     Border(:w; width = w),
-                    PottsDynamics.lattice_spec(size(mask); boundary = bnd, domain = mask, geometry)
+                    PottsDynamics.lattice_spec(
+                        size(mask); boundary = bnd, domain = mask, geometry
+                    )
                 ),
                 ownership
             ) .== 1
@@ -616,7 +618,8 @@ end
     :potts, :layouts,
 ] begin
     using PottsDynamics
-    @test isdefined(PottsDynamics.Layouts, :Border) && Base.isexported(PottsDynamics.Layouts, :Border)
+    @test isdefined(PottsDynamics.Layouts, :Border) &&
+        Base.isexported(PottsDynamics.Layouts, :Border)
     @test Base.ispublic(PottsDynamics, :Border)
     @test !isdefined(PottsDynamics.Layouts, :Frame) && !isdefined(PottsDynamics, :Frame)
     # a saved snapshot is still a frame: the frame writers keep their names
