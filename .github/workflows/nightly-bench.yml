@@ -1,6 +1,6 @@
 # The nightly paired A/B of `main` on rocm-pc (D-390): the last benchmarked commit
 # (~/potts-ci/last-benchmarked-main.txt) against the head, on every gate case, on the CPU and,
-# when package source changed, on ROCm; then benchmark/graner.jl. tools/pc/nightly-bench.sh
+# when package source or a Project.toml changed, on ROCm; then benchmark/graner.jl. tools/pc/nightly-bench.sh
 # has the steps, the results and the reason that the A/B runs inside this job and not as a
 # pueue task.
 #
@@ -69,15 +69,24 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       - name: File an issue
-        if: steps.bench.outputs.result == 'regression' || steps.bench.outputs.result == 'unreadable'
+        # `!cancelled()`: a failed release or upload must not suppress the issue
+        if: ${{ !cancelled() && (steps.bench.outputs.result == 'regression' || steps.bench.outputs.result == 'unreadable') }}
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.bench.outputs.result }}
           BASE: ${{ steps.bench.outputs.base }}
           HEAD: ${{ steps.bench.outputs.head }}
         run: bash tools/pc/nightly-bench.sh issue
+      - name: Note a pass on the open issue of the range
+        if: ${{ !cancelled() && steps.bench.outputs.result == 'pass' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: pass
+          BASE: ${{ steps.bench.outputs.base }}
+          HEAD: ${{ steps.bench.outputs.head }}
+        run: bash tools/pc/nightly-bench.sh issue
       - name: Fail when a step of the benchmark failed
-        if: steps.bench.outputs.failed == 'true'
+        if: ${{ !cancelled() && steps.bench.outputs.failed == 'true' }}
         run: |
           echo "::error::The nightly benchmark had an error (see the summary and the logs)"
           exit 1

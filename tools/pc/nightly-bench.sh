@@ -2,8 +2,10 @@
 # The nightly paired A/B of `main` (D-390), for .github/workflows/nightly-bench.yml only.
 #
 #   nightly-bench.sh run       time <last benchmarked main>..HEAD of this checkout
-#   nightly-bench.sh release   give the pueue lanes back (safe to repeat)
-#   nightly-bench.sh issue     file the issue of a `run` that found a regression
+#   nightly-bench.sh release   give the pueue lanes back; non-zero when a lane does not start
+#                              (a repeat tries that lane again)
+#   nightly-bench.sh issue     file the issue of a regression or an unreadable result, or note
+#                              a pass on the open issue of the range
 #
 # It must run as a descendant of the CI job, not as a pueue task. `ab.jl` waits while a CI job
 # runs on this PC, except the job that it is itself inside (`ci_job_running`, machine.jl). A
@@ -28,18 +30,18 @@
 # `failed` is true when a step failed, also beside a regression of the other backend.
 set -uo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "nightly-bench.sh runs only in its CI job" >&2; exit 64; }
-CI=${NIGHTLY_CI_DIR:-$HOME/potts-ci}
+CIDIR=${NIGHTLY_CI_DIR:-$HOME/potts-ci}
 Q=${NIGHTLY_QUEUE_DIR:-$HOME/potts-queue}
 P=${PUEUE:-$HOME/.local/bin/pueue}
-LAST=$CI/last-benchmarked-main.txt
-HOLD=$CI/lane-s.hold
-MARK=$CI/nightly-bench.holding    # the groups that this job paused
+LAST=$CIDIR/last-benchmarked-main.txt
+HOLD=$CIDIR/lane-s.hold
+MARK=$CIDIR/nightly-bench.holding    # the groups that this job paused
 OUT=${NIGHTLY_OUT:?}
-WORK=$CI/nightly-ab
+WORK=$CIDIR/nightly-ab
 IDLE_WAIT=${NIGHTLY_IDLE_WAIT:-3600}
 AB_TIMEOUT=${NIGHTLY_AB_TIMEOUT:-9000}
 LANES="ab suites heavy-models"
-mkdir -p "$CI" "$OUT"
+mkdir -p "$CIDIR" "$OUT"
 # The runner is a system service without a user session: systemctl --user and systemd-run
 # --user (ab.sh, julia-scoped.sh, ab.jl) need this to find the user's service manager.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -70,10 +72,17 @@ hold() {
 }
 
 release() {
-    local g
+    local g failed=""
     [ -e "$MARK" ] || return 0
     rm -f "$HOLD"
-    while read -r g; do "$P" start --group "$g" > /dev/null || true; done < "$MARK"
+    while read -r g; do
+        "$P" start --group "$g" > /dev/null < /dev/null || failed="$failed $g"
+    done < "$MARK"
+    if [ -n "$failed" ]; then
+        printf '%s\n' $failed > "$MARK"    # the next `release` tries these again
+        echo "::error::These pueue lanes are still paused:$failed (pueue start --group <lane>)"
+        return 1
+    fi
     rm -f "$MARK"
     echo "the pueue lanes are released"
 }
@@ -97,7 +106,7 @@ busy() { # what still runs, or nothing
 checkout() { # name sha: a detached worktree with the lock of the last green CI run
     local dir=$WORK/$1
     git worktree add --quiet --force --detach "$dir" "$2" || return 1
-    [ -f "$CI/Manifest.toml" ] && cp "$CI/Manifest.toml" "$dir/Manifest.toml"
+    [ -f "$CIDIR/Manifest.toml" ] && cp "$CIDIR/Manifest.toml" "$dir/Manifest.toml"
     (
         cd "$dir" || exit 1
         [ -f .github/ci/lock_rename.sh ] && bash .github/ci/lock_rename.sh Manifest.toml
@@ -121,7 +130,7 @@ scoped_julia() { # julia under the 40G scope, or plain when the runner cannot st
 }
 
 ab() { # backend: prints pass|regression|unreadable|disturbed|error
-    local log=$CI/nightly-${head:0:9}-ab-$1.log code verdict
+    local log=$CIDIR/nightly-${head:0:9}-ab-$1.log code verdict
     rm -f "$log"
     timeout --kill-after=60 "$AB_TIMEOUT" \
         "$Q/ab.sh" "nightly-${head:0:9}" "$WORK/base" "$WORK/head" all "$1" >&2
@@ -155,9 +164,10 @@ run() {
     fi
     changed=$(git diff --name-only --no-renames "$base" "$head")
     backends=""
-    if grep -qE '^(src|ext|lib/[^/]+/(src|ext))/' <<< "$changed"; then
+    # a Project.toml can change the device packages (a compat bound of AMDGPU, for example)
+    if grep -qE '^(src|ext|lib/[^/]+/(src|ext))/|(^|/)Project\.toml$' <<< "$changed"; then
         backends="cpu rocm"
-    elif grep -qE '^benchmark/|(^|/)Project\.toml$' <<< "$changed"; then
+    elif grep -q '^benchmark/' <<< "$changed"; then
         backends=cpu
     fi
     if [ -z "$backends" ]; then
@@ -166,7 +176,10 @@ run() {
         finish none false
     fi
 
-    release    # what a killed run left behind
+    if ! release; then    # what a killed run left behind
+        note "The lanes that an earlier run paused do not start again."
+        finish error true
+    fi
     trap 'release; remove_checkouts' EXIT
     trap 'exit 143' TERM INT HUP
     if ! hold; then
@@ -210,13 +223,30 @@ run() {
 }
 
 issue() { # needs GH_TOKEN, RESULT, BASE, HEAD and GITHUB_REPOSITORY
-    local R=$GITHUB_REPOSITORY prefix title body=$OUT/issue.md open same older f prs
-    prefix="Nightly A/B: regression ${BASE:0:9}.."
-    title="$prefix${HEAD:0:9}"
+    local R=$GITHUB_REPOSITORY range title body=$OUT/issue.md open same older f prs
+    range="${BASE:0:9}..${HEAD:0:9}"
+    title="Nightly A/B: $RESULT $range"
+    # the list endpoint, not the search: the search index lags
+    open=$(gh api --paginate "repos/$R/issues?state=open&per_page=100" \
+        --jq '.[] | select(.pull_request == null) | "\(.number)\t\(.title)"') || return 1
+    same=$(awk -F'\t' -v t="$title" '$2 == t {print $1; exit}' <<< "$open")
+    # an open issue of this base, with either result and any head
+    older=$(awk -F'\t' -v b="${BASE:0:9}" \
+        '$2 ~ "^Nightly A/B: (regression|unreadable) " b "[.][.]" {print $1; exit}' <<< "$open")
+    if [ "$RESULT" = pass ]; then
+        [ -n "$older" ] || return 0
+        {
+            echo "The nightly paired A/B passed on \`$range\`, so the last benchmarked commit"
+            echo "advanced. Close this issue if nothing is left to attribute. Run:"
+            echo "$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+        } > "$body"
+        gh issue comment "$older" --repo "$R" --body-file "$body"
+        return
+    fi
     prs=$(git log --first-parent --format=%s "$BASE..$HEAD" |
         grep -oE '\(#[0-9]+\)$' | tr -d '()' | paste -sd' ')
     {
-        echo "The nightly paired A/B of \`main\` ended **$RESULT** on \`${BASE:0:9}..${HEAD:0:9}\`."
+        echo "The nightly paired A/B of \`main\` ended **$RESULT** on \`$range\`."
         for f in "$OUT"/ab-*.log; do
             grep -qE '^verdict .*(REGRESSION|UNREADABLE)' "$f" || continue
             echo
@@ -238,16 +268,11 @@ issue() { # needs GH_TOKEN, RESULT, BASE, HEAD and GITHUB_REPOSITORY
             "next night times the range again. The full logs are artifacts of the run:" \
             "$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
     } > "$body"
-    # the list endpoint, not the search: the search index lags
-    open=$(gh api --paginate "repos/$R/issues?state=open&per_page=100" \
-        --jq '.[] | select(.pull_request == null) | "\(.number)\t\(.title)"') || return 1
-    same=$(awk -F'\t' -v t="$title" '$2 == t {print $1; exit}' <<< "$open")
-    older=$(awk -F'\t' -v p="$prefix" 'index($2, p) == 1 {print $1; exit}' <<< "$open")
     if [ -n "$same" ]; then
         echo "Issue #$same is open for this range: nothing filed"
     elif [ -n "$older" ]; then
-        # the same base with a later head: one issue per unresolved range. Its title takes the
-        # new head, so the next night on this head finds it.
+        # the same base with a later head or the other result: one issue per unresolved
+        # range. Its title takes the new result and head, so the next night finds it.
         gh issue comment "$older" --repo "$R" --body-file "$body" &&
             gh api -X PATCH "repos/$R/issues/$older" -f title="$title" > /dev/null
     else

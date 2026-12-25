@@ -6807,6 +6807,8 @@ Amended by D-389 (2026-12-09): the read sets do not stay. `CPMFunction.reads` an
   3. The label `stats:review` must exist in the repository, and the Hub reads
      `.paseo/workflows/` from `main`, so `github-pr-stats` starts after the merge.
 
+Amended by D-413: the label `stats:review` and the Hub workflow `github-pr-stats` are retired. The reviewer reads the code stats comment.
+
 ## D-372 OpenVT: the submission packager, the bulk tier and reproduction 15 are removed; the models stay as ordinary tests (2026-12-02; user rulings on issue #143, Q1–Q8; amends D-147 and D-148; supersedes the packaging and page entries listed below)
 
 - **Ruling.** The OpenVT submission is not pursued. The packager, its bulk tier
@@ -7120,6 +7122,8 @@ Amended (2026-12-09, #173 PR 2): the 2D `eccentricity` is total on sums that no 
 - **Consequences.** CPU and GPU tests run on different hardware: reproduce a failure seen only on GitHub with `gate.sh` on `rocm-pc`. Total compute rises, because 20 jobs compile separately (precompile takes 10 to 23 min of a job); `rocm-pc` is free for GPU work and A/Bs during the day. A failed "CI (CPU)" run alerts `#bugs-ci` (`ci-notify.yml`).
 - **Evidence.** Seven `ci-cpu.yml` shadow runs on `main` (plan §8.1); item counts equal to `rocm-pc` per group on the same base (`ci.yml` run 48117581372 at `6ab6334fc`, PR #198 body); at `2473848e3`, PR CPU Tests run 48130332411 and CI (CPU) run 48130318350 (with coverage), 20 of 20 jobs each. `ci.yml`'s Phase 3 layout runs first on the merge to `main`.
 
+Amended by D-413: the Hub flow, `pr-cpu-review.yml` and the `ci-notify.yml` alerts are removed. The rest stands.
+
 ## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-08; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
 
 Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`; the per-link reading (P-Z9) is a test reference only.
@@ -7296,6 +7300,8 @@ Amended by D-391 (2026-12-09): the #208 note under "Tests" no longer holds. An `
 - **Quiet windows.** They apply to targeted A/Bs unchanged.
 - **Not adopted.** Dropping the per-PR A/B and relying on the nightly batch alone. Attribution is lost when several hot-path PRs merge on one day, and a regression is found only after other work builds on it.
 - **Follow-up.** A tool that lists the gate cases whose generated sweep code differs between two checkouts, so the case set is computed rather than chosen (#222).
+
+Amended by D-413: the nightly batch is `.github/workflows/nightly-bench.yml`, not the Hub trigger, and D-413 states when it runs ROCm.
 
 ## D-391 Lockless `@on_copy` cell writes: only a write that reads the written cell adds; references and other writes are plain stores (2026-12-09; maintainer ruling "fix a", issue #208; amends D-271 (the additive `oncopy_cell!` path of the lockless commit) and D-389 (its #208 test note))
 
@@ -7851,13 +7857,13 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
   - Unchanged: the experimental names (D-397). Their docstring note says that they can change or be removed in any 0.x release, without deprecation.
 - **`EnsembleBatched` is an exception to the feature freeze (maintainer, 2026-12-23, in PR #330; amends D-393).** D-408 adds an exported, experimental name during the freeze. It records the maintainer's approval but not the exception, and D-393 asks for one DECISIONS line for each exception. This is that line. It covers `EnsembleBatched` as D-408 describes it. Batched ensembles v2 (#350) is v0.7 work and is not covered.
 
-## D-413 No Hub automation: CPU schedules run on GitHub-hosted runners, and the nightly A/B is a workflow on `rocm-pc` (2026-12-24; retires the Hub part of D-374; amends D-382 (Hub flow), D-390 (the nightly batch) and AUTONOMY §7)
+## D-413 No Hub automation: CPU schedules run on GitHub-hosted runners, and the nightly A/B is a workflow on `rocm-pc` (2026-12-24; retires the Hub part of D-374 and the `stats:review` workflow of D-371; amends D-382 (Hub flow), D-390 (the nightly batch) and AUTONOMY §7)
 
 - **Status.** Proposed in the PR that makes the change. Its merge by the maintainer approves it.
-- **Removed.** `.paseo/triggers/`, the Hub prompts `implementer.md` and `reviewer.md`, `ci-notify.yml` (Discord alerts), `pr-cpu-review.yml` and `issue-unblock.yml`. No label or comment starts an agent. A coordinator session dispatches the work, the targeted ROCm checks and the A/Bs.
+- **Removed.** `.paseo/triggers/`, the Hub prompts `implementer.md` and `reviewer.md`, `ci-notify.yml` (Discord alerts), `pr-cpu-review.yml` and `issue-unblock.yml`. With the triggers goes the `stats:review` workflow `github-pr-stats` (D-371); the code stats comment stays. No label or comment starts an agent. A coordinator session dispatches the work, the targeted ROCm checks and the A/Bs.
 - **Auto-merge stays.** `pr-auto-merge.yml` still needs `ready-to-merge`, an approving review on the head and the required checks. Only `needs-human`, `manual-merge` and `blocked` stop it. The stage labels of the Hub (`needs-gate`, `needs-gpu-gate`, `needs-review`, `bench:ab`, `bench:ab-rocm`) no longer do.
 - **Hosted schedules.** `compat-1.12.yml` and `check-bounds-weekly.yml` run in shards on `ubuntu-latest`. The 1.12 lane starts from the shared lock of D-272 instead of its own Manifest on the PC.
-- **Nightly A/B.** `nightly-bench.yml` runs the batch of D-390 on `rocm-pc` with `tools/pc/nightly-bench.sh`. The cases, the backends' rule and the exit codes of D-390 do not change. The A/B runs inside the CI job, not in the pueue `ab` lane, because `ab.jl` waits for every CI job but its own ancestor. The job pauses the lanes meanwhile.
+- **Nightly A/B.** `nightly-bench.yml` runs the batch of D-390 on `rocm-pc` with `tools/pc/nightly-bench.sh`. The cases and the exit codes of D-390 do not change. The backends follow the changed paths: CPU and ROCm for package source (`src/`, `ext/`, `lib/*/src/`, `lib/*/ext/`) or any `Project.toml`, and CPU only for a change to `benchmark/` alone. This is wider than D-390's "device or core files". The A/B runs inside the CI job, not in the pueue `ab` lane, because `ab.jl` waits for every CI job but its own ancestor. The job pauses the lanes meanwhile.
   - Only GitHub's `schedule` (04:30 UTC) and `workflow_dispatch` start it (maintainer, 2026-12-24: "whatever is more idiomatic with julia CI"). GitHub starts scheduled runs hours late, so the start time varies.
   - A range that changes no package source, benchmark or `Project.toml` advances the last benchmarked commit without an A/B.
-  - An unresolved range has one open issue. A later night with a new head comments on it.
+  - An unresolved range has one open issue. A later night with a new head or the other result comments on it, and so does a pass.

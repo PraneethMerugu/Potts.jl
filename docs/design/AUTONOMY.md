@@ -164,8 +164,10 @@ coordinator, each iteration:
      targeted ROCm checks for device code, the review and any required A/B passed, add
      `ready-to-merge`: `.github/workflows/pr-auto-merge.yml` merges a PR that has an
      approving GitHub review on its head and none of `needs-human`, `manual-merge` and
-     `blocked`; locally, `git merge --no-ff feat/<item>` once
-     the reviewer approves AND suites/gates pass; tick ROADMAP, log PROGRESS, delete worktree
+     `blocked`. GitHub does not let authors approve their own PRs, so this needs another
+     account; a single-maintainer PR is merged directly when its review and CI are green.
+     Locally, `git merge --no-ff feat/<item>` once the reviewer approves AND suites/gates
+     pass; tick ROADMAP, log PROGRESS, delete worktree
   7. at a phase end, or on a science question (§7.5): stop and ask; continue other items
      meanwhile when they do not depend on the answer
 ```
