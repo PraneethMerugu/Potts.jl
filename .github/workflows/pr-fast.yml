@@ -22,8 +22,6 @@ permissions:
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
-  # the same list as cache-warm.yml (#238)
-  JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
 
 jobs:
   format:

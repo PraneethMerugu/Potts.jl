@@ -4751,6 +4751,8 @@ Amended by D-330: drives may read `centroid(c, k)` and `separation(a, b)` of ref
 - **Separate, not approved yet.** Shrinking the BIOS VRAM carve-out (64 GiB) in favour of GTT, so the OS sees about 120 GB. This needs the maintainer at the PC.
 - **Switch-over.** Between items, after q3, q5, q6 and q7. Those items' scripts and checkouts are not changed.
 
+Amended by PR #362 (`5b0135c64`, 2026-12-25): pueue and its lanes, `item.sh`, `gate.sh` and `ci-busy.sh` are removed. One `flock`, `~/potts-queue/ab.lock`, keeps timed runs alone: `ab.sh` and `nightly-bench.sh` hold it exclusively, `julia-scoped.sh` and Kaimon test runs hold it shared. The rules are in `tools/kaimon.md` and `tools/pc/README.md`.
+
 ## D-249 American spelling in docs and comments; `openvt_colony_panel!` keywords `color`/`state_colors`; 15_openvt_f1_f4.jl re-frozen (2026-10-14; maintainer: "yes the style pass is mine, commit it"; re-freeze approved by the user, 2026-10-14; amends D-175's pin)
 - **Style.** Prose in the docs, docstrings and comments uses American spelling (`docs/design/STYLE.md`; CLAUDE.md points docs prose there). No identifier was renamed except the two keywords below.
 - **Keywords.** `PottsModels.openvt_colony_panel!` takes `color` and `state_colors`. `colour` and `state_colours` are gone: a plain rename, every caller updated, no alias (amendment of 2026-10-15 below).
@@ -5562,6 +5564,8 @@ Amended by D-343 (2026-11-27): the CPU checkerboard is reproducible at any threa
 - **The runner.** `~/potts-queue/gate-parallel.sh <worktree> <logdir> [group...]` runs CI's lanes (`.github/ci/parallel.sh`): PottsModels as three shards, Potts, and LatticeFields, LatticePDE, CorePotts, MakiePotts and Multithreaded in one lane, with GPU optional. It precompiles once first and writes one log, one exit file per lane and a summary. A full round takes about 25 to 30 minutes instead of about 1.5 hours one suite at a time.
   Amended by #158 (2026-12-03): the runner is `GROUP=Gate` of `test/test_groups.toml`: the `[Gate]` lane table, run by `PottsTestRunner.run_gate`. It starts from `~/potts-queue/gate.sh <worktree> [lanes]` (by hand or as a pueue `suites` task) or from Kaimon `run_tests(profile = "Gate")`. It runs the groups and shards of `gate-parallel.sh`, but each library group is its own lane (set `Libs`), and the lanes start longest first. At most 5 run at once, 5400 s per process. A lane takes the first free slot (a core pair and its SMT siblings) and frees it when it ends, so the short lanes fill the cores that the long ones leave (maintainer choice, 2026-12-03). Each lane's scope is bound to the gate's scope, so cancelling the gate stops its lanes. `~/potts-queue/gate.lock` keeps a gate (exclusive) and Kaimon test runs (shared) apart. `gate-parallel.sh` is deleted.
 - **Limits.** No gate runs during an A/B window or alongside a CI run (both use cores 0-11/16-27). Cores 12-15/28-31 stay free. Small fixups still rerun only the affected suites or files.
+
+Amended by PR #362 (`5b0135c64`, 2026-12-25): no parallel gate runs by hand on the PC. Only `ci.yml` runs `GROUP=Gate`, and a branch runs targeted patterns (`tools/kaimon.md`). A direct run has its own 40G scope. The 55G slice `potts-gates.slice` holds the Kaimon test runs.
 
 ## D-290 Solver composition, first pass: the lattice solvers are LinearSolve algorithms (2026-11-17; user rulings 2026-11-17 in `research/conformance/SUMMARY.md`, "Solver composition rulings")
 
@@ -7128,6 +7132,8 @@ Amended by D-413: the Hub flow, `pr-cpu-review.yml` and the `ci-notify.yml` aler
 
 Amended by D-414 (proposed): the "Lock" item is retired. The rest stands.
 
+Amended by PR #362 (`5b0135c64`, 2026-12-25): `gate.sh`, the Kaimon profile `Gate` and `tools/pc/ci-busy.sh` are removed. Reproduce a failure on `rocm-pc` with a targeted Kaimon run or a direct run through `julia-scoped.sh` (`tools/kaimon.md`).
+
 ## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-08; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
 
 Amended by D-386 (2026-12-09): "Geometry": `pair_sum` serves the mean contact point, the provisional default of `interfaces(k, k)`; the per-link reading (P-Z9) is a test reference only.
@@ -7744,6 +7750,8 @@ Amended by D-410 (2026-12-24 in PR #352): the experimental MakiePotts render-fra
 - **Not done.** Batched replicas (one workgroup per replica, one launch per MCS; prototype in `REPORT.md`) measured 6–10× the best streams on sweep-dominated small lattices (GG72, compartments, Wortel). They measured 0.6–3.7× on Zajac, Merks2008 and OpenVT: Zajac fits one workgroup per compute unit (192 VGPRs), and the Merks2008 and OpenVT phases were not batched. That is a separate design item; D-273's "not done: batched replicas" stays open.
 - **Tests.** `sciml_tests.jl`: CPU `EnsembleThreads` equals `EnsembleSerial` on 10 trajectories. `gpu_lockless_ir_tests.jl`: a device ensemble of 10 trajectories keeps consistent volumes and distinct states.
 
+Amended by PR #362 (`5b0135c64`, 2026-12-25): `tools/pc/gate.sh` is removed. `tools/pc/kaimon-julia.sh` and `ci.yml` export `GPU_MAX_HW_QUEUES=8`; a direct ROCm run sets it by hand (`tools/kaimon.md`).
+
 ## D-408 A device ensemble of a fused `CheckerboardCPM` MCS runs as one batch: R trajectories in one launch of R workgroups, their per-run arrays in one arena (`EnsembleBatched`) (2026-12-23; maintainer-approved in PR #330, from the probe reports `REPORT.md` and `REPLICA_SLICE.md` of `/tmp/ensemble-probe`; amends D-273 ("not done: batched replicas") and D-407 (the default device ensemble, and "CorePotts adds no ensemble code"); extends D-406 (the fused kernel runs R workgroups); follows D-370 and D-046)
 
 Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exception to the D-393 freeze.
@@ -7872,6 +7880,8 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
   - A range that changes no package source, benchmark or `Project.toml` advances the last benchmarked commit without an A/B.
   - An unresolved range has one open issue. A later night with a new head or the other result comments on it, and so does a pass.
 
+Amended by PR #362 (`5b0135c64`, 2026-12-25): `.paseo/` is removed completely, and its Kaimon rules move to `tools/kaimon.md`. The nightly A/B holds `~/potts-queue/ab.lock` and pauses no lanes, because pueue is gone (D-248).
+
 ## D-414 Standard Julia caching in CI: no dependency lock, one shared depot built for several CPUs (2026-12-24; #238; supersedes D-272; amends D-382 (Lock), D-411 (`lock_rename.sh`) and D-413 (the lock of the 1.12 lane))
 
 - **Status.** Proposed (maintainer rulings of 2026-12-24 on the direction: standard Julia caching, #238 on GitHub-hosted runners only, `docs.yml` stays on `rocm-pc` for now).
@@ -7882,8 +7892,8 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
   - Reason: `julia-actions/cache` v3.5.0 has no restore-only mode. A depot is about 1.5 GB compressed, a pull request runs up to 23 jobs that need it, and GitHub keeps 10 GB of caches for the repository. Saves from pull requests would push out the depot of `main`.
   - The action repeats the path list of `julia-actions/cache`, because GitHub matches an entry by its paths. `cache-warm.yml` pins the version, and its second job fails when it cannot restore the new depot.
   - The 1.12 lane has no saved depot.
-- **`JULIA_CPU_TARGET` (#238).** Every GitHub-hosted workflow that tests the packages sets the target list of the official Julia binaries: `generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)`. The jobs on `rocm-pc` keep the native target.
+- **`JULIA_CPU_TARGET` (#238).** Only the job of `cache-warm.yml` that builds the depot sets it, to the target list of the official Julia binaries: `generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)`. Every other job, hosted or on `rocm-pc`, compiles for its own CPU and loads the caches of the depot.
   - Reason: Julia rejects a compile cache that does not fit the CPU, and GitHub mixes AMD and Intel runners. In 14 docs jobs of pull requests (2026-12-23 to 2026-12-25), all with a restored depot, 9 rebuilt 515 to 554 packages in 1255 to 2006 s, and 5 rebuilt 2 to 13 packages in 401 to 726 s.
   - Result (PR #364): runners with `emeraldrapids`, `graniterapids`, `znver3` and `znver4` CPUs (7 runs) restored a depot built on `graniterapids` and rebuilt no package of the test and docs environments.
-  - Cost: each package compiles for four targets, also in a job that saves nothing. The median times of the workspace packages were 684 s against 399 s (PottsDynamics), 427 s against 232 s (LatticePDE) and 274 s against 149 s (PottsModels). A pull request pays this for the packages that it changes.
+  - Why only there: a package takes longer to compile for four targets, and a job that saves nothing gains nothing. The median times of the workspace packages were 684 s against 399 s (PottsDynamics), 427 s against 232 s (LatticePDE) and 274 s against 149 s (PottsModels).
 - **Open.** The docs build of `docs.yml` moves to `ubuntu-latest` in a later change, when the hosted docs job is fast enough with a restored depot.

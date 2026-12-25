@@ -39,16 +39,18 @@ permissions:
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
-  # The CPU targets of the official Julia binaries (#238). Without them a compile cache is
-  # for the CPU of the runner that built it, and a job on another CPU rebuilds about 500
-  # packages. Every hosted workflow sets the same list.
-  JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
 
 jobs:
   warm:
     name: Build and save the depot
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    env:
+      # The CPU targets of the official Julia binaries (#238). Without them a compile cache
+      # is for the CPU of the runner that built it, and a job on another CPU rebuilds about
+      # 500 packages. Only this job sets them: Julia loads a cache on every CPU that it fits,
+      # and a job that saves nothing compiles faster for its own CPU.
+      JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -85,8 +87,9 @@ jobs:
 
   restore:
     name: Restore the depot on a second runner
-    # the way every other hosted job does. The precompile line of the log gives the number of
-    # packages that this runner's CPU had to rebuild (#238): 0 when the depot fits it.
+    # the way every other hosted job does, without a JULIA_CPU_TARGET. The precompile lines
+    # of the log give the packages that this runner's CPU had to rebuild (#238): none when
+    # the depot fits it.
     needs: warm
     runs-on: ubuntu-latest
     timeout-minutes: 120
