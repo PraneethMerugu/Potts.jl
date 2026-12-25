@@ -31,7 +31,7 @@ are not the same.
 | Boundary | no flux | no flux | `Periodic()`: write `boundary = Closed()` |
 | Copy neighborhood | order 1 | required; `optimal` is order 2 (square, cubic) or 1 (hexagonal) | `VonNeumann(1)`, which is order 1 |
 | Contact neighborhood | order 1, set in each plugin | `ShapeSurface`; `optimal` is order 4 (square, hexagonal) or 6 (cubic) | `Moore(1)`, which is order 2 in 2D |
-| Surface neighborhood | order 1, set in the `Surface` tracker | the same as for contacts | the `neighborhood` of `@lattice`. It is also the contact neighborhood, unless `@neighborhoods contact = …` sets another |
+| Surface neighborhood | order 1, set in `SurfaceTracker` or `Surface` ([which one](@ref coming-from-cc3d-surface)) | the same as for contacts, but order 1 with `scaling="compat-cc3d"` | the `neighborhood` of `@lattice`. It is also the contact neighborhood, unless `@neighborhoods contact = …` sets another |
 | A cell's last site | can be lost | is never lost | can be lost: for Morpheus, add `@constraint no_extinction` |
 | Condition of an event or a division | tested at each call | fires when it turns true | `when` fires at every MCS where it holds |
 
@@ -41,8 +41,8 @@ are not the same.
 |---|---|---|---|
 | Neighbor orders | `NeighborOrder(k)`: cumulative distance shells (2D: 4, 8, 12, 20, … neighbors) | Exact | Exact |
 | Contact energies | each pair of neighboring sites counts **once** | Exact at the same neighbor order | Converted: see [Energies per boundary length](@ref coming-from-per-length) |
-| Copy attempts | a uniform random target site, then a uniform random neighbor as source. Both programs draw the source first, which gives each ordered pair of sites the same probability | Exact | Exact on a periodic lattice. Closest with closed edges or a domain: Morpheus draws again until the target is a lattice site |
-| Monte Carlo step (MCS) | one attempt per **mobile** site. `attempts = n` in `@sweep` makes `n` per site | Converted: `Flip2DimRatio` is `attempts` (integers only). CC3D also counts attempts at frozen sites, which do nothing | as for copy attempts |
+| Copy attempts | a uniform random target site, then a uniform random neighbor as source. This gives each ordered pair of neighbors the same probability | Exact: CC3D draws the source first, with the same result | Closest. `stepper="edgelist"`, which the shipped examples use, draws only pairs of unlike neighbors, and fixes the number of attempts at the start of the MCS. `stepper="random"` draws a source site at a periodic edge twice as often as one in the interior. At closed edges and in a domain, it draws again until the target is a lattice site |
+| Monte Carlo step (MCS) | one attempt per **mobile** site. `attempts = n` in `@sweep` makes `n` per site | Converted: `Flip2DimRatio` is `attempts` (integers only). CC3D also counts attempts at frozen sites, which do nothing | Closest. `random` makes one attempt per site of the full `Size`, also with a `Domain`. `edgelist` makes fewer |
 | Acceptance | Metropolis; at `T = 0`, ties are accepted with probability ½ | Exact (`Offset`: see the table below) | Exact for `T > 0`. Closest at `T = 0`: Morpheus accepts every tie |
 | Temperature per kind | `temperature = Tk[kind]`, combined over the two cells with `combine` (default `min`); the medium never contributes | Exact | None: Morpheus has one global temperature |
 
@@ -58,7 +58,7 @@ are not the same.
 | `<Potts>` `Steps` | `PottsProblem(sys, op, (0, steps - 1))` for a Python script, `(0, steps)` for the C++ executable ([details](@ref coming-from-cc3d-order)) | Converted |
 | `<Plugin Name="CellType">`, `Freeze` | `@kinds medium A B wall[frozen]` (`a` and `b` are reserved names) | Exact |
 | `<Plugin Name="Volume">` `TargetVolume`, `LambdaVolume` | `cells(k) => λ * (volume - V₀)^2`, or per type `V₀[kind]` | Exact |
-| `<Plugin Name="Surface">` | `cells(k) => λₛ * (surface - S₀)^2` with `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the `SurfaceTracker` plugin (default 1). If the `Contact` plugin has another order, set that one with `@neighborhoods contact = …` | Exact on square lattices. Converted on 2D hexagonal ones (`0.6204 * surface`) and with `ScaleSurface` (a factor on `surface`) |
+| `<Plugin Name="Surface">` | `cells(k) => λₛ * (surface - S₀)^2` with `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the `SurfaceTracker` plugin or from `Surface` itself, default 1 ([which one](@ref coming-from-cc3d-surface)). If the `Contact` plugin has another order, set that one with `@neighborhoods contact = …` | Exact on square lattices. Converted on 2D hexagonal ones (`0.6204 * surface`) and with `ScaleSurface` (a factor on `surface`) |
 | `<Plugin Name="Contact">` `Energy Type1 Type2`, `NeighborOrder` | `contacts => J[kind, neighbor_kind]` with `J[kind, kind]`, and `@lattice Lattice(…; neighborhood = NeighborOrder(n))`, `n` from the **plugin's** `NeighborOrder` (default 1) | Exact |
 | `Contact` with `WeightEnergyByDistance` | `contacts => weight * J[kind, neighbor_kind]` with `neighborhood = Weighted(NeighborOrder(n), o -> 1 / sqrt(sum(abs2, o)))` (square lattices). If the model also has a surface term, set the weighted neighborhood with `@neighborhoods contact = …`, and give `@lattice` the order of the surface. `Weighted` is [experimental](@ref experimental-api) | Converted |
 | `<Plugin Name="ContactInternal">`, compartments | `contacts => ifelse(cluster[owner] == cluster[neighbor_owner], Jint[kind, neighbor_kind], J[kind, neighbor_kind])`, and `cluster =>` in the operating point. `Jint` is a table over types, as `J` is | Converted, when both plugins have the same `NeighborOrder` |
@@ -74,7 +74,7 @@ are not the same.
 | `SecretionData` (inside cells of a type) | `+ s * src` in the field equation, with the input bound as `src => kind == k`; `s` is per MCS | Converted. Secretion on contact, constant concentration and uptake are not covered |
 | `UniformInitializer`, `BlobInitializer` | `Tiling`, `Scattered`, or your own layer (see [layouts](@ref tutorial-layouts)) | Closest: CC3D draws the types at random and keeps boxes that the region cuts. `Tiling` cycles `kinds` and skips those boxes |
 | PIF initializer / PIF dumper | `read_piff`, `write_piff` | Converted: `read_piff` numbers the cells again, and refuses `Include Clusters` files and overlapping boxes |
-| `MitosisSteppable`, along the major/minor axis | `@divide cells(k) when = …, along = major_axis()` / `minor_axis()` | Exact for the plane; sites on the plane stay with the parent |
+| `MitosisSteppable`, along the major/minor axis | `@divide cells(k) when = …, along = major_axis()` / `minor_axis()` | Exact for the plane, not for the sites on it: they stay with the parent here. In CC3D, one random draw per division gives them all to the parent or all to the child, unless the script sets `set_parent_child_position_flag` |
 | `MitosisSteppable`, `divide_cell_random_orientation` | `@divide cells(k) when = …, along = RandomPlane()` | Closest: CC3D's normals are not uniform (in 2D they favor the x axis), and `RandomPlane()` is uniform |
 | Python steppable updating `cell.dict` | a cell variable `x(cell)` and `@before_mcs x ~ …` or `@after_mcs x ~ …` ([order](@ref coming-from-cc3d-order)) | Converted: an update writes all cells at once, and a Python loop sees the cells it already changed |
 | Python steppable changing `targetVolume` | `V_target(cell)` in the volume term, updated in `@before_mcs` or `@after_mcs` | Converted |
@@ -171,6 +171,11 @@ end
 The forms in this section do not cover chemotaxis data that a script sets per cell from
 Python, or the `DisallowChemotaxisBetweenCompartments` attribute of `ChemotaxisByType`.
 
+### [The order of the Surface plugin](@id coming-from-cc3d-surface)
+
+The first of `SurfaceTracker` and `Surface` in the model file sets the neighbor order of the
+surface, from its own `<NeighborOrder>` (default 1). CC3D ignores the order in the other one.
+
 ### [The Connectivity plugin](@id coming-from-connectivity)
 
 From version 4.7.0 on, the plugin ignores `<Penalty>`. It adds a fixed energy of 64 to each
@@ -229,12 +234,12 @@ where an item says otherwise.
 |---|---|---|
 | (built in) a copy never takes a cell's last site | `@constraint no_extinction` | Exact |
 | `Lattice class="square"/"hexagonal"/"cubic"`, `Size`, `BoundaryConditions` | `@lattice Lattice(dims; geometry = Hexagonal(), boundary = …)`; `Square()` is the default. A missing condition is `Closed()` | Exact when periodic. Closest with `noflux`, because [walls act as medium](@ref coming-from-morpheus-walls). `constant` conditions: None |
-| `ShapeSurface` `Neighborhood Order` (contacts and surface) | `neighborhood = NeighborOrder(k)`; on hexagonal lattices order 2 is `NeighborOrder(2)` (12 neighbors) | Exact |
+| `ShapeSurface` `Neighborhood Order` (contacts and surface) | `neighborhood = NeighborOrder(k)`; on hexagonal lattices order 2 is `NeighborOrder(2)` (12 neighbors) | Exact, except for the surface with `scaling="compat-cc3d"` ([scaling](@ref coming-from-per-length)) |
 | `Domain` (circle, image) | `@lattice Lattice(…; domain = x -> …)` or a `Bool` mask. `x` counts from 1, and Morpheus counts from 0 | Closest: outside the domain also [acts as medium](@ref coming-from-morpheus-walls) |
 | `CellType class="biological"` / `"medium"` | `@kinds medium A B`; the medium comes first | Converted |
 | `VolumeConstraint target strength` | `cells(k) => strength * (volume - target)^2` | Exact |
 | `SurfaceConstraint mode="surface"` | `cells(k) => strength * (surface(; per_length = true) - target)^2` ([scaling](@ref coming-from-per-length)) | Converted. `exponent`: None |
-| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = α, strength = λ)` | Exact (the length constants agree within 0.05 %). `exponent` and `scaling="classic"` are not covered |
+| `SurfaceConstraint mode="aspherity"` | `Aspherity(k; target = α, strength = λ)` | Exact (the length constants agree within 0.05 %). `exponent` and `scaling="compat-cc3d"` are not covered |
 | `CPM Interaction Contact type1 type2 value` | `contacts(; per_length = true) => J[kind, neighbor_kind]` ([scaling](@ref coming-from-per-length)). `Interaction negative="true"` changes the sign of `J` | Converted |
 | `MetropolisKinetics temperature` | `@sweep Metropolis(; temperature = T)` | Exact for `T > 0`. Closest at `T = 0` (ties, see above) |
 | `MetropolisKinetics yield = Y` | `@sweep Metropolis(; temperature = T, offset = -Y)` | Converted for a constant `Y` and `T > 0`. An expression: None |
@@ -274,7 +279,8 @@ the same constant.
 |---|---|
 | `norm` (default), `magno` | `per_length = true` |
 | `size` | divide the count by the number of neighbors |
-| `none`, `classic` | the plain `contacts` and `surface` |
+| `none` | the plain `contacts` and `surface` |
+| `compat-cc3d` (alias `classic`) | the plain `contacts` and `surface`. The surface uses order 1, and the contacts use the `ShapeSurface` order `k`: `neighborhood = NeighborOrder(1)` in `@lattice`, and `@neighborhoods contact = NeighborOrder(k)` |
 
 !!! warning "Divide `J` once"
     The energy is wrong by the factor of the constant if you divide `J` by hand and also write

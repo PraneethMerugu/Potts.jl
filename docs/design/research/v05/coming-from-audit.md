@@ -39,7 +39,7 @@ Note.
 | Boundary | `cc3d/core/PyCoreSpecs.py:1419-1421`; `CC/Boundary/BoundaryFactory.h:24-33` | `MO/core/lattice.cpp:37-48` | `src/vocabulary.jl:3365-3369` |
 | Copy neighborhood | `CC/Potts3D/Potts3D.cpp:1422-1443` | `MO/core/cpm_sampler.cpp:114-127` | `src/compile.jl:1889-1892` |
 | Contact neighborhood | `CC/plugins/Contact/ContactPlugin.cpp:61-77` | `MO/core/cpm.cpp:284-292` | `src/vocabulary.jl:3366`; `src/compile.jl:1255` |
-| Surface neighborhood | `CC/plugins/SurfaceTracker/SurfaceTrackerPlugin.cpp:65-81` | `MO/core/cpm_shape_tracker.cpp:650-660` | `src/compile.jl:1394-1395` |
+| Surface neighborhood | `CC/plugins/SurfaceTracker/SurfaceTrackerPlugin.cpp:65-81`; `CC/plugins/Surface/SurfacePlugin.cpp:23-33` | `MO/core/cpm_shape_tracker.cpp:650-660` | `src/compile.jl:1394-1395` |
 | A cell's last site | no test in `CC/Potts3D/Potts3D.cpp:783-875` | `MO/core/celltype.cpp:652-655` | `src/vocabulary.jl:2134-2135`; `CP/drives.jl:264` |
 | Condition of an event or a division | the script decides: `cc3d/core/SteppableRegistry.py:138-160` | `MO/core/system.cpp:1916-1919`; `MO/plugins/miscellaneous/cell_division.cpp:37-40` | `src/vocabulary.jl:2708-2710` |
 
@@ -49,8 +49,8 @@ Note.
 |---|---|---|---|---|---|
 | Neighbor orders | Exact, both | E / E | `CC/Boundary/BoundaryStrategy.cpp:890-949`; `MO/core/lattice.cpp:234-247`, `:372-374`, `:559-561`, `:623-625` | `CP/lattice.jl:806-810`, `:918-923`, `:979-984` | The same cumulative distance shells |
 | Contact energies | CC3D: Exact. Morpheus: Converted | C / E (CC3D), C (Morpheus) | `CC/plugins/Contact/ContactPlugin.cpp:82-164`; `MO/core/interaction_energy.cpp:220-437`; `MO/core/cpm_shape.cpp:7-38` | `src/codegen.jl:698-723`, `:769-816`; `src/compile.jl:677-731`; `CP/lattice.jl:1144-1180` | Reader 1 gave one grade for both programs, and names CC3D as Exact |
-| Copy attempts | CC3D: Exact. Morpheus: Exact on a periodic lattice, else Closest | C / E | `CC/Potts3D/Potts3D.cpp:783-808`; `MO/core/edge_tracker.h:91-106` | `CP/sequential.jl:23-38`; `CP/proposal_laws.jl:103-106` | Source first or target first: the same law for a symmetric neighborhood. Morpheus draws again if the target is not writable. See [open point 1](#open-points) for the `edgelist` stepper |
-| Monte Carlo step (MCS) | CC3D: Converted. Morpheus: as for copy attempts | L / E | `CC/Potts3D/Potts3D.cpp:718`, `:753-755`, `:793-797`; `MO/core/edge_tracker.h:86-89` | `CP/sequential.jl:17-23`; `src/vocabulary.jl:3592-3595` | CC3D counts attempts at frozen sites; they do nothing |
+| Copy attempts | CC3D: Exact. Morpheus: Closest | C / E | `CC/Potts3D/Potts3D.cpp:783-808`; `MO/core/edge_tracker.h:71-84`, `:91-106`; `MO/core/edge_tracker.cpp:268-312` | `CP/sequential.jl:23-38`; `CP/proposal_laws.jl:103-106` | CC3D: source first or target first is the same law for a symmetric neighborhood. Morpheus is lower than both readers, because of [finding 1](#findings-of-this-audit) |
+| Monte Carlo step (MCS) | CC3D: Converted. Morpheus: Closest | L / E | `CC/Potts3D/Potts3D.cpp:718`, `:753-755`, `:793-797`; `MO/core/edge_tracker.h:86-89`; `MO/core/edge_tracker.cpp:268-282` | `CP/sequential.jl:17-23`; `src/vocabulary.jl:3592-3595` | CC3D counts attempts at frozen sites; they do nothing. For Morpheus, see [finding 1](#findings-of-this-audit) |
 | Acceptance | CC3D: Exact. Morpheus: Exact for `T > 0`, Closest at `T = 0` | E / E (CC3D), L at `T = 0` | `CC/Potts3D/DefaultAcceptanceFunction.h:24-34`; `MO/core/cpm_sampler.cpp:494-502` | `CP/algorithms.jl:129-135` | Morpheus accepts each `dE <= 0` |
 | Temperature per kind | CC3D: Exact. Morpheus: None | E / E (CC3D), N (Morpheus) | `CC/Potts3D/StandardFluctuationAmplitudeFunctions.cpp:19-95`; `CC/PottsParseData.h:103`; `MO/core/cpm_sampler.cpp:97-99` | `src/codegen.jl:1726-1743` | Morpheus requires a homogeneous temperature |
 
@@ -66,7 +66,7 @@ Note.
 | `Steps` | Converted | L / C | `cc3d/CompuCellSetup/simulation_setup.py:648`, `:663-664`; `cc3d/CompuCellSetup/persistent_globals.py:31`; `CC/main.cpp:141-143` | `CP/problem.jl:178-180`, `:1664-1671` | Exact count after the stated `steps - 1` |
 | `CellType`, `Freeze` | Exact | E / E | `CC/plugins/CellType/CellTypePlugin.cpp:90-95`; `CC/Potts3D/Potts3D.cpp:793-797`, `:820-824`, `:1362-1371` | `src/macro.jl:1109-1114`; `src/problem.jl:2252-2257`; `CP/sequential.jl:27`, `:35` | |
 | `Volume` | Exact | E / E | `CC/plugins/Volume/VolumePlugin.cpp:140-160`, `:179-195`, `:221-242` | `src/vocabulary.jl:3644-3646`; `src/compile.jl:2850-2854` | |
-| `Surface` | Exact on square lattices, Converted on 2D hexagonal ones and with `ScaleSurface` | C (square: E) / C | `CC/plugins/Surface/SurfacePlugin.cpp:122-124`, `:142-170`, `:201-206`; `CC/plugins/SurfaceTracker/SurfaceTrackerPlugin.cpp:65-81`; `CC/Boundary/BoundaryStrategy.cpp:533-541` | `src/compile.jl:1394-1395`; `src/codegen.jl:788-796`, `:818-827` | `0.6204 = sqrt(2 / (3√3))`. See [open point 4](#open-points) |
+| `Surface` | Exact on square lattices, Converted on 2D hexagonal ones and with `ScaleSurface` | C (square: E) / C | `CC/plugins/Surface/SurfacePlugin.cpp:122-124`, `:142-170`, `:201-206`; `CC/plugins/SurfaceTracker/SurfaceTrackerPlugin.cpp:65-81`; `CC/Boundary/BoundaryStrategy.cpp:533-541` | `src/compile.jl:1394-1395`; `src/codegen.jl:788-796`, `:818-827` | `0.6204 = sqrt(2 / (3√3))`. See [finding 4](#findings-of-this-audit) for the order |
 | `Contact` | Exact | E / E | `CC/plugins/Contact/ContactPlugin.cpp:61-77`, `:125-163` | `src/vocabulary.jl:3655`; `src/codegen.jl:769-816` | |
 | `Contact` with `WeightEnergyByDistance` | Converted | note / note | `CC/plugins/Contact/ContactPlugin.cpp:57-59`, `:94-124` | `CP/lattice.jl:870-873`; `src/codegen.jl:703` | Reader 1 says that the old row did not map it, and Reader 2 names `Weighted`. PR #358's review agreed with the new row |
 | `ContactInternal`, compartments | Converted | C / C | `CC/plugins/ContactInternal/ContactInternalPlugin.cpp:68-104`, `:158-170`; `CC/plugins/Contact/ContactPlugin.cpp:135-153` | `CP/compartments.jl:39`, `:83-86`; `docs/src/manual/energy.md:183-215` | |
@@ -82,7 +82,7 @@ Note.
 | `SecretionData` | Converted | C / C | `CC/steppables/PDESolvers/DiffusionSolverFE.cpp:160-188`; `CC/steppables/PDESolvers/DiffusionSolverFE_CPU.cpp:147-159`, `:793-807` | `src/fields.jl:7-13` | The same amount per MCS. CC3D adds it after each diffusion substep |
 | `UniformInitializer`, `BlobInitializer` | Closest | L / L | `CC/steppables/UniformFieldInitializer/UniformFieldInitializer.cpp:87-151`; `CC/steppables/BlobFieldInitializer/BlobFieldInitializer.cpp:151-206` | `src/layouts.jl:570-620`, `:904-920` | |
 | PIF initializer / PIF dumper | Converted | C / E for 8 columns, else L | `CC/steppables/PIFInitializer/PIFInitializer.cpp:72-125`; `CC/steppables/PIFDumper/PIFDumper.cpp:63-78` | `CP/piff.jl:44-96`, `:136-166` | |
-| `MitosisSteppable`, major/minor axis | Exact for the plane | E / E | `CC/steppables/Mitosis/MitosisSteppable.cpp:215-263`, `:465-477` | `src/vocabulary.jl:2713-2716`; `CP/lifecycle.jl:793-798`, `:1006-1019` | See [open point 3](#open-points) for the sites on the plane |
+| `MitosisSteppable`, major/minor axis | Exact for the plane, not for the sites on it | E / E | `CC/steppables/Mitosis/MitosisSteppable.cpp:215-263`, `:465-477` | `src/vocabulary.jl:2713-2716`; `CP/lifecycle.jl:793-798`, `:1006-1019` | See [finding 3](#findings-of-this-audit) for the sites on the plane |
 | `MitosisSteppable`, `divide_cell_random_orientation` | Closest | L / L | `CC/steppables/Mitosis/MitosisSteppable.cpp:480-494` | `CP/lifecycle.jl:799-806`, `:957-966` | In 2D the CC3D normal has a uniform `sin φ` and `cos φ ≥ 0` |
 | Python steppable updating `cell.dict` | Converted | C / C | `cc3d/CompuCellSetup/simulation_setup.py:663-674`; `cc3d/core/SteppableRegistry.py:138-160` | `src/schedule.jl:3-15`; `src/vocabulary.jl:4106-4109` | |
 | Python steppable changing `targetVolume` | Converted | C / C | `CC/plugins/Volume/VolumePlugin.cpp:221-242`; `cc3d/core/SteppableRegistry.py:138-160` | `src/vocabulary.jl:3644-3646`, `:4106-4109` | |
@@ -157,7 +157,7 @@ Note.
 |---|---|---|---|---|---|
 | (built in) a cell's last site | Exact | note / note | `MO/core/celltype.cpp:652-655` | `src/vocabulary.jl:2134-2135`; `CP/drives.jl:264` | Both readers asked for this row |
 | `Lattice`, `Size`, `BoundaryConditions` | Exact when periodic, Closest with `noflux`; `constant`: None | C / C | `MO/core/lattice.cpp:37-48`, `:255-268`; `MO/core/lattice.h:169-196` | `src/vocabulary.jl:3365-3379`; `CP/lattice.jl:45-56`, `:481-498` | Closest because of the walls ([notes](#closed-edges-and-domains)) |
-| `ShapeSurface` `Neighborhood Order` | Exact | E / E | `MO/core/cpm.cpp:284-303`; `MO/core/lattice.cpp:372-374`; `MO/core/interaction_energy.cpp:157` | `CP/lattice.jl:918-923`, `:979-984`; `src/compile.jl:1255`, `:1394-1395` | See [open point 2](#open-points) for `classic` |
+| `ShapeSurface` `Neighborhood Order` | Exact, except for the surface with `compat-cc3d` | E / E | `MO/core/cpm.cpp:284-303`; `MO/core/lattice.cpp:372-374`; `MO/core/interaction_energy.cpp:157` | `CP/lattice.jl:918-923`, `:979-984`; `src/compile.jl:1255`, `:1394-1395` | See [finding 2](#findings-of-this-audit) for `compat-cc3d` |
 | `Domain` (circle, image) | Closest | C / C | `MO/core/domain.cpp:91-110`, `:140-148`; `MO/core/lattice_data_layer.cpp:184-211`, `:391-401` | `CP/lattice.jl:67-70`, `:175-186`, `:506-511` | Lower than both readers: the outside acts as medium |
 | `CellType` `"biological"` / `"medium"` | Converted | C / C | `MO/core/cpm.cpp:175-190`; `MO/core/celltype.h:304-308` | `src/macro.jl:1093-1118` | |
 | `VolumeConstraint` | Exact | E / E | `MO/plugins/shape/volume_constraint.cpp:12-24` | `src/vocabulary.jl:3644-3646`; `src/compile.jl:2850-2854` | |
@@ -196,7 +196,7 @@ Note.
 | Statement | Morpheus | PottsDynamics.jl |
 |---|---|---|
 | The constants; 11.31 for order 4 on a square lattice | `MO/core/cpm_shape.cpp:9-15` | `CP/lattice.jl:1119-1124`, `:1161-1180` |
-| `norm`, `magno`, `size`, `none`, `classic` | `MO/core/cpm.cpp:308-325`; `MO/core/cpm_shape.cpp:19-36` | `src/compile.jl:677-731` |
+| `norm`, `magno`, `size`, `none`, `compat-cc3d` (alias `classic`) | `MO/core/cpm.cpp:308-325`; `MO/core/cpm_shape.cpp:19-36`; the schema: `MO/core/cpm_sampler.xsd:25-32` | `src/compile.jl:677-731` |
 | `per_length` divides the whole term, so `J` is divided once | | `src/compile.jl:720-727` |
 
 ### Chemotaxis in Morpheus
@@ -267,7 +267,7 @@ cited code, and confirmed a sixth point the same way. The lines were opened agai
 | 2 | Morpheus chemotaxis: one drive with a table (Reader 1) or two drives (Reader 2) | The same law. The page gives both forms | `MO/core/celltype.cpp:678-695`; `MO/plugins/motility/chemotaxis.cpp:49-95` |
 | 3 | CC3D hexagonal lengths: a factor 1.0746 (Reader 1) or none (Reader 2) | None: hexagonal coordinates have unit spacing. The plugins never apply `lengthMF`. The surface factor 0.6204 is real | `CC/Boundary/BoundaryStrategy.cpp:245-269`, `:538-541`; `CC/plugins/LengthConstraint/LengthConstraintPlugin.cpp:239`; `CC/plugins/Surface/SurfacePlugin.cpp:157-161` |
 | 4 | A CC3D type with no amplitude in the XML: the global `Temperature` is never read (Reader 1) or is used (Reader 2) | Used | `CC/Potts3D/Potts3D.h:482-485` |
-| 5 | Morpheus contacts and surface: separate neighborhoods (Reader 1) or one (Reader 2) | One: `ShapeSurface`. The exception is `scaling="classic"` ([open point 2](#open-points)) | `MO/core/interaction_energy.cpp:157`; `MO/core/cpm_shape_tracker.cpp:77-82`, `:650-660` |
+| 5 | Morpheus contacts and surface: separate neighborhoods (Reader 1) or one (Reader 2) | One: `ShapeSurface`. The exception is `scaling="compat-cc3d"` ([finding 2](#findings-of-this-audit)) | `MO/core/interaction_energy.cpp:157`; `MO/core/cpm_shape_tracker.cpp:77-82`, `:650-660` |
 | 6 | Morpheus `major` / `minor`: opposite to our names (both readers) | Confirmed from the inertia tensor. In 3D, `minor` is the middle axis | `MO/core/celltype.cpp:500-508`; `MO/core/cpm_shape_tracker.cpp:546-559`, `:608-622` |
 
 ## Second read of the additions
@@ -286,30 +286,53 @@ the changed lines at `671dcfc6a`.
 The review also agreed with the rewritten rows for `Surface`, `Contact`,
 `WeightEnergyByDistance`, `Haptotaxis` and the three adhesion plugins.
 
-## Open points
+## Findings of this audit
 
-These points were found when the lines were opened again for this file. Only one
-reader read them, and the page does not state them yet.
+These points were found after PR #358, when the lines were opened again for this file and in the
+review of PR #363. Points 1 to 4 have two readers, except where a point says otherwise, and the
+page states them. Point 5 is open.
 
-1. **Morpheus `stepper="edgelist"`.** The grade Exact for copy attempts holds for
-   `stepper="random"`. The `edgelist` stepper proposes only pairs of unlike neighbors. It makes
-   `2 E / K` attempts, with `E` such pairs, counted at the start of the MCS, and `K` neighbors
-   per site (`MO/core/edge_tracker.cpp:268-312`; `MO/core/cpm_sampler.cpp:301`). On a periodic
-   lattice, `2 E / K` is the mean number of unlike pairs that `random` proposes for a fixed
-   configuration. The number itself is not random, and `E` does not follow the copies within
-   the MCS. So the law is Closest, not Exact. The attribute is required
-   (`MO/core/cpm_sampler.xsd:66`), and all 24 shipped example files that set it use `edgelist`.
-2. **Morpheus `scaling="classic"`.** The page maps `none` and `classic` to the plain `contacts`
-   and `surface`. In `classic` mode, the surface uses the order 1 neighborhood, and the contacts
-   use the `ShapeSurface` one (`MO/core/cpm_shape_tracker.cpp:77-82`, `:294-297`, `:650-660`;
-   `MO/core/cpm_sampler.h:51`). The port needs `neighborhood = NeighborOrder(1)` in `@lattice`
-   and `@neighborhoods contact = NeighborOrder(k)`.
-3. **Sites on a CC3D division plane.** "Sites on the plane stay with the parent" is true for
-   PottsDynamics.jl. In CC3D they go to the child or stay with the parent, by a random draw in
-   each division (`CC/steppables/Mitosis/MitosisSteppable.cpp:20`, `:596-630`).
-4. **`NeighborOrder` inside CC3D's `Surface` plugin.** The page names the `SurfaceTracker`
-   plugin only. If the `Surface` plugin is the one that loads the tracker, its own
-   `<NeighborOrder>` sets the order (`CC/plugins/Surface/SurfacePlugin.cpp:23-33`).
+1. **Morpheus copy attempts.** Neither stepper has the law of `SequentialCPM`, so the grade is
+   Closest.
+   - `edgelist` proposes only pairs of unlike neighbors. It makes `2 E / K` attempts, with `E`
+     such pairs, counted at the start of the MCS, and `K` neighbors per site
+     (`MO/core/edge_tracker.cpp:268-312`; `MO/core/cpm_sampler.cpp:301`). On a periodic lattice,
+     this is the mean number of unlike pairs in one MCS of uniform attempts, for a fixed
+     configuration. The number itself is not random, and `E` does not follow the copies within
+     the MCS. The attribute is required (`MO/core/cpm_sampler.xsd:66`), and all 24 shipped
+     example files that set it use `edgelist`.
+   - `random` draws the source from `-1` to `L` on an axis that is not `noflux`
+     (`MO/core/edge_tracker.h:71-84`, `:91-106`), because `getRandomUint` includes its maximum
+     (`MO/core/random_functions.cpp:37-40`). On a periodic axis, `-1` and `L` pass
+     `Lattice::inside` (`MO/core/lattice.h:313-318`) and wrap onto `L - 1` and `0`
+     (`MO/core/cell_update.cpp:32-46`; `MO/core/lattice.h:169-196`). So a source site at a
+     periodic edge is drawn 2 times as often as one in the interior, and a corner site 4 times
+     in 2D. By arithmetic, on a periodic 100 × 100 lattice the 4.0 % of sites at the edge get
+     7.7 % of the source draws. The review of PR #363 found this, and the author of this file
+     confirmed it from the source.
+   - `random` draws again if the target is not writable (`MO/core/edge_tracker.h:103`). It makes
+     one attempt per site of the full lattice, also with a `Domain`
+     (`MO/core/edge_tracker.h:86-89`; `MO/core/lattice_data_layer.h:103`). One reader only for
+     the count with a `Domain`.
+2. **Morpheus `scaling="compat-cc3d"`.** The code also accepts the name `classic`
+   (`MO/core/cpm.cpp:322`), which the schema does not list (`MO/core/cpm_sampler.xsd:25-32`).
+   The surface uses the order 1 neighborhood, and the contacts use the `ShapeSurface` one
+   (`MO/core/cpm_shape_tracker.cpp:77-82`, `:294-297`, `:650-660`; `MO/core/cpm_sampler.h:51`;
+   `MO/core/interaction_energy.cpp:157`). In PottsDynamics.jl, the surface reads the
+   `@lattice` neighborhood and the contacts read `@neighborhoods contact`
+   (`src/compile.jl:1255`, `:1394-1395`).
+3. **Sites on a CC3D division plane.** By default, one random draw per division gives all of
+   them to the child or all to the parent (`CC/steppables/Mitosis/MitosisSteppable.cpp:20`,
+   `CC/steppables/Mitosis/MitosisSteppable.cpp:596-632`). `set_parent_child_position_flag`
+   replaces the draw (`cc3d/core/PySteppables.py:2979-2994`): a negative flag gives them to the
+   parent, and a positive one to the child. Three shipped demos set `-1`. In PottsDynamics.jl
+   they stay with the parent (`CP/lifecycle.jl:812-815`).
+4. **The neighbor order of CC3D's surface.** The `Surface` plugin sets the order of the tracker
+   from its own `<NeighborOrder>`, if the tracker is not loaded yet
+   (`CC/plugins/Surface/SurfacePlugin.cpp:23-33`). CC3D initializes the plugins in the order of
+   the model file and skips one that is loaded (`CC/Simulator.cpp:670-678`). So a
+   `SurfaceTracker` element after `Surface` has no effect at the start. One reader only for this
+   last step.
 5. **`src/codegen.jl:1725`.** The comment credits Morpheus with the rule that the medium never
    contributes to the temperature. Morpheus has one global temperature
    (`MO/core/cpm_sampler.cpp:97-99`).
