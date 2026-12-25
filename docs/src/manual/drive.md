@@ -105,7 +105,7 @@ kinds.
 |---|---|
 | `DirectedMotion(d; strength = μ, update_direction = m)` | `copy => Σ_{c ∈ new, old} ifelse(c != 0, -μ * dot(u(c), normalize(d[c])), 0.0)`, `u(c)` by the mode `m` (below) |
 | `ExternalPotential(λ)` | `copy => dot(λ[new], displacement(new)) + dot(λ[old], displacement(old))` |
-| `Haptotaxis(a; strength = s)` | `copy => ifelse(new != 0, -s * a[target], 0.0) + ifelse(old != 0, s * a[target], 0.0)` |
+| `Haptotaxis(q; strength = s)` | `copy => ifelse(new != 0, -s * q[target], 0.0) + ifelse(old != 0, s * q[target], 0.0)` |
 
 - `DirectedMotion` is Morpheus's: it moves cells along `d`, a tuple or vector with one
   component per axis, normalized. Both cells of the copy count, the gaining and the losing
@@ -124,8 +124,8 @@ kinds.
 - `ExternalPotential` is CompuCell3D's plugin in its center-of-mass form, the exact change
   of `Σ λ · centroid` over the cells. A positive component pushes cells toward lower
   coordinates, as in CompuCell3D. As a drive it is not part of `total_energy`.
-- `Haptotaxis` is Morpheus's: a cell gains `-s · a` when it takes a site with substrate
-  `a` and pays it back when it loses the site. `protrusion = false` or `retraction = false`
+- `Haptotaxis` is Morpheus's: a cell gains `-s · q` when it takes a site with substrate
+  `q` and pays it back when it loses the site. `protrusion = false` or `retraction = false`
   drops one of the two terms.
 
 ```@example drive

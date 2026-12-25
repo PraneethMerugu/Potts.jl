@@ -98,9 +98,9 @@ same code.
 
 | Term | Expands to |
 |---|---|
-| `HomophilicAdhesion(a; strength = s)` | `-s * min(a[owner], a[neighbor_owner])` |
-| `HeterophilicAdhesion(a₁, a₂; strength = s)` | `-s * (min(a₁[owner], a₂[neighbor_owner]) + min(a₂[owner], a₁[neighbor_owner]))` |
-| `AdditiveAdhesion(a; strength = s)` | `-s * (a[owner] + a[neighbor_owner]) / 2` |
+| `HomophilicAdhesion(m; strength = s)` | `-s * min(m[owner], m[neighbor_owner])` |
+| `HeterophilicAdhesion(m₁, m₂; strength = s)` | `-s * (min(m₁[owner], m₂[neighbor_owner]) + min(m₂[owner], m₁[neighbor_owner]))` |
+| `AdditiveAdhesion(m; strength = s)` | `-s * (m[owner] + m[neighbor_owner]) / 2` |
 | `Aspherity(kinds…; target = α, strength = λ)` | `cells(kinds…) => λ * (surface(; per_length = true) - α * S(volume))^2` |
 
 - `HomophilicAdhesion`, `HeterophilicAdhesion` and `AdditiveAdhesion` are expressions
@@ -111,12 +111,12 @@ same code.
   (both in full saturation) and `AddonAdhesion`. For an energy per boundary length, as in
   Morpheus, use `contacts(; per_length = true)`. Morpheus's `HomophilicAdhesion` and
   `HeterophilicAdhesion` code adds `+s · min`, so their `strength = s` ports here as
-  `strength = -s`. Morpheus's `AddonAdhesion` already returns `-(a s + a′ s′)/2`, so its
+  `strength = -s`. Morpheus's `AddonAdhesion` already returns `-(m s + m′ s′)/2`, so its
   `strength = s` ports as `s`.
 - `AdditiveAdhesion` acts on every contact, the cell-medium contacts too: the medium reads
-  `a = 0`, so a cell next to the medium gets `-s · a[cell] / 2` per pair. Morpheus attaches
+  `m = 0`, so a cell next to the medium gets `-s · m[cell] / 2` per pair. Morpheus attaches
   an `AddonAdhesion` to one `Contact` pair of kinds. For cell-cell contacts only, filter it:
-  `contacts => ifelse((owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(a; strength =
+  `contacts => ifelse((owner != 0) & (neighbor_owner != 0), AdditiveAdhesion(m; strength =
   s), 0.0)`, and test `kind` and `neighbor_kind` for one pair of kinds.
 - `Aspherity` is Morpheus's `SurfaceConstraint` with `mode = "aspherity"`. It is
   a complete term, like `Volume`. `S(V)` is the boundary of a disk of area `V` in 2D
