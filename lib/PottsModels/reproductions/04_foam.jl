@@ -1,55 +1,103 @@
-# # Jiang, Swart, Saxena, Asipauskas & Glazier (1999): sheared two-dimensional foam
+# # [Sheared two-dimensional foam (Jiang et al. 1999)](@id model-foam)
 #
-# A dry foam is a packing of gas bubbles separated by thin walls. Sheared slowly, it stores
-# energy in its walls like an elastic solid until bubbles swap neighbors (T1 events), and
-# then it flows. Jiang and co-authors modeled the foam as a large-Q Potts model with an
-# area constraint per bubble and a shear term that biases copies along x. They showed
-# hysteresis loops whose shape changes from elastic to viscoelastic to plastic with the
-# shear amplitude and the wall energy J, and stick–slip avalanches of T1 events whose
-# statistics depend on how disordered the foam is.
+# A dry foam is a packing of gas bubbles separated by thin walls. Sheared slowly, it
+# stores energy in its walls like an elastic solid until bubbles swap neighbors (T1
+# events), and then it flows. How do the wall energy, the shear and the disorder of the
+# foam decide between a smooth flow and avalanches of T1 events? Jiang and co-authors
+# answered with a large-Q Potts model: one area constraint per bubble, and a shear term
+# that biases copies along x.
 #
-# - Y. Jiang, P.J. Swart, A. Saxena, M. Asipauskas, J.A. Glazier, "Hysteresis and
-#   avalanches in two-dimensional foam rheology simulations", *Phys. Rev. E* **59**, 5819
-#   (1999), doi:[10.1103/PhysRevE.59.5819](https://doi.org/10.1103/PhysRevE.59.5819).
+# > **Paper reproduction, provisional** · Y. Jiang, P.J. Swart, A. Saxena, M. Asipauskas,
+# > J.A. Glazier, "Hysteresis and avalanches in two-dimensional foam rheology simulations",
+# > *Phys. Rev. E* **59**, 5819 (1999),
+# > doi:[10.1103/PhysRevE.59.5819](https://doi.org/10.1103/PhysRevE.59.5819) · shipped as
+# > [`ShearedFoam`](@ref) · 18 of the 42 pre-registered rows pass; at low shear rates our
+# > foam is [pinned](@ref foam-pinning) where the paper's flows ([audit](@ref audit-foam))
 #
-# The page shows, in order:
+# ## A foam under shear at paper scale
 #
-# 1. the model code;
-# 2. a minimal run: the paper's ordered foam, from a brick wall;
-# 3. the results against the paper: the runs as videos, a verdict summary and the table
-#    of deviations;
-# 4. the details, collapsed: protocol, every pre-registered row, the full-run command and
-#    provenance.
+# Bulk shear on 256 × 256 sites, the paper's lattice. The top moves right and the bottom
+# left. Each bubble keeps one color. Both videos are short runs of 3000 MCS that this page
+# makes when it is built. They are not videos of the full run that the checks use.
 #
-# !!! warning "Provisional"
-#     The full run (V1–V20, 5 replicates each, 10 ordered and 30 disordered foams) is
-#     recorded, and the verdicts below come from it: 18 of the 42 pre-registered rows and
-#     all 4 negative controls pass, 24 rows fail. About 9 of the failures come from one
-#     finding that is **under review**: the provisional shear drive pins the foam at low
-#     shear rates (see "Pinning at low shear rate" below). The others are listed with their
-#     suspected causes in the deviations table. The result is shipped as provisional.
+# ```@raw html
+# <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+#   <figure><video src="../04_foam_bulk_ordered.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Ordered foam:</b> a honeycomb of equal bubbles under bulk shear.</figcaption></figure>
+#   <figure><video src="../04_foam_bulk_d081.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Disordered foam:</b> bubbles of many sizes under the same shear.</figcaption></figure>
+# </div>
+# ```
+#
+# ## Run this in 10 seconds
+#
+# This builds the paper's ordered foam at full size. A brick wall of 256 bubbles is
+# annealed for 10 MCS at T = 3 and relaxed for 1000 MCS at T = 0, and becomes a honeycomb.
+# `remake` then turns on a bulk shear for 1000 MCS. On an AMD Ryzen AI Max+ 395 (CPU, one
+# thread) the runs take about 3 s after compilation.
 
-using PottsDynamics, PottsModels
-using PottsModels.Analysis: stored_energy, side_counts, topology_moments, cell_graph,
-    t1_events
-using CairoMakie
-using Statistics: mean, median
-using Markdown, TOML
-using Random: Xoshiro
-CairoMakie.activate!(type = "png")
-nothing #hide
+using PottsDynamics, PottsModels, CairoMakie
+CairoMakie.activate!(type = "png") #hide
 
-# ## 1. The model
+L = (256, 256)
+## the brick wall: ownership, kinds (all :bubble), A = 16²
+u0 = sheared_foam_state(; lattice = L)
+nb = length(last(u0).second)
+prob = PottsProblem(ShearedFoam(; name = :foam), u0, (0, 10); seed = 1)
+alg = SequentialCPM(; skip_interior = true)
+## 10 MCS at T = 3
+annealed = solve(remake(prob; p = [:T => 3.0]), alg; save_everystep = false).u[end]
+relaxed = solve(
+    remake(
+        prob; u0 = [
+            ownership => Array(ownership(annealed)), kind => fill(:bubble, nb),
+            :A => fill(256.0, nb),
+        ],
+        tspan = (0, 1000)
+    ), alg; save_everystep = false
+).u[end]                                                 # 1000 MCS at T → 0⁺
+sheared_u = solve(
+    remake(
+        prob; u0 = [
+            ownership => Array(ownership(relaxed)), kind => fill(:bubble, nb),
+            :A => fill(256.0, nb),
+        ],
+        p = [:bulk => 1.0, :β => 0.05], tspan = (0, 1000)
+    ), alg; save_everystep = false
+).u[end]                                                 # 1000 MCS of bulk shear
+
+fig = Figure(size = (840, 300))
+for (j, (state, title)) in enumerate(
+        (((prob,), "brick wall"), ((prob, relaxed), "relaxed"), ((prob, sheared_u), "sheared"))
+    )
+    ax = Axis(fig[1, j]; title, aspect = DataAspect())
+    hidedecorations!(ax)
+    pottsplot!(ax, state...; color = :cell, boundaries = false)
+end
+fig
+
+# ## The model at a glance
 #
-# Eq. (1) of the paper: a wall energy J for every pair of unlike neighboring sites, over
-# the 20 neighbors up to the fourth shell, and an area constraint Γ(a − A)² per bubble. The
-# shear adds, for a copy of the source's bubble into the target site, the bias
-# γ(y, t)·(x_target − x_source) along x (Eq. 2 in the displacement form, deviation DV3),
-# with γ on the two boundary rows only (Eq. 6, boundary shear) or linear in y about the
-# mid-plane (Eq. 7, bulk shear), steady or sin(ωt).
+# Every pair of unlike neighboring sites costs a wall energy ``J``, and every bubble has an
+# area constraint (Eq. 1):
 #
-# The model is the exported `ShearedFoam`, an ordinary `@potts_model` definition in
-# `lib/PottsModels/src/foam.jl` (shown here without its docstring); the page uses it as is.
+# ```math
+# H = J \sum_{\langle i,j\rangle} (1 - \delta_{\sigma_i\sigma_j})
+#   + \Gamma \sum_\sigma (a_\sigma - A_\sigma)^2
+# ```
+#
+# The shear adds a bias ``\gamma(y, t)\,(x_\text{target} - x_\text{source})`` to the energy
+# change of each copy (Eq. 2, in the displacement form).
+#
+# | Mechanism | Source | Statement in the model |
+# |:---|:---|:---|
+# | Wall energy, over the 20 neighbors up to the fourth shell | Eq. (1), p.5822 | `contacts => J` with `NeighborOrder(4)` |
+# | Bubbles keep their area | Eq. (1), p.5823 | `cells(bubble) => Γ * (volume - A)^2` |
+# | Boundary shear: only the top and bottom rows are driven | Eq. (6) | `@drive copy => …` with `γ0` and `bulk = 0` |
+# | Bulk shear: linear in y about the mid-plane | Eq. (7) | the same `@drive`, with `β` and `bulk = 1` |
+# | Steady or oscillating shear | p.5822 | `periodic = 0` or `1`, and `ω` |
+#
+# This is the shipped `ShearedFoam`, without its docstring:
 #
 # ```julia
 # @potts_model ShearedFoam begin
@@ -95,48 +143,23 @@ nothing #hide
 # end
 # ```
 
-# ## 2. A minimal run
+# ## Visual validation against the paper
 #
-# The paper's ordered foam (p.5823): 256 bricks of 16² in common bond, a short anneal at
-# T = 3, then relaxation at T = 0. Proposals are made at wall sites only
-# (`SequentialCPM(; skip_interior = true)`), to a uniform neighbor among the 20 (deviation
-# DV1).
-
-L = (256, 256)
-# the brick wall: ownership, kinds (all :bubble), A = 16²
-u0 = sheared_foam_state(; lattice = L)
-brick(L) = first(sheared_foam_state(; lattice = L)).second
-nb = length(last(u0).second)
-prob = PottsProblem(ShearedFoam(; name = :foam), u0, (0, 10); seed = 1)
-alg = SequentialCPM(; skip_interior = true)
-# 10 MCS at T = 3
-annealed = solve(remake(prob; p = [:T => 3.0]), alg; save_everystep = false).u[end]
-relaxed = solve(
-    remake(
-        prob; u0 = [
-            ownership => Array(ownership(annealed)), kind => fill(:bubble, nb),
-            :A => fill(256.0, nb),
-        ],
-        tspan = (0, 1000)
-    ), alg; save_everystep = false
-).u[end]                                                 # 1000 MCS at T → 0⁺
-lat = Lattice(L; boundary = (Periodic(), Closed()))
-(
-    hexagons = count(==(6), side_counts(Array(ownership(relaxed)), lat)),
-    μ2_n = topology_moments(Array(ownership(relaxed)), lat).mu2_n,
-)
-
-# `side_counts` gives each bubble's number of sides n. The closed wall is not a side (A-2),
-# so the 16 + 16 bubbles on the two walls have 4 sides and every other one 6: μ2(n) =
-# 32 × 2² / 256 = 7/16 = 0.4375 (the paper's Fig. 11(c): 0.437). Counting the wall as a side
-# would give the wall bubbles 5 sides and μ2(n) = 0.109.
-#
-# ## 3. Results
+# The videos and the figure in this section are short runs made on this page. The table
+# that compares our foam with the paper comes from the full run: 10 ordered and 30
+# disordered foams, and 5 replicates of every sheared run.
 #
 # ```@raw html
 # <details><summary>Code: the helpers, the short runs behind the videos, and the full-run record used below</summary>
 # ```
 
+using PottsModels.Analysis: stored_energy, side_counts, topology_moments, cell_graph,
+    t1_events
+using Statistics: mean, median
+using Markdown, TOML
+using Random: Xoshiro
+
+brick(L) = first(sheared_foam_state(; lattice = L)).second
 ## one problem per lattice size, remade per run (compiling a problem is the costly part)
 const PROBS = Dict{Tuple{Int, Int}, Any}()
 foam_lat(L) = Lattice(L; boundary = (Periodic(), Closed()))
@@ -211,7 +234,7 @@ function disordered(o, target, seed)
     return (; ownership = Array(ownership(relaxed)), A, stop = m, frames = F, trace)
 end
 t_ord = @elapsed foams = [ordered(9_400_000 + k; video = k == 1) for k in 1:2]
-# the test's first d081 try
+## the test's first d081 try
 d081 = disordered(ordered(9_400_010), 0.81, 9_400_010)
 
 ## a short bulk shear (model β) on the ordered and the disordered foam: φ̂ every 10 MCS, T1
@@ -295,38 +318,22 @@ nothing #hide
 # </details>
 # ```
 #
-# ### The runs, as videos
+# ### Making an ordered and a disordered foam
 #
-# These are short runs made on this page with the full run's protocol; the verdicts below
-# come from the full run. Each bubble keeps one color, without outlines. Left: the ordered
-# foam forming from the brick wall (10 MCS at T = 3, then 1000 MCS at T → 0⁺, every 10 MCS).
-# Right: that foam coarsening at Γ = 0, T = 3 until μ2(n) reaches 0.81, the paper's first
-# disordered foam (Figs. 6, 8(b), 11); the frozen protocol then resets each bubble's target
-# area and relaxes at T → 0⁺.
+# Left: the brick wall anneals and relaxes to a honeycomb. Right: without the area
+# constraint (Γ = 0) at T = 3 the honeycomb coarsens until the spread of side numbers,
+# μ2(n), reaches 0.81, the paper's first disordered foam (Figs. 6, 8(b), 11). Each bubble's
+# target area is then reset, and the foam relaxes.
 #
 # ```@raw html
 # <figure><video src="../04_foam_ordered.mp4" controls loop muted playsinline width="400"></video>
 # <video src="../04_foam_coarsening.mp4" controls loop muted playsinline width="400"></video></figure>
 # ```
 #
-# Bulk shear (Eq. 7) at model β = 0.05 for 3000 MCS, every 30 MCS: the ordered foam (left)
-# and the disordered one (right). The top moves +x and the bottom −x, as the arrows of the
-# paper's Figs. 4(a) and 5(a). With the full run's κ = 2.50, model β = 0.05 is paper
-# β ≈ 0.02; time is in our MCS (one paper MCS is τ = 3.45 of ours, Details).
+# ### Stored energy and T1 events under bulk shear
 #
-# ```@raw html
-# <figure><video src="../04_foam_bulk_ordered.mp4" controls loop muted playsinline width="400"></video>
-# <video src="../04_foam_bulk_d081.mp4" controls loop muted playsinline width="400"></video></figure>
-# ```
-#
-# Steady boundary shear (Eq. 6, the paper's Figs. 2 and 6) on the ordered foam at model
-# γ0 = 24 (paper γ0 ≈ 9.6 with κ = 2.50) for 3000 MCS, every 30 MCS: only the rows y = 1 and
-# y = L_y are driven. The full run uses the paper's γ0 = 7 (DV5), model γ0 = κ × 7, on the
-# ordered (V2) and the disordered foam (V9).
-#
-# ```@raw html
-# <figure><video src="../04_foam_boundary_ordered.mp4" controls loop muted playsinline width="400"></video></figure>
-# ```
+# Coarsening to the disordered foam (left), then the two sheared foams from the top of the
+# page: the energy stored in the walls (middle) and the T1 events (right).
 
 let f = Figure(size = (900, 300)) #hide
     ax1 = Axis( #hide
@@ -341,11 +348,11 @@ let f = Figure(size = (900, 300)) #hide
     ) #hide
     for (s, c, l) in ( #hide
             (sh_ord, :dodgerblue4, "ordered"), #hide
-            (sh_dis, :darkorange3, "μ2(n) ≈ 0.8"), #hide
+            (sh_dis, :darkorange3, "disordered"), #hide
         ) #hide
         lines!(ax2, 10 .* eachindex(s.φ), s.φ; color = c, label = l) #hide
     end #hide
-    axislegend(ax2; position = :lt, framevisible = false) #hide
+    axislegend(ax2; position = :rb, framevisible = false) #hide
     ax3 = Axis( #hide
         f[1, 3]; xlabel = "MCS", ylabel = "T1 events (cumulative)", #hide
         title = "T1 events, bulk shear" #hide
@@ -356,12 +363,14 @@ let f = Figure(size = (900, 300)) #hide
     f #hide
 end #hide
 
-# ### Verdicts at a glance
+# Under boundary shear (Eq. 6, the paper's Figs. 2 and 6) only the top and bottom rows of
+# the ordered foam are driven:
 #
-# The rows are pre-registered in the test (`test/reproductions/04_foam_tests.jl`),
-# with the paper's acceptance bands, and judged on the full run: 10 ordered foams, 30
-# disordered ones and every shear row on 5 replicates. The test recomputes every
-# value below from the committed record.
+# ```@raw html
+# <figure><video src="../04_foam_boundary_ordered.mp4" controls loop muted playsinline width="400"></video></figure>
+# ```
+#
+# ### Does it match?
 
 fmt(x; d = 3) = string(round(x; digits = d)) #hide
 cellesc(x) = replace(x, "|" => "\\|", "_" => "\\_") #hide
@@ -380,25 +389,94 @@ function short(v) #hide
     return length(w) > #hide
         90 ? "per-run values (in the record's verdicts table)" : cellesc(w) #hide
 end #hide
-Markdown.parse( #hide
-    join( #hide
-        [ #hide
-            "**Full run: $(npass(rows)) of $(length(rows)) rows pass, " * #hide
-                "$(npass(ctrl)) of $(length(ctrl)) negative controls pass, " * #hide
-                "$(count(r -> r["result"] == "FAIL", V)) rows fail.** " * #hide
-                "Calibrations: κ = $(fmt(κ; d = 2)) (model γ per paper γ), τ = " * #hide
-                "$(fmt(τ_rec; d = 2)) of our MCS per paper MCS.", #hide
-            "", #hide
-            "| Row | Ours | Band | Result |", #hide
-            "|---|---|---|---|", #hide
-            ( #hide
-                "| $(r["id"]) | $(short(r["value"])) | $(cellesc(r["band"])) | " * #hide
-                    (r["result"] == "FAIL" ? "**FAIL**" : "PASS") * " |" #hide
-                    for r in [rows; ctrl] #hide
-            )..., #hide
-        ], "\n" #hide
+let what = [ #hide
+        "V1" => "The relaxed ordered foam is a honeycomb", #hide
+        "PREP" => "Coarsening reaches every disorder level of the paper", #hide
+        "V3c" => "Strong oscillating shear drives T1 events (the same run gives " * #hide
+            "12.8 per cycle, against about one in the paper, and so fails V4)", #hide
+        "V3b" => "Moderate oscillating shear opens a butterfly energy loop", #hide
+        "V6a" => "Stored energy rises with temperature", #hide
+        "V20" => "Energy drops are smaller under bulk than boundary shear", #hide
+        "V9" => "A disordered foam yields almost at once", #hide
+        "V13b" => "Stored-energy fluctuations are close to 1/f", #hide
+        "V14a" => "T1 events per unit shear rise as the shear slows", #hide
+        "V15a" => "The yield strain is constant at low shear rates", #hide
+        "V16" => "Shear increases the disorder of the foam", #hide
+        "V18" => "No avalanche spans the whole foam", #hide
+    ] #hide
+    row(id) = only(r for r in rows if r["id"] == id) #hide
+    Markdown.parse( #hide
+        "**Partly. $(npass(rows)) of $(length(rows)) pre-registered rows pass and " * #hide
+            "$(length(rows) - npass(rows)) fail**, so this reproduction is " * #hide
+            "provisional. The structure of the foam is reproduced. Its flow at low " * #hide
+            "shear rates is not. The main results of the paper:\n\n" * #hide
+            "| Result in the paper | Reproduced | Audit row |\n" * #hide
+            "|:---|:---|:---|\n" * #hide
+            join( #hide
+            [ #hide
+                "| $text | " * #hide
+                    (row(id)["result"] == "PASS" ? "yes" : "**no**") * " | $id |" #hide
+                    for (id, text) in what #hide
+            ], "\n" #hide
+        ) #hide
     ) #hide
-) #hide
+end #hide
+
+# The last failure concerns the measurement and not the foam: the fixed time window of that
+# test is saturated in steady flow at high shear rates.
+#
+# ### [Pinning at low shear rate (under review)](@id foam-pinning)
+#
+# About 9 of the failures share one cause. At the paper's lowest rates the largest bias
+# that our shear term gives a copy is about 0.64. The energy barriers of a relaxed foam at
+# T → 0⁺ are whole numbers and larger than that, so no bubble ever swaps neighbors: the
+# foam is pinned. The paper's foams flow at these rates. This suggests that the threshold
+# comes from our reading of the shear term, which is provisional, and not from the foam.
+# The [audit](@ref audit-foam) lists the rows it affects and the causes suspected for the
+# others.
+#
+# ## Explore and measure
+#
+# `side_counts` gives each bubble's number of sides n, and `topology_moments` the moments
+# of their distribution:
+
+lat = Lattice(L; boundary = (Periodic(), Closed()))
+(
+    hexagons = count(==(6), side_counts(Array(ownership(relaxed)), lat)),
+    μ2_n = topology_moments(Array(ownership(relaxed)), lat).mu2_n,
+)
+
+# The closed wall is not a side, so the 16 + 16 bubbles on the two walls have 4 sides and
+# every other one 6: μ2(n) = 32 × 2² / 256 = 7/16 = 0.4375 (the paper's Fig. 11(c): 0.437).
+# Counting the wall as a side would give the wall bubbles 5 sides and μ2(n) = 0.109.
+#
+# The shear is a set of parameters, so `remake` switches it:
+#
+# ```julia
+# remake(prob; p = [:γ0 => 24.0])                                # steady boundary shear
+# remake(prob; p = [:γ0 => 24.0, :periodic => 1.0])              # oscillating shear
+# remake(prob; p = [:bulk => 1.0, :β => 0.05])                   # steady bulk shear
+# ```
+#
+# ```@docs
+# ShearedFoam
+# sheared_foam_state
+# ```
+#
+# ## [Verification, provenance and parameter audit](@id audit-foam)
+#
+# ```@raw html
+# <details><summary>Deviations table, every pre-registered row, protocol, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+#
+# !!! warning "Provisional"
+#     The full run (V1–V20, 5 replicates each, 10 ordered and 30 disordered foams) is
+#     recorded, and the verdicts below come from it: 18 of the 42 pre-registered rows and
+#     all 4 negative controls pass, 24 rows fail. About 9 of the failures come from one
+#     finding that is **under review**: the provisional shear drive pins the foam at low
+#     shear rates (see "Pinning at low shear rate" above and
+#     below). The others are listed with their
+#     suspected causes in the deviations table. The result is shipped as provisional.
 
 # ### Deviations
 #
@@ -504,12 +582,33 @@ Markdown.parse( #hide
 # saturated in steady flow at β ≥ 0.02, and V14c compares foams on 256² and 320² without
 # rescaling N̄ for the lattice size.
 
-# ## 4. Details
+# ### Verdicts at a glance
 #
-# ```@raw html
-# <details><summary>Protocol, every pre-registered row, the full-run command and provenance (click to open)</summary>
-# ```
-#
+# The rows are pre-registered in the test (`test/reproductions/04_foam_tests.jl`),
+# with the paper's acceptance bands, and judged on the full run: 10 ordered foams, 30
+# disordered ones and every shear row on 5 replicates. The test recomputes every
+# value below from the committed record.
+
+Markdown.parse( #hide
+    join( #hide
+        [ #hide
+            "**Full run: $(npass(rows)) of $(length(rows)) rows pass, " * #hide
+                "$(npass(ctrl)) of $(length(ctrl)) negative controls pass, " * #hide
+                "$(count(r -> r["result"] == "FAIL", V)) rows fail.** " * #hide
+                "Calibrations: κ = $(fmt(κ; d = 2)) (model γ per paper γ), τ = " * #hide
+                "$(fmt(τ_rec; d = 2)) of our MCS per paper MCS.", #hide
+            "", #hide
+            "| Row | Ours | Band | Result |", #hide
+            "|---|---|---|---|", #hide
+            ( #hide
+                "| $(r["id"]) | $(short(r["value"])) | $(cellesc(r["band"])) | " * #hide
+                    (r["result"] == "FAIL" ? "**FAIL**" : "PASS") * " |" #hide
+                    for r in [rows; ctrl] #hide
+            )..., #hide
+        ], "\n" #hide
+    ) #hide
+) #hide
+
 # ### Paper and sources
 #
 # - Y. Jiang, P.J. Swart, A. Saxena, M. Asipauskas, J.A. Glazier, *Phys. Rev. E* **59**,
@@ -520,6 +619,42 @@ Markdown.parse( #hide
 #   ambiguities, §8 build plan). Test:
 #   `lib/PottsModels/test/reproductions/04_foam_tests.jl`, which fixes every row, band, seed
 #   and run length below.
+#
+# ### The model and its sources
+#
+# Eq. (1) of the paper: a wall energy J for every pair of unlike neighboring sites, over
+# the 20 neighbors up to the fourth shell, and an area constraint Γ(a − A)² per bubble. The
+# shear adds, for a copy of the source's bubble into the target site, the bias
+# γ(y, t)·(x_target − x_source) along x (Eq. 2 in the displacement form, deviation DV3),
+# with γ on the two boundary rows only (Eq. 6, boundary shear) or linear in y about the
+# mid-plane (Eq. 7, bulk shear), steady or sin(ωt).
+#
+# The model is the exported `ShearedFoam`, an ordinary `@potts_model` definition in
+# `lib/PottsModels/src/foam.jl`; the page uses it as is. The listing above gives the source
+# of each parameter value.
+#
+# The ordered foam is the paper's (p.5823): 256 bricks of 16² in common bond, a short
+# anneal at T = 3, then relaxation at T = 0. Proposals are made at wall sites only
+# (`SequentialCPM(; skip_interior = true)`), to a uniform neighbor among the 20 (deviation
+# DV1).
+#
+# ### The page's short runs
+#
+# The videos are short runs made on this page with the full run's protocol; the verdicts
+# come from the full run. Each bubble keeps one color, without outlines. The ordered foam
+# forms from the brick wall in 10 MCS at T = 3, then 1000 MCS at T → 0⁺ (every 10 MCS). It
+# coarsens at Γ = 0, T = 3 until μ2(n) reaches 0.81; the frozen protocol then resets each
+# bubble's target area and relaxes at T → 0⁺.
+#
+# Bulk shear (Eq. 7) is at model β = 0.05 for 3000 MCS, every 30 MCS. The top moves +x and
+# the bottom −x, as the arrows of the paper's Figs. 4(a) and 5(a). With the full run's
+# κ = 2.50, model β = 0.05 is paper β ≈ 0.02; time is in our MCS (one paper MCS is τ = 3.45
+# of ours, Protocol).
+#
+# Steady boundary shear (Eq. 6, the paper's Figs. 2 and 6) on the ordered foam is at model
+# γ0 = 24 (paper γ0 ≈ 9.6 with κ = 2.50) for 3000 MCS, every 30 MCS: only the rows y = 1 and
+# y = L_y are driven. The full run uses the paper's γ0 = 7 (DV5), model γ0 = κ × 7, on the
+# ordered (V2) and the disordered foam (V9).
 #
 # ### Protocol
 #
@@ -628,6 +763,7 @@ Markdown.parse(
 # |---|---|---|
 # | 2026-10-08 | First version, provisional: the model, the ordered and disordered foams, smoke-scale verdicts, a short bulk shear, videos, the deviations table and the full-run command | the pre-registered test |
 # | 2026-10-09 | The full-run record replaces the smoke-scale verdicts: verdict table, deviations from the record, the pinning finding (under review); the videos stay | deviations as a table per model |
+# | 2026-12-25 | Layout and prose only: the biology, the videos, a quickstart and the model come first; the deviations table, every verdict and the provenance are in this audit. No target, tolerance, seed, run length, record or verdict changed | one showcase layout for every paper-model page |
 #
 # ```@raw html
 # </details>

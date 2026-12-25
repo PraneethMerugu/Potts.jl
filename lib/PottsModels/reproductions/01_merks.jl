@@ -1,48 +1,95 @@
-# # Merks et al. (2006, 2008): vasculogenesis by cell elongation and contact-inhibited chemotaxis
+# # [Blood-vessel networks from chemotaxis (Merks et al. 2006, 2008)](@id model-merks)
 #
-# Endothelial cells on Matrigel secrete a chemoattractant and climb its gradient. Two
-# cellular Potts models from the Glazier group show what this autocrine chemotaxis needs
-# to build vessels:
+# Endothelial cells on Matrigel secrete a chemoattractant and climb its gradient.
+# Chemotaxis alone only gathers round cells into islands. What else do the cells need to
+# build a vascular network? Two cellular Potts models give two answers. **Elongated cells**
+# form a polygonal network that coarsens slowly, as in vitro (2006). **Contact inhibition**,
+# chemotaxis only where a cell touches the matrix, lets a dispersed population form a
+# network and a compact cluster sprout (2008).
 #
-# - **Merks et al. (2006)**, *Dev. Biol.* **289**, 44–54,
-#   doi:[10.1016/j.ydbio.2005.10.003](https://doi.org/10.1016/j.ydbio.2005.10.003).
-#   With chemotaxis alone, round cells gather into islands. Elongated cells instead form a
-#   polygonal network that coarsens slowly, as in vitro. PottsModels ships this model as
-#   `Merks2006`.
-# - **Merks et al. (2008)**, *PLoS Comput. Biol.* **4**(9), e1000163,
-#   doi:[10.1371/journal.pcbi.1000163](https://doi.org/10.1371/journal.pcbi.1000163).
-#   Contact inhibition replaces elongation: chemotaxis acts only where a cell touches the
-#   matrix. A dispersed population then forms a network, and a compact cluster sprouts.
-#   This model ships as `Merks2008`.
+# > **Paper reproduction** · Merks et al. (2006), *Dev. Biol.* **289**, 44–54,
+# > doi:[10.1016/j.ydbio.2005.10.003](https://doi.org/10.1016/j.ydbio.2005.10.003), shipped
+# > as [`Merks2006`](@ref) · Merks et al. (2008), *PLoS Comput. Biol.* **4**(9), e1000163,
+# > doi:[10.1371/journal.pcbi.1000163](https://doi.org/10.1371/journal.pcbi.1000163), shipped
+# > as [`Merks2008`](@ref) · all 37 pre-registered checks of the full run pass, one of them
+# > only after its definition was amended; one curve of the 2008 paper's Fig. 7 differs
+# > ([audit](@ref audit-merks))
 #
-# The page shows, in order:
+# ## A network and a sprout at paper scale
 #
-# 1. the model code;
-# 2. a minimal run you can paste;
-# 3. the results against the papers: the key figures, two full-length videos, a verdict
-#    summary and the table of deviations;
-# 4. the details, collapsed: protocol, every verdict, parked targets and provenance.
+# ```@raw html
+# <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_E1_std_s1001_cells.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Elongated cells build a network</b> (2006 model): 282 cells on 500 × 500 sites over 48 hours.</figcaption></figure>
+#   <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_C3_r0_s3101_cells.mp4" controls loop muted playsinline width="100%"></video>
+#   <figcaption><b>Contact inhibition makes a cluster sprout</b> (2008 model): 128 cells on 202 × 202 sites over 84 hours.</figcaption></figure>
+# </div>
+# ```
 #
-# Every result comes from the committed full run
-# `lib/PottsModels/reproductions/data/01/full-2026-10-08/`. It covers 590 runs at the papers'
-# lattice sizes and replicate counts, at commit `3f1c441a`, on an AMD Ryzen AI Max+ 395 (CPU
-# backend, 12 threads). The page reads the record and does not rerun it. **All 37
-# pre-registered checks pass.** V-C12, the displacement ratio, is read from MCS 0 as in the
-# paper's figure, from the record's stored snapshots without new runs.
+# ## Run this in 10 seconds
+#
+# One cluster of 128 cells sprouts for 600 MCS (5 hours) under the 2008 model. `remake`
+# then removes contact inhibition with `χcc = 500`, and the same cluster stays compact. On
+# an AMD Ryzen AI Max+ 395 (CPU, one thread) the two runs take about 6 s after compilation.
 
-using PottsDynamics, PottsModels
+using PottsDynamics, PottsModels, CairoMakie
 using PottsDynamics.Layouts
-using CairoMakie
-using Statistics: mean, std
-using Markdown
-using TOML
-CairoMakie.activate!(type = "png")
+CairoMakie.activate!(type = "png") #hide
 
-const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
-const SOLVER = ExplicitEuler(substeps = 15)          # 15 × Δt = 2 s per MCS (01a p.49; 01b p.12)
+prob = PottsProblem(
+    Merks2008(; name = :m8), layout(merks2008_sprout_layout(; seed = 1), (202, 202)), (0, 600);
+    field_solver = ExplicitEuler(substeps = 15), seed = 1
+)
+sol = solve(prob, SequentialCPM(); saveat = 0:10:600)
+compact = solve(remake(prob; p = [:χcc => 500.0]), SequentialCPM(); saveat = 600)
+
+fig = Figure(; size = (760, 380))
+for (j, (s, title)) in enumerate(
+        ((sol, "contact inhibition: sprouts"), (compact, "no contact inhibition: compact"))
+    )
+    ax = Axis(fig[1, j]; title, aspect = DataAspect())
+    hidedecorations!(ax)
+    pottsplot!(ax, s; color = :cell, medium_color = :white, boundaries = false)
+end
+fig
+
+# Each cell has its own color. `record` turns the saved states into a video:
+
+fig, ax, plt = pottsplot(
+    sol; index = 1, color = :cell, medium_color = :white, boundaries = false,
+    figure = (; size = (420, 440)), axis = (; title = "Merks2008 sprout, 600 MCS")
+)
+record(fig, "01_merks_minimal.mp4", eachindex(sol.t); framerate = 15) do i
+    plt.index = i
+end
 nothing #hide
 
-# ## 1. The model
+# ```@raw html
+# <video src="../01_merks_minimal.mp4" controls autoplay loop muted playsinline width="420"></video>
+# ```
+#
+# ## The model at a glance
+#
+# The energy has a contact term, an area constraint and, in the 2006 model, a length
+# constraint. The cells secrete a chemoattractant ``c`` that decays only in the matrix:
+#
+# ```math
+# H = \sum_{\langle i,j\rangle} J(\tau_i, \tau_j)\,(1 - \delta_{\sigma_i\sigma_j})
+#   + \lambda \sum_\sigma (a_\sigma - A)^2 + \lambda_L \sum_\sigma (l_\sigma - L)^2,
+# \qquad
+# \frac{\partial c}{\partial t} = D\,\nabla^2 c + \alpha\,[\text{cell}]
+#   - \varepsilon\,c\,[\text{matrix}]
+# ```
+#
+# | Biological mechanism | Paper | Statement in the model |
+# |:---|:---|:---|
+# | Cell–cell and cell–matrix adhesion | 2006 Eq. 1; 2008 Eq. 2 | `contacts => J[kind, neighbor_kind]` |
+# | Cells keep their area | 2006 Eq. 1; 2008 Eq. 2 | `λ * (volume - A)^2` |
+# | Cells are elongated (2006 only) | 2006 Eqs. 4, 5 | `λ_L * (major_length - L)^2` |
+# | Secretion, diffusion and decay of the chemoattractant | 2006 Eq. 6; 2008 Eq. 1 | `@fields c = MerksField.merks2006(lattice) …` |
+# | Chemotaxis up the gradient | 2006 Eq. 2; 2008 Eq. 3 | `@drive copy => …` with `χcM` |
+# | Contact inhibition (2008 only) | 2008 Eq. 3 | the same `@drive`, with `χcc = 0` |
+# | Cells do not break apart (2006 only) | 2006 p. 49 | `@drive copy => E₀ * …` |
 #
 # Both models are ordinary `@potts_model` definitions in `lib/PottsModels/src/merks.jl`.
 # They are shown here condensed, with the docstrings and argument checks left out. Units are
@@ -95,7 +142,7 @@ nothing #hide
 # @potts_model Merks2008 begin
 #     @structural_parameters begin
 #         lattice = (202, 202)
-#         mode = :extension_retraction       # or :extension_only (01b Eq. 4)
+#         mode = :extension_retraction       # or :extension_only (2008 Eq. 4)
 #     end
 #     @kinds medium endothelial border[frozen]
 #     @parameters begin
@@ -113,10 +160,10 @@ nothing #hide
 #         cells(endothelial) => λ * (volume - A)^2
 #         contacts => J[kind, neighbor_kind]
 #     end
-#     if mode === :extension_retraction       # 01b Eq. 3
+#     if mode === :extension_retraction       # 2008 Eq. 3
 #         @drive copy => -ifelse((old == 0) | (new == 0), χcM, χcc) *
 #                        (c[target] / (1 + s * c[target]) - c[source] / (1 + s * c[source]))
-#     else                                    # 01b Eq. 4: no chemotaxis on retractions
+#     else                                    # 2008 Eq. 4: no chemotaxis on retractions
 #         @drive copy => ifelse(new == 0, 0.0,
 #             -ifelse(old == 0, χcM, χcc) * (c[target] / (1 + s * c[target]) - c[source] / (1 + s * c[source])))
 #     end
@@ -128,76 +175,24 @@ nothing #hide
 # The starting states are layouts: `merks2006_layout()` scatters 282 cells of 10 × 10 sites
 # over the central 333² sites of 500² inside a 1-site frame. `merks2008_sprout_layout()` is one Eden
 # blob of 128 cells on 202² inside a 2-site frame. `merks2008_denovo_layout()` gives the dispersed
-# start of 01b Fig. 2.
+# start of 2008 Fig. 2.
 #
-# ## 2. A minimal run
+# ## Visual validation against the papers
 #
-# The 2008 contact-inhibited sprout, for 600 MCS (500 after the relaxation). The field
-# solver is the papers' scheme: 15 explicit substeps of 2 s per MCS.
-
-prob = PottsProblem(
-    Merks2008(; name = :m8), layout(merks2008_sprout_layout(; seed = 1), (202, 202)), (0, 600);
-    field_solver = ExplicitEuler(substeps = 15), seed = 1
-)
-sol = solve(prob, SequentialCPM(); saveat = 0:10:600)
-fig, ax, plt = pottsplot(
-    sol; index = 1, color = :cell, medium_color = :white, boundaries = false,
-    figure = (; size = (420, 440)), axis = (; title = "Merks2008 sprout, 600 MCS")
-)
-record(fig, "01_merks_minimal.mp4", eachindex(sol.t); framerate = 15) do i
-    plt.index = i
-end
-nothing #hide
-
+# Gray is the paper's value with the tolerance that was fixed before the runs. Color is our
+# full run at the papers' lattice sizes, mean ± SD of 10 replicates per point (100 for the
+# curves over time). This page reads the committed results and does not rerun them. One
+# panel differs: in "How far cells migrate" the gray bands are ±1.5 µm around the paper's
+# values, as a visual reference. The check there (V-C12) is the ratio of the two
+# displacements, which must lie in [1.5, 2.5].
+#
 # ```@raw html
-# <video src="../01_merks_minimal.mp4" controls autoplay loop muted playsinline width="420"></video>
+# <details><summary>Code: load the full-run record and draw the figures</summary>
 # ```
-#
-# Each cell has its own color, and cells are drawn without outlines. Variants are keywords
-# or parameters:
-#
-# - `Merks2008(; name = :m8, mode = :extension_only)` gives extension-only chemotaxis;
-# - `remake(prob; p = [:χcc => 500.0])` removes contact inhibition;
-# - `Merks2006(; name = :m6)` with `layout(merks2006_layout(), (500, 500))` gives the 2006
-#   network.
-#
-# The same state also checks the field scheme. One MCS of our unsplit Euler step is compared
-# with the authors' split step (secretion and decay, then diffusion; vessel.cpp:151-168,
-# pde.cpp:178-219), written out here. The result feeds the "Field scheme" deviation below.
 
-function field_mcs(c, σ, p; split)
-    X, Y = size(c)
-    h = 1 / 15
-    ec, med, ring = σ .>= 2, σ .== 0, σ .== 1
-    function lap(c, x, y)
-        return sum(
-            ((a, b),) -> (1 <= x + a <= X && 1 <= y + b <= Y) ? c[x + a, y + b] - c[x, y] : 0.0,
-            ((1, 0), (-1, 0), (0, 1), (0, -1))
-        )
-    end
-    for _ in 1:15
-        if split
-            r = c .+ h .* (p.α .* ec .- p.ε .* c .* med)
-            c = [r[x, y] + h * p.Dc * lap(r, x, y) for x in 1:X, y in 1:Y]
-        else
-            c = [c[x, y] + h * (p.Dc * lap(c, x, y) + p.α * ec[x, y] - p.ε * c[x, y] * med[x, y]) for x in 1:X, y in 1:Y]
-        end
-        c[ring] .= 0.0
-    end
-    return c
-end
-dev_u = sol.u[end]
-dev_c, dev_σ = Float64.(Array(sol[:c][end])), Int.(Array(ownership(dev_u)))
-dev_p = (; α = getp(prob, :α)(prob), ε = getp(prob, :ε)(prob), Dc = getp(prob, :Dc)(prob))
-split_rel = maximum(abs, field_mcs(dev_c, dev_σ, dev_p; split = true) .- field_mcs(dev_c, dev_σ, dev_p; split = false)) /
-    maximum(dev_c)
-Markdown.parse("Largest difference after one MCS: **$(round(100 * split_rel; digits = 2)) %** of max c.")
-
-# ## 3. Results
-#
-# The committed full-run record is read here, not rerun. The chunk below loads its
-# verdicts, the frozen FULL rules applied to its 590 per-replicate rows, the sweep means at
-# both clocks (`points.tsv`) and the diagnosis of each failing check.
+using Statistics: mean, std
+using Markdown
+using TOML
 
 ## FULL record: begin
 const RECORD = joinpath(pkgdir(PottsModels), "reproductions", "data", "01", "full-2026-10-08")
@@ -227,14 +222,7 @@ full_deviation_rows = [deviation_row(v) for v in record_verdicts if v["result"] 
 ## FULL record: end
 nothing #hide
 
-# ### Key figures against the papers
-#
-# Our full-run means are drawn against the papers' values. Gray marks the paper's value with
-# the pre-registered tolerance, which is the band the verdict uses. The 2008 sweeps are read
-# at the binding clock, the code counter at 10⁴ MCS (V-C3) or 5000 MCS (the others). The
-# Details give the other clock.
-
-let
+fig_checks = let
     xval(p) = parse(Float64, match(r"^\S+ ([0-9.]+)", p["point"])[1])
     isci(p) = occursin("CI true", p["point"])
     pts(row, keep = p -> true) = sort(filter(p -> p["row"] == row && keep(p), record_points); by = xval)
@@ -248,14 +236,20 @@ let
     end
     fig = Figure(; size = (1200, 640))
     ## V-C3, 01b Fig. 5: compactness against the χcc/χcM ratio
-    ax = Axis(fig[1, 1]; title = "V-C3 · 01b Fig. 5", xlabel = "χcc / χcM", ylabel = "compactness C", limits = (nothing, (0, 1.05)))
+    ax = Axis(
+        fig[1, 1]; title = "Contact inhibition",
+        subtitle = "2008 Fig. 5", xlabel = "χcc / χcM", ylabel = "compactness C", limits = (nothing, (0, 1.05))
+    )
     paperband!(ax, 0.0, 0.4, 0.28, 0.42)
     paperband!(ax, 0.7, 1.0, 0.83, 0.97)
     vspan!(ax, 0.45, 0.65; color = (:gray85, 0.5))
     p3 = pts("V-C3")
     oursline!(ax, xval.(p3), p3)
     ## V-C4, 01b Fig. 7: compactness against J(c,c), with and without contact inhibition
-    ax = Axis(fig[1, 2]; title = "V-C4 · 01b Fig. 7", xlabel = "J(c,c)", limits = (nothing, (0, 1.05)))
+    ax = Axis(
+        fig[1, 2]; title = "Cell–cell adhesion",
+        subtitle = "2008 Fig. 7", xlabel = "J(c,c)", limits = (nothing, (0, 1.05))
+    )
     for (x, y) in ((20, 0.3), (40, 0.4), (80, 0.85), (0, 0.35), (15, 0.83), (20, 0.83), (40, 0.83))
         paperband!(ax, x - 2, x + 2, y - 0.1, y + 0.1)
     end
@@ -264,7 +258,8 @@ let
     axislegend(ax; position = :rb)
     ## V-C5, 01b Fig. 8: compactness against χ(c,M)
     ax = Axis(
-        fig[1, 3]; title = "V-C5 · 01b Fig. 8", xlabel = "χ(c,M)", xticks = (1:3, ["0", "500", "5000"]),
+        fig[1, 3]; title = "Chemotaxis strength",
+        subtitle = "2008 Fig. 8", xlabel = "χ(c,M)", xticks = (1:3, ["0", "500", "5000"]),
         limits = ((0.5, 3.5), (0, 1.05))
     )
     for (k, y) in ((1, 0.9), (2, 0.4), (3, 0.2), (1, 0.95), (3, 0.7))
@@ -273,7 +268,10 @@ let
     oursline!(ax, 1:3, pts("V-C5", isci))
     oursline!(ax, [1, 3], pts("V-C5", !isci); color = ours2)
     ## V-C7, 01b Fig. 9: compactness against the saturation s
-    ax = Axis(fig[1, 4]; title = "V-C7 · 01b Fig. 9", xlabel = "s", limits = (nothing, (0, 1.05)))
+    ax = Axis(
+        fig[1, 4]; title = "Chemotaxis saturation",
+        subtitle = "2008 Fig. 9", xlabel = "s", limits = (nothing, (0, 1.05))
+    )
     vspan!(ax, 0.07, 0.15; color = (:gray85, 0.5))
     paperband!(ax, -0.01, 0.26, 0.85, 1.05)
     oursline!(ax, xval.(pts("V-C7", isci)), pts("V-C7", isci))
@@ -281,7 +279,8 @@ let
     ## V-C9, 01b Fig. 11: temperature and chemotaxis mode
     p9 = filter(p -> p["row"] == "V-C9", record_points)
     ax = Axis(
-        fig[2, 1]; title = "V-C9 · 01b Fig. 11", ylabel = "compactness C", limits = ((0.5, 4.5), (0, 1.05)),
+        fig[2, 1]; title = "Temperature and mode",
+        subtitle = "2008 Fig. 11", ylabel = "compactness C", limits = ((0.5, 4.5), (0, 1.05)),
         xticks = (
             1:4, replace.(
                 getindex.(p9, "point"), "extension_only" => "ext.-only", "extension_retraction" => "ext.-retr.",
@@ -298,7 +297,8 @@ let
     rep = record_tsv("vc12_mcs0.tsv")
     dmu(ci) = 2 .* [parse(Float64, r["displacement_sites_0"]) for r in rep if r["CI"] == ci]   # 2 µm per site
     ax = Axis(
-        fig[2, 2]; title = "V-C12 · 01b Fig. 6E", ylabel = "displacement from MCS 0 (µm)", xticks = (1:2, ["CI", "no CI"]),
+        fig[2, 2]; title = "How far cells migrate",
+        subtitle = "2008 Fig. 6E", ylabel = "displacement from MCS 0 (µm)", xticks = (1:2, ["CI", "no CI"]),
         limits = ((0.4, 2.6), (0, 100))
     )
     for (k, y) in ((1, 85.0), (2, 42.0))
@@ -310,7 +310,8 @@ let
     nets(v) = parse(Int, first(split(v["ours"], '/')))
     e5 = filter(v -> v["row"] == "V-E5", record_verdicts)
     ax = Axis(
-        fig[2, 3]; title = "V-E5 · 01a Fig. 6", xlabel = "target length (µm)", ylabel = "networks of 10 at 48 h",
+        fig[2, 3]; title = "Cell length",
+        subtitle = "2006 Fig. 6", xlabel = "target length (µm)", ylabel = "networks of 10 at 48 h",
         xticks = (1:5, ["20", "40", "60", "80", "100"]), limits = ((0.4, 5.6), (0, 10.5))
     )
     for k in 1:5
@@ -319,7 +320,8 @@ let
     barplot!(ax, 1:5, nets.(e5); color = (ours, 0.7), width = 0.5)
     e6 = filter(v -> v["row"] == "V-E6" && occursin("networks", v["check"]), record_verdicts)
     ax = Axis(
-        fig[2, 4]; title = "V-E6 · 01a Fig. 7", xlabel = "J(c,c)", xticks = (1:3, ["20", "5", "1"]),
+        fig[2, 4]; title = "Adhesion strength",
+        subtitle = "2006 Fig. 7", xlabel = "J(c,c)", xticks = (1:3, ["20", "5", "1"]),
         limits = ((0.4, 3.6), (0, 10.5))
     )
     for k in 1:3
@@ -331,80 +333,14 @@ let
             PolyElement(; color = grey), MarkerElement(; marker = :circle, color = ours),
             MarkerElement(; marker = :circle, color = ours2),
         ],
-        ["paper ± pre-registered tolerance", "ours, mean ± sd (with contact inhibition, CI)", "ours, no contact inhibition"];
+        [
+            "paper ± tolerance", "ours, mean ± SD (2008: with contact inhibition, CI)",
+            "ours, no contact inhibition",
+        ];
         orientation = :horizontal, framevisible = false
     )
     fig
 end
-
-# The 2006 runs reproduce the claim of 01a: elongated cells make a network (V-E1, V-E5)
-# and adhesion is not needed for it (V-E6). The 2008 sweeps follow the papers' curves within
-# tolerance at every read point. In V-C12 the contact-inhibited cells move 82.8 µm from
-# where they started and the uninhibited ones 41.1 µm, a ratio of 2.02, where the paper has
-# about 85 and 42 µm.
-#
-# ### The full-run videos
-#
-# Two replicates of the record were rerun with dense saves. Their final states were checked
-# against the record. Each cell has its own color, without outlines.
-
-# ```@raw html
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_E1_std_s1001_cells.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>Merks2006, 500², 282 cells, 0 to 48 h (5760 MCS), seed 1001 (01a Fig. 4).</figcaption></figure>
-# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-08-merks/01_merks_full-2026-10-08_C3_r0_s3101_cells.mp4" controls loop muted playsinline width="480"></video>
-# <figcaption>Merks2008, contact-inhibited sprout, 202², 128 cells, to code MCS 10 100 (10⁴ MCS after relaxation), seed 3101 (01b Figs. 4, 5).</figcaption></figure>
-# ```
-#
-# The files are on the release
-# [`reproductions-2026-10-08-merks`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-08-merks).
-#
-# ### Verdicts at a glance
-
-let n = length(record_verdicts)
-    pass(vs) = count(v -> v["result"] == "PASS", vs)
-    e = filter(v -> startswith(v["row"], "V-E"), record_verdicts)
-    c = filter(v -> startswith(v["row"], "V-C"), record_verdicts)
-    pick(row, check) = record_verdicts[findfirst(v -> v["row"] == row && startswith(v["check"], check), record_verdicts)]
-    head = [
-        pick("V-E1", "network at 1440"), pick("V-E1", "control"), pick("V-E5", "L = 30"), pick("V-E10", "elongated"),
-        pick("V-C1", "CI:"), pick("V-C2", "mean C"), pick("V-C3", "low plateau"), pick("V-C3", "high plateau"),
-        pick("V-C3", "midpoint"), pick("V-C12", "displacement"),
-    ]
-    Markdown.parse(
-        "**$(pass(record_verdicts)) of $n checks pass**: $(pass(e)) of $(length(e)) for 2006 and " *
-            "$(pass(c)) of $(length(c)) for 2008. Headline checks:\n\n" *
-            "| Check | Paper | Ours | Rule | Result |\n|---|---|---|---|---|\n" *
-            join(
-            [
-                "| $(v["row"]) $(v["check"]) | $(v["paper"]) | $(v["ours"]) | $(v["rule"]) | " *
-                    (v["result"] == "FAIL" ? "**FAIL**" : "PASS") * " |" for v in head
-            ], "\n"
-        )
-    )
-end
-
-# V-C3 was the at-risk row before the full run. Its low plateau now passes at
-# 0.377. V-C12 measures each cell's centroid displacement from MCS 0, the start before the
-# 100 relaxation MCS, to code MCS 19 300, as 01b Fig. 6E does: its curves start at 0 and
-# jump within the first hour. That jump is the relaxation. The fragments of the initial
-# cluster inflate to the target area and push outwards, about 26 µm in the first 100 MCS in
-# both arms. Measured from MCS 0 the jump adds to the inhibited cells' outward sprouting and
-# is largely undone by the uninhibited cluster's contraction. Our first reading started at
-# MCS 100, after the jump, and gave 68.1 against 54.0 µm, a ratio of 1.26 that failed the
-# band [1.5, 2.5]. The paper is the target, so the definition moved to its origin; the band is
-# unchanged. The record's snapshots hold MCS 0, 100 and 19 300 only, so the end stays at
-# 19 300, where the paper's axis runs to about 19 800. Every check is in the
-# Details.
-#
-# ### 01b figures against the digitized curves
-#
-# The pre-registered 01b test reads 133 points read off 01b Figs. 5, 7–10 and 12, Fig. 13's Σ ΔH, and
-# 16 shape rows (the files, reading method and uncertainty are in
-# `test/reproductions/data/01b/`). Each color is one curve. Open markers on a dashed line
-# are the paper's digitized values, with its ± 1 SD where the figure draws one. Filled
-# markers on a solid line are ours, the mean ± sd of the replicates in the record
-# `data/01/full-01b-*` (10 per point; 100 per arm in Figs. 12 and 13). A curve passes when at
-# most max(1, ⌊0.1 n⌋) of its n points fall outside the paper's band.
 
 const RECORD_01B = let d = joinpath(pkgdir(PottsModels), "reproductions", "data", "01")
     r = filter(n -> startswith(n, "full-01b-") && isdir(joinpath(d, n)), readdir(d))
@@ -425,29 +361,8 @@ end
 b01_rows = filter(v -> !startswith(v["check"], "point ") && v["control"] == "false", b01_verdicts)
 b01_ctls = filter(v -> v["control"] == "true", b01_verdicts)
 mdcell(s) = replace(s, "|" => "\\|")
-function b01_deviation_row(v)
-    c = findfirst(d -> d["row"] == v["row"] && d["check"] == v["check"], b01_causes)
-    cause = c === nothing ? "not yet diagnosed" : b01_causes[c]["suspected_cause"]
-    status = c === nothing ? "not an author question" : b01_causes[c]["author_question"]
-    return "| 01b $(v["row"]) $(v["check"]) (FAIL) | $(mdcell(v["ours"])) | $(mdcell(v["rule"])) | $cause | $status |"
-end
-b01_deviation_rows = [b01_deviation_row(v) for v in b01_rows if v["result"] == "FAIL"]
-if RECORD_01B === nothing
-    Markdown.parse(
-        "**Provisional.** The 01b record (1330 runs) has not landed yet, so the panels show " *
-            "the paper's digitized curves alone and no 01b verdict is claimed."
-    )
-else
-    p01b = TOML.parsefile(joinpath(RECORD_01B, "provenance.toml"))
-    Markdown.parse(
-        "**$(count(v -> v["result"] == "PASS", b01_rows)) of $(length(b01_rows)) 01b rows pass**, and " *
-            "$(count(v -> v["result"] == "FAIL", b01_ctls)) of $(length(b01_ctls)) negative controls fail as " *
-            "required. Record `$(basename(RECORD_01B))`: commit `$(p01b["commit"][1:8])`, $(p01b["cpu"]) " *
-            "($(p01b["threads"]) threads), $(p01b["jobs"]) runs. Every 01b check is in the Details."
-    )
-end
 
-let
+fig_curves = let
     curvecolor = Dict(zip(["CI", "noCI", "CI1024", "noCI128", "ER50", "ER200", "EO200"], Makie.wong_colors()))
     curvecolor["CI128"] = curvecolor["CI"]
     curvecolor["noCI128"] = curvecolor["noCI"]
@@ -490,15 +405,18 @@ let
     end
     fig = Figure(; size = (1200, 680))
     panels = [
-        ("F5", "fig05.tsv", ["CI"], "χcc / χcM", "Fig. 5 · 10⁴ MCS"),
-        ("F7", "fig07.tsv", ["CI", "noCI"], "J(c,c)", "Fig. 7"),
-        ("F8", "fig08.tsv", ["CI", "noCI"], "χ(c,M)", "Fig. 8"),
-        ("F9", "fig09.tsv", ["CI", "noCI"], "s", "Fig. 9"),
-        ("F10", "fig10.tsv", ["CI128", "CI1024", "noCI128"], "D (10⁻¹³ m²/s)", "Fig. 10"),
+        ("F5", "fig05.tsv", ["CI"], "χcc / χcM", "Contact inhibition", "2008 Fig. 5, 10⁴ MCS"),
+        ("F7", "fig07.tsv", ["CI", "noCI"], "J(c,c)", "Cell–cell adhesion", "2008 Fig. 7"),
+        ("F8", "fig08.tsv", ["CI", "noCI"], "χ(c,M)", "Chemotaxis strength", "2008 Fig. 8"),
+        ("F9", "fig09.tsv", ["CI", "noCI"], "s", "Chemotaxis saturation", "2008 Fig. 9"),
+        (
+            "F10", "fig10.tsv", ["CI128", "CI1024", "noCI128"], "D (10⁻¹³ m²/s)", "Diffusion",
+            "2008 Fig. 10",
+        ),
     ]
-    for (k, (f, file, curves, xl, title)) in enumerate(panels)
+    for (k, (f, file, curves, xl, title, subtitle)) in enumerate(panels)
         ax = Axis(
-            fig[(k - 1) ÷ 4 + 1, (k - 1) % 4 + 1]; title = "01b $title", xlabel = xl,
+            fig[(k - 1) ÷ 4 + 1, (k - 1) % 4 + 1]; title, subtitle, xlabel = xl,
             ylabel = k in (1, 5) ? "compactness C at N" : "", limits = (nothing, (0, 1.05))
         )
         for c in curves
@@ -507,8 +425,14 @@ let
         end
         length(curves) > 1 && axislegend(ax; position = f in ("F8",) ? :rt : :rb, labelsize = 10, framevisible = false)
     end
-    ax12 = Axis(fig[2, 2]; title = "01b Fig. 12", xlabel = "code MCS", ylabel = "C", limits = (nothing, (0.3, 1.05)))
-    ax13 = Axis(fig[2, 3]; title = "01b Fig. 13", xlabel = "code MCS", ylabel = "Σ ΔH (10⁸)")
+    ax12 = Axis(
+        fig[2, 2]; title = "Shape over time", subtitle = "2008 Fig. 12",
+        xlabel = "code MCS", ylabel = "C", limits = (nothing, (0.3, 1.05))
+    )
+    ax13 = Axis(
+        fig[2, 3]; title = "Energy change", subtitle = "2008 Fig. 13",
+        xlabel = "code MCS", ylabel = "Σ ΔH (10⁸)"
+    )
     for arm in ("ER50", "ER200", "EO200")
         paper!(ax12, "fig12.tsv", arm)
         ours_t!(ax12, arm, "C")
@@ -521,14 +445,197 @@ let
             MarkerElement(; marker = :circle, color = :white, strokecolor = :black, strokewidth = 1.5),
             [LineElement(; color = :black), MarkerElement(; marker = :circle, color = :black)],
         ],
-        ["paper (digitized) ± its SD", "ours, mean ± sd"]; framevisible = false, tellwidth = false
+        ["paper (digitized) ± its SD", "ours, mean ± SD"]; framevisible = false, tellwidth = false
     )
     fig
+end
+nothing #hide
+
+# ```@raw html
+# </details>
+# ```
+#
+# ### What makes a network, and what makes a sprout
+#
+# Compactness is the area of the cells over the area of their convex hull: a round cluster
+# is near 1, and a sprouting one near 0.3. A network is one connected cluster of cells with
+# several enclosed gaps.
+
+fig_checks #hide
+
+# - **Elongation (2006).** Cells of 20 and 40 µm stay in islands. Cells of 60 µm and more
+#   form a network at 48 hours, and stronger cell–cell adhesion does not prevent it.
+# - **Contact inhibition (2008).** The cluster sprouts while chemotaxis at cell–cell
+#   contacts is weak, and stays compact above about half of the strength at the matrix.
+# - **Migration (2008).** Contact-inhibited cells move about twice as far as uninhibited
+#   ones.
+#
+# ### Full curves of the 2008 paper
+#
+# Open markers on a dashed line are the paper's curves, digitized. Filled markers on a
+# solid line are ours. "Extension only" is a variant in which only extending cells feel the
+# gradient.
+
+fig_curves #hide
+
+# ### Does it match?
+
+let passed(vs) = count(v -> v["result"] == "PASS", vs) #hide
+    n, m = length(record_verdicts), length(b01_rows) #hide
+    Markdown.parse( #hide
+        "**Yes, with one open difference.** $(passed(record_verdicts)) of $n " * #hide
+            "pre-registered checks against the two papers pass. Against the digitized " * #hide
+            "curves of the 2008 paper, $(passed(b01_rows)) of $m rows pass. The " * #hide
+            "$(m - passed(b01_rows)) that fail are one difference: without contact " * #hide
+            "inhibition, our clusters in the adhesion sweep (Fig. 7) are more compact " * #hide
+            "than the paper's, about 0.92 against 0.83. The paper's own Figs. 8 and 9 " * #hide
+            "give 0.92 for the same parameters. This difference is under review." #hide
+    ) #hide
+end #hide
+
+# One of the passes came after a change of definition. V-C12, the displacement ratio, was
+# first read from MCS 100 and failed: 1.26, against a band of [1.5, 2.5]. Read from MCS 0,
+# the origin of the paper's Fig. 6E, it is 2.02 and passes. The band did not change. The
+# [audit](@ref audit-merks) gives both readings and the detail of the open difference.
+#
+# Two choices matter if you compare your own runs. The 2006 text gives a target length of
+# about 100 µm (`L = 50`, our default), and the released parameter files use `L = 60`. Our
+# 2008 runs make 39 204 copy attempts per MCS, 2 % fewer than the paper's 40 000.
+#
+# ## Explore and measure
+#
+# Variants are keywords or parameters:
+#
+# ```julia
+# Merks2008(; name = :m8, mode = :extension_only)     # only extending cells feel the gradient
+# remake(prob; p = [:χcc => 500.0])                   # no contact inhibition
+# Merks2006(; name = :m6)                             # the 2006 network, with
+# layout(merks2006_layout(), (500, 500))              # its starting state
+# ```
+#
+# The chemoattractant is a field of the solution, `sol[:c]`, with one array per save:
+
+let f = Figure(; size = (440, 380))
+    ax = Axis(f[1, 1]; title = "chemoattractant after 600 MCS", aspect = DataAspect())
+    hidedecorations!(ax)
+    plt = fieldplot!(ax, sol, :c; index = lastindex(sol.u))
+    Colorbar(f[1, 2], plt)
+    f
+end
+
+# ```@docs
+# Merks2006
+# Merks2008
+# merks2006_layout
+# merks2008_sprout_layout
+# merks2008_denovo_layout
+# ```
+#
+# ## [Verification, provenance and parameter audit](@id audit-merks)
+#
+# ```@raw html
+# <details><summary>Deviations table, every verdict, protocol, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+#
+# ### The record
+#
+# Every result in the validation section comes from the committed full run
+# `lib/PottsModels/reproductions/data/01/full-2026-10-08/`. It covers 590 runs at the papers'
+# lattice sizes and replicate counts, at commit `3f1c441a`, on an AMD Ryzen AI Max+ 395 (CPU
+# backend, 12 threads). The page reads the record and does not rerun it. **All 37
+# pre-registered checks pass.** V-C12, the displacement ratio, is read from MCS 0 as in the
+# paper's figure, from the record's stored snapshots without new runs.
+#
+# The record holds its verdicts, which are the frozen FULL rules applied to its 590
+# per-replicate rows, the sweep means at both clocks (`points.tsv`) and the diagnosis of
+# each failing check. In this audit, 01a is the 2006 paper and 01b the 2008 paper.
+#
+# The first validation figure shows, from left to right, V-C3, V-C4, V-C5 and V-C7 (top) and
+# V-C9, V-C12, V-E5 and V-E6 (bottom). Gray marks the paper's value with the pre-registered
+# tolerance, which is the band the verdict uses. The 2008 sweeps are read at the binding
+# clock, the code counter at 10⁴ MCS (V-C3) or 5000 MCS (the others). "Every check of the
+# full run" below gives the other clock.
+#
+# The 2006 runs reproduce the claim of 01a: elongated cells make a network (V-E1, V-E5)
+# and adhesion is not needed for it (V-E6). The 2008 sweeps follow the papers' curves within
+# tolerance at every read point. In V-C12 the contact-inhibited cells move 82.8 µm from
+# where they started and the uninhibited ones 41.1 µm, a ratio of 2.02, where the paper has
+# about 85 and 42 µm.
+
+const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
+const SOLVER = ExplicitEuler(substeps = 15)          # 15 × Δt = 2 s per MCS (01a p.49; 01b p.12)
+nothing #hide
+
+# ### The 01b digitized curves
+#
+# The pre-registered 01b test reads 133 points read off 01b Figs. 5, 7–10 and 12, Fig. 13's Σ ΔH, and
+# 16 shape rows (the files, reading method and uncertainty are in
+# `test/reproductions/data/01b/`). Each color is one curve. Open markers on a dashed line
+# are the paper's digitized values, with its ± 1 SD where the figure draws one. Filled
+# markers on a solid line are ours, the mean ± sd of the replicates in the record
+# `data/01/full-01b-*` (10 per point; 100 per arm in Figs. 12 and 13). A curve passes when at
+# most max(1, ⌊0.1 n⌋) of its n points fall outside the paper's band.
+
+function b01_deviation_row(v)
+    c = findfirst(d -> d["row"] == v["row"] && d["check"] == v["check"], b01_causes)
+    cause = c === nothing ? "not yet diagnosed" : b01_causes[c]["suspected_cause"]
+    status = c === nothing ? "not an author question" : b01_causes[c]["author_question"]
+    return "| 01b $(v["row"]) $(v["check"]) (FAIL) | $(mdcell(v["ours"])) | $(mdcell(v["rule"])) | $cause | $status |"
+end
+b01_deviation_rows = [b01_deviation_row(v) for v in b01_rows if v["result"] == "FAIL"]
+if RECORD_01B === nothing
+    Markdown.parse(
+        "**Provisional.** The 01b record (1330 runs) has not landed yet, so the panels show " *
+            "the paper's digitized curves alone and no 01b verdict is claimed."
+    )
+else
+    p01b = TOML.parsefile(joinpath(RECORD_01B, "provenance.toml"))
+    Markdown.parse(
+        "**$(count(v -> v["result"] == "PASS", b01_rows)) of $(length(b01_rows)) 01b rows pass**, and " *
+            "$(count(v -> v["result"] == "FAIL", b01_ctls)) of $(length(b01_ctls)) negative controls fail as " *
+            "required. Record `$(basename(RECORD_01B))`: commit `$(p01b["commit"][1:8])`, $(p01b["cpu"]) " *
+            "($(p01b["threads"]) threads), $(p01b["jobs"]) runs. Every 01b check is listed below."
+    )
 end
 
 # Seven inferred set-ups (I1–I7) stand in for what 01b does not state; each is a
 # provisional row of the deviations table below.
 #
+# ### The field scheme
+#
+# The quickstart's final state also checks the field scheme.
+# One MCS of our unsplit Euler step is compared
+# with the authors' split step (secretion and decay, then diffusion; vessel.cpp:151-168,
+# pde.cpp:178-219), written out here. The result feeds the "Field scheme" deviation below.
+
+function field_mcs(c, σ, p; split)
+    X, Y = size(c)
+    h = 1 / 15
+    ec, med, ring = σ .>= 2, σ .== 0, σ .== 1
+    function lap(c, x, y)
+        return sum(
+            ((a, b),) -> (1 <= x + a <= X && 1 <= y + b <= Y) ? c[x + a, y + b] - c[x, y] : 0.0,
+            ((1, 0), (-1, 0), (0, 1), (0, -1))
+        )
+    end
+    for _ in 1:15
+        if split
+            r = c .+ h .* (p.α .* ec .- p.ε .* c .* med)
+            c = [r[x, y] + h * p.Dc * lap(r, x, y) for x in 1:X, y in 1:Y]
+        else
+            c = [c[x, y] + h * (p.Dc * lap(c, x, y) + p.α * ec[x, y] - p.ε * c[x, y] * med[x, y]) for x in 1:X, y in 1:Y]
+        end
+        c[ring] .= 0.0
+    end
+    return c
+end
+dev_u = sol.u[end]
+dev_c, dev_σ = Float64.(Array(sol[:c][end])), Int.(Array(ownership(dev_u)))
+dev_p = (; α = getp(prob, :α)(prob), ε = getp(prob, :ε)(prob), Dc = getp(prob, :Dc)(prob))
+split_rel = maximum(abs, field_mcs(dev_c, dev_σ, dev_p; split = true) .- field_mcs(dev_c, dev_σ, dev_p; split = false)) /
+    maximum(dev_c)
+Markdown.parse("Largest difference after one MCS: **$(round(100 * split_rel; digits = 2)) %** of max c.")
+
 # ### Deviations
 #
 # The table has one row per failed, parked or provisional target, and one per difference
@@ -539,8 +646,8 @@ end
 # - the paper's value, with the released files' value where it differs;
 # - the suspected cause;
 # - the status of the question to the authors: "not an author question", "not asked" (the
-#   question is on our open question list, model-specs README §5 and the Details below),
-#   "asked on ⟨date⟩" or "answered → ⟨D-entry⟩".
+#   question is on our open question list, model-specs README §5 and the open questions
+#   below), "asked on ⟨date⟩" or "answered → ⟨D-entry⟩".
 #
 # Provisional defaults ship labeled.
 
@@ -578,11 +685,54 @@ $(join([full_deviation_rows; b01_deviation_rows], "\n"))
 """
 Markdown.parse(deviations_md)
 
-# ## 4. Details
+# ### Verdicts at a glance
+
+let n = length(record_verdicts)
+    pass(vs) = count(v -> v["result"] == "PASS", vs)
+    e = filter(v -> startswith(v["row"], "V-E"), record_verdicts)
+    c = filter(v -> startswith(v["row"], "V-C"), record_verdicts)
+    pick(row, check) = record_verdicts[findfirst(v -> v["row"] == row && startswith(v["check"], check), record_verdicts)]
+    head = [
+        pick("V-E1", "network at 1440"), pick("V-E1", "control"), pick("V-E5", "L = 30"), pick("V-E10", "elongated"),
+        pick("V-C1", "CI:"), pick("V-C2", "mean C"), pick("V-C3", "low plateau"), pick("V-C3", "high plateau"),
+        pick("V-C3", "midpoint"), pick("V-C12", "displacement"),
+    ]
+    Markdown.parse(
+        "**$(pass(record_verdicts)) of $n checks pass**: $(pass(e)) of $(length(e)) for 2006 and " *
+            "$(pass(c)) of $(length(c)) for 2008. Headline checks:\n\n" *
+            "| Check | Paper | Ours | Rule | Result |\n|---|---|---|---|---|\n" *
+            join(
+            [
+                "| $(v["row"]) $(v["check"]) | $(v["paper"]) | $(v["ours"]) | $(v["rule"]) | " *
+                    (v["result"] == "FAIL" ? "**FAIL**" : "PASS") * " |" for v in head
+            ], "\n"
+        )
+    )
+end
+
+# V-C3 was the at-risk row before the full run. Its low plateau now passes at
+# 0.377. V-C12 measures each cell's centroid displacement from MCS 0, the start before the
+# 100 relaxation MCS, to code MCS 19 300, as 01b Fig. 6E does: its curves start at 0 and
+# jump within the first hour. That jump is the relaxation. The fragments of the initial
+# cluster inflate to the target area and push outwards, about 26 µm in the first 100 MCS in
+# both arms. Measured from MCS 0 the jump adds to the inhibited cells' outward sprouting and
+# is largely undone by the uninhibited cluster's contraction. Our first reading started at
+# MCS 100, after the jump, and gave 68.1 against 54.0 µm, a ratio of 1.26 that failed the
+# band [1.5, 2.5]. The paper is the target, so the definition moved to its origin; the band is
+# unchanged. The record's snapshots hold MCS 0, 100 and 19 300 only, so the end stays at
+# 19 300, where the paper's axis runs to about 19 800. Every check is
+# listed below.
 #
-# ```@raw html
-# <details><summary>Protocol, every verdict, parked targets and provenance (click to open)</summary>
-# ```
+# ### The full-run videos
+#
+# Two replicates of the record were rerun with dense saves. Their final states were checked
+# against the record. Each cell has its own color, without outlines. The first is
+# Merks2006, 500², 282 cells, 0 to 48 h (5760 MCS), seed 1001 (01a Fig. 4). The second is
+# Merks2008, contact-inhibited sprout, 202², 128 cells, to code MCS 10 100 (10⁴ MCS after
+# relaxation), seed 3101 (01b Figs. 4, 5).
+#
+# The files are on the release
+# [`reproductions-2026-10-08-merks`](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/tag/reproductions-2026-10-08-merks).
 #
 # ### Papers and sources
 #
@@ -1330,7 +1480,7 @@ Markdown.parse(isempty(failing) ? "None." : join(failing, "\n"))
 # `series.tsv`. Controls must fail.
 
 Markdown.parse(
-    RECORD_01B === nothing ? "No 01b record yet (provisional; see §3)." :
+    RECORD_01B === nothing ? "No 01b record yet (provisional)." :
         "| Row | Check | Ours | Rule | Result |\n|---|---|---|---|---|\n" *
         join(
             [
@@ -1388,6 +1538,7 @@ Markdown.parse(
 # | 2026-10-09 | V-C12 measured from MCS 0, the origin of 01b Fig. 6E, instead of MCS 100. The frozen definition was amended and the band kept. The record's stored snapshots were re-read, with no new runs (`vc12_mcs0.tsv` in `data/01/full-2026-10-08/`). The ratio is 2.017 and passes (it was 1.26 and failed), so 37 of 37 checks pass. The attempts-per-MCS deviation row was added: the paper's 40 000 against our 39 204 | the paper, not the authors' code, is the target |
 # | 2026-10-09 | The 01b digitized targets (Figs. 5, 7–10, 12, 13): a §3 section drawing the paper's digitized curves against the record `data/01/full-01b-*` once it lands (provisional until then), the inferred set-ups I1–I7 as provisional deviation rows, and every 01b check in the Details. No 2006/2008 target, tolerance, seed or verdict changed | the 01b targets, pre-registered |
 # | 2026-10-13 | V-C4's CI target at J(c,c) = 40 is 0.4 (was 0.3) and V-C5's CI target at χ(c,M) = 500 is 0.4 (was 0.35), both ± 0.1. The record's values (0.378 and 0.399) pass as before, re-derived with no new runs. The attempts-per-MCS row now credits N = 200² to the paper's rule (N = the number of lattice sites) on the lattice of its parameter files, not to the paper's text | paper audit: 01b Figs. 7 and 8 at 400 dpi read ≈ 0.40 at both points (digitized 0.401 and 0.396) |
+# | 2026-12-25 | Layout and prose only: the biology, the videos, a quickstart and the model come first; the figures name mechanisms instead of check ids; the deviations table, every verdict and the provenance are in this audit. No target, tolerance, seed, run length, record or verdict changed | one showcase layout for every paper-model page |
 #
 # ```@raw html
 # </details>
