@@ -289,8 +289,7 @@ The review also agreed with the rewritten rows for `Surface`, `Contact`,
 ## Findings of this audit
 
 These points were found after PR #358, when the lines were opened again for this file and in the
-review of PR #363. Points 1 to 4 have two readers, except where a point says otherwise, and the
-page states them. Point 5 is open.
+review of PR #363. Points 1 to 4 have two readers, and the page states them. Point 5 is open.
 
 1. **Morpheus copy attempts.** Neither stepper has the law of `SequentialCPM`, so the grade is
    Closest.
@@ -311,9 +310,9 @@ page states them. Point 5 is open.
      7.7 % of the source draws. The review of PR #363 found this, and the author of this file
      confirmed it from the source.
    - `random` draws again if the target is not writable (`MO/core/edge_tracker.h:103`). It makes
-     one attempt per site of the full lattice, also with a `Domain`
-     (`MO/core/edge_tracker.h:86-89`; `MO/core/lattice_data_layer.h:103`). One reader only for
-     the count with a `Domain`.
+     one attempt per site of the full lattice, also outside a `Domain`
+     (`MO/core/edge_tracker.h:86-89`; `MO/core/lattice_data_layer.h:103`). Morpheus enlarges
+     the lattice to fit the domain (`MO/core/lattice_plugin.cpp:127-134`).
 2. **Morpheus `scaling="compat-cc3d"`.** The code also accepts the name `classic`
    (`MO/core/cpm.cpp:322`), which the schema does not list (`MO/core/cpm_sampler.xsd:25-32`).
    The surface uses the order 1 neighborhood, and the contacts use the `ShapeSurface` one
@@ -331,8 +330,7 @@ page states them. Point 5 is open.
    from its own `<NeighborOrder>`, if the tracker is not loaded yet
    (`CC/plugins/Surface/SurfacePlugin.cpp:23-33`). CC3D initializes the plugins in the order of
    the model file and skips one that is loaded (`CC/Simulator.cpp:670-678`). So a
-   `SurfaceTracker` element after `Surface` has no effect at the start. One reader only for this
-   last step.
+   `SurfaceTracker` element after `Surface` has no effect at the start.
 5. **`src/codegen.jl:1725`.** The comment credits Morpheus with the rule that the medium never
    contributes to the temperature. Morpheus has one global temperature
    (`MO/core/cpm_sampler.cpp:97-99`).
