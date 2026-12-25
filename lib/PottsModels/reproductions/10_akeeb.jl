@@ -292,14 +292,16 @@ let rows = [ #hide
             "no-invasion point our invasive area is $(area(none["ours"])) px², and " * #hide
             "the authors' is $(area(none["paper"])) px². No cell detaches there, so the " * #hide
             "invasive and infiltrative areas are the same quantity and both fail. " * #hide
-            "We read this as sampling in the reference value; the " * #hide
-            "[audit](@ref audit-akeeb) gives the comparison with more runs. " * #hide
+            "We read this as sampling in the reference value. " * #hide
             "$(cnt("PARKED")) targets are not tested, the paper's cluster sizes " * #hide
             "and its leader speed, because the paper does not define how they were " * #hide
             "measured." #hide
     ) #hide
 end #hide
 
+# The [audit](@ref audit-akeeb) compares our area with a larger sample: 110 of the authors'
+# runs at the same adhesion and chemotaxis, pooled over all 11 values of PP.
+#
 # ## Explore and measure
 #
 # `akeeb_observables` measures a state as the authors' analysis code does:
@@ -358,7 +360,7 @@ nothing #hide
 # the released code. The columns are our value, the paper's value (with the
 # released code's where it differs), the suspected cause and the status of the question
 # to the authors: "not an author question", "not asked" (the question is on our open
-# question list, spec 10 §7 and model-specs README §5; Details), "asked on ⟨date⟩" or
+# question list, spec 10 §7 and model-specs README §5), "asked on ⟨date⟩" or
 # "answered → ⟨D-entry⟩". Source keys: S = the authors' Python steppables, X = their CC3D
 # XML (spec 10 §1).
 

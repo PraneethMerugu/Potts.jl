@@ -16,8 +16,9 @@
 #
 # ## A foam under shear at paper scale
 #
-# Bulk shear on 256 × 256 sites, the paper's lattice, for 3000 MCS. The top moves right and
-# the bottom left. Each bubble keeps one color.
+# Bulk shear on 256 × 256 sites, the paper's lattice. The top moves right and the bottom
+# left. Each bubble keeps one color. Both videos are short runs of 3000 MCS that this page
+# makes when it is built. They are not videos of the full run that the checks use.
 #
 # ```@raw html
 # <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -391,7 +392,8 @@ end #hide
 let what = [ #hide
         "V1" => "The relaxed ordered foam is a honeycomb", #hide
         "PREP" => "Coarsening reaches every disorder level of the paper", #hide
-        "V3c" => "Strong oscillating shear drives T1 events", #hide
+        "V3c" => "Strong oscillating shear drives T1 events (the same run gives " * #hide
+            "12.8 per cycle, against about one in the paper, and so fails V4)", #hide
         "V3b" => "Moderate oscillating shear opens a butterfly energy loop", #hide
         "V6a" => "Stored energy rises with temperature", #hide
         "V20" => "Energy drops are smaller under bulk than boundary shear", #hide

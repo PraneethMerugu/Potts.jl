@@ -314,11 +314,12 @@ let rec_cluster = mean( #hide
             "90 % that we ask for. The last mergers are slow and random.\n" * #hide
             "- **At T = 80 our cells survive too long.** " * #hide
             "$(round(Int, 100 * vm(vgone, 80.0, 500))) % are gone after 500 paper " * #hide
-            "MCS. In the paper all of them disappear by about 100.\n\n" * #hide
-            "The [audit](@ref audit-graner-glazier) gives the suspected causes." #hide
+            "MCS. In the paper all of them disappear by about 100." #hide
     ) #hide
 end #hide
 
+# The [audit](@ref audit-graner-glazier) gives the suspected causes.
+#
 # ## Explore and measure
 #
 # Other regimes of the paper are changes of the contact energies and the temperature. Swap
@@ -526,7 +527,7 @@ nothing #hide
 # One row per failed, parked or provisional target and per difference from the papers.
 # The columns are our value, the paper's value, the suspected cause and the status
 # of the question to the authors: "not an author question", "not asked" (the question is on
-# our open question list, model-specs README §5, and Open questions under Details), "asked
+# our open question list, model-specs README §5, and Open questions in this audit), "asked
 # on ⟨date⟩" or "answered → ⟨D-entry⟩". There is no released code for either paper. Our
 # values for the late-coarsening row are read from the committed full-run records: the
 # second full run (`data/09/full-2026-10-05/`) and the late-coarsening pass
@@ -1544,7 +1545,7 @@ else
     )
 end
 
-## V-PRE7: temperature regimes, read from the committed full-size record (Details,
+## V-PRE7: temperature regimes, read from the committed full-size record (the audit,
 ## "Temperature regimes"), so these rows carry their verdict in both builds
 v7class = "FULL (record)"
 function addrecord!(target, paper, ours, tol, ok)

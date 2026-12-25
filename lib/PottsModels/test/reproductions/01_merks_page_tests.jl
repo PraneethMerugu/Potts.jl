@@ -101,7 +101,9 @@
 #     deviations section lies inside it. Every `01_merks_full` video URL is in the second
 #     band (paper scale); no figure title before the audit is a check id (V-C3, V-E5, …);
 #     the page has no contact wording ("Contact:", "contact us", "e-mail"). The other
-#     reproduction pages with this layout (`SHOWCASE`) pass `layout_problems` too.
+#     reproduction pages with this layout (`SHOWCASE`) pass `layout_problems` too. "Does it
+#     match?" links to the page's audit in a prose line, and no code line has an `@ref` link
+#     (Documenter leaves those dead, without a warning).
 # (l) Literate (#354). In every reproduction script, each code chunk between Literate's
 #     markdown lines parses: an indented `# ` comment would split an expression.
 #
@@ -132,8 +134,9 @@
 # value; V-C12 fails when read on the old MCS-100 axis; an edited `displacement_sites_100`
 # is caught; the reproduction's observables are checked on a hand-built square (C = 100/81).
 # `layout_problems` rejects a page with its deviations section moved out of the audit, one
-# with an unclosed audit and one with two bands swapped; the Literate check rejects an
-# indented `# ` comment inside a block.
+# with an unclosed audit, one with two bands swapped and one with the audit link of "Does it
+# match?" moved into a code line; the Literate check rejects an indented `# ` comment inside
+# a block.
 
 @testsetup module MerksPageSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -663,6 +666,18 @@ function layout_problems(lines)
     dev = findall(l -> occursin(r"^# ### .*[Dd]eviations$", l), lines)
     length(dev) == 1 && o < only(dev) < c ||
         push!(probs, "the deviations section is not in the audit, once")
+    # Documenter resolves `@ref` in prose only: in the output of a code block it stays a
+    # literal, dead `href="@ref …"`, with no warning
+    any(l -> !startswith(l, "#") && occursin("](@ref", l), lines) &&
+        push!(probs, "an @ref link in a code line")
+    id = match(r"\(@id (audit-[a-z-]+)\)", lines[only(at[end])])[1]
+    d = findall(==("# ### Does it match?"), lines)
+    explore = only(at[end - 1])
+    length(d) == 1 && only(d) < explore &&
+        any(
+        l -> startswith(l, "# ") && occursin("[audit](@ref $id)", l),
+        lines[only(d):explore]
+    ) || push!(probs, "no prose link to the audit under \"Does it match?\"")
     return probs
 end
 const REPRODUCTIONS = dirname(PAGE)
@@ -1395,6 +1410,15 @@ end
             swapped[H_PAPER], swapped[H_RUN] = swapped[H_RUN], swapped[H_PAPER]
             @test "bands out of order, or another `# ##` heading" in
                 layout_problems(swapped)
+            # the audit link under "Does it match?" moved from prose into a code line
+            linked = copy(LINES)
+            d = findfirst(==("# ### Does it match?"), LINES)
+            k = findnext(l -> occursin("[audit](@ref audit-merks)", l), LINES, d)
+            linked[k] = "    \"[audit](@ref audit-merks)\" #hide"
+            @test layout_problems(linked) == [
+                "an @ref link in a code line",
+                "no prose link to the audit under \"Does it match?\"",
+            ]
         end
     end
 end

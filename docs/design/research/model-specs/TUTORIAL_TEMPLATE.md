@@ -69,7 +69,10 @@ These are the page's only `# ##` headings, in this order. Use `# ###` for subsec
 - Put loading and plotting code in a `<details>` element of its own, or hide it with
   `#hide`.
 - End with `# ### Does it match?`: the number of checks that pass and fail, computed from the
-  record, and a plain sentence for each deviation that matters (D-154). Link to the audit.
+  record, and a plain sentence for each deviation that matters (D-154). Link to the audit
+  in a `# ` prose line: Documenter does not resolve an `@ref` inside `Markdown.parse`
+  output, and the link is dead without a warning.
+- A check that passes only after its definition was amended says so here, with both values.
 
 ### Band 6: explore and measure
 
@@ -132,6 +135,7 @@ has four columns after the row label:
   list, README §5)" with the item number; "asked on ⟨date⟩"; "answered → ⟨D-entry⟩". Pages
   are public: they cite README §5 and the audit's open questions, never the internal PI sheet
   (Dr Jiang sends the letters, D-155).
+- Failed targets come first. The main text of the paper names only the rows that matter.
 - Performance-over-exactness choices (D-029) are rows too, for example Float vs integer ΔH or
   checkerboard vs sequential. Each one names the statistical test that shows it is harmless.
 - Paper-internal inconsistencies are rows, with the reading we chose.
@@ -141,7 +145,8 @@ has four columns after the row label:
 - **Pre-registered tolerances.** Copy the target table from the spec's validation section:
   target | source (figure, table, CSV) | type | acceptance.
   - Commit it **before** the first full run. The page prints the commit of the table.
-  - A tolerance may change later only with a changelog row that gives the reason.
+  - A tolerance may be changed later only as a new row that gives the reason. The original
+    row stays.
 - **Ensemble.** State n (at least the paper's replicate count), the seeds, the solver and the
   backend. Use `solve(EnsembleProblem(prob; prob_func), alg, EnsembleThreads(); trajectories = n)`.
 - **Pass/fail table:** target | paper value | our mean ± SD (n) | tolerance | PASS/FAIL. FAIL

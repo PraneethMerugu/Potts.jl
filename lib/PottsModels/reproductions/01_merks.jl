@@ -11,8 +11,9 @@
 # > doi:[10.1016/j.ydbio.2005.10.003](https://doi.org/10.1016/j.ydbio.2005.10.003), shipped
 # > as [`Merks2006`](@ref) · Merks et al. (2008), *PLoS Comput. Biol.* **4**(9), e1000163,
 # > doi:[10.1371/journal.pcbi.1000163](https://doi.org/10.1371/journal.pcbi.1000163), shipped
-# > as [`Merks2008`](@ref) · all 37 pre-registered checks of the full run pass; one curve of
-# > the 2008 paper's Fig. 7 differs ([audit](@ref audit-merks))
+# > as [`Merks2008`](@ref) · all 37 pre-registered checks of the full run pass, one of them
+# > only after its definition was amended; one curve of the 2008 paper's Fig. 7 differs
+# > ([audit](@ref audit-merks))
 #
 # ## A network and a sprout at paper scale
 #
@@ -180,7 +181,10 @@ nothing #hide
 #
 # Gray is the paper's value with the tolerance that was fixed before the runs. Color is our
 # full run at the papers' lattice sizes, mean ± SD of 10 replicates per point (100 for the
-# curves over time). This page reads the committed results and does not rerun them.
+# curves over time). This page reads the committed results and does not rerun them. One
+# panel differs: in "How far cells migrate" the gray bands are ±1.5 µm around the paper's
+# values, as a visual reference. The check there (V-C12) is the ratio of the two
+# displacements, which must lie in [1.5, 2.5].
 #
 # ```@raw html
 # <details><summary>Code: load the full-run record and draw the figures</summary>
@@ -485,11 +489,15 @@ let passed(vs) = count(v -> v["result"] == "PASS", vs) #hide
             "$(m - passed(b01_rows)) that fail are one difference: without contact " * #hide
             "inhibition, our clusters in the adhesion sweep (Fig. 7) are more compact " * #hide
             "than the paper's, about 0.92 against 0.83. The paper's own Figs. 8 and 9 " * #hide
-            "give 0.92 for the same parameters. This difference is under review " * #hide
-            "([audit](@ref audit-merks))." #hide
+            "give 0.92 for the same parameters. This difference is under review." #hide
     ) #hide
 end #hide
 
+# One of the passes came after a change of definition. V-C12, the displacement ratio, was
+# first read from MCS 100 and failed: 1.26, against a band of [1.5, 2.5]. Read from MCS 0,
+# the origin of the paper's Fig. 6E, it is 2.02 and passes. The band did not change. The
+# [audit](@ref audit-merks) gives both readings and the detail of the open difference.
+#
 # Two choices matter if you compare your own runs. The 2006 text gives a target length of
 # about 100 µm (`L = 50`, our default), and the released parameter files use `L = 60`. Our
 # 2008 runs make 39 204 copy attempts per MCS, 2 % fewer than the paper's 40 000.
@@ -638,8 +646,8 @@ Markdown.parse("Largest difference after one MCS: **$(round(100 * split_rel; dig
 # - the paper's value, with the released files' value where it differs;
 # - the suspected cause;
 # - the status of the question to the authors: "not an author question", "not asked" (the
-#   question is on our open question list, model-specs README §5 and the Details below),
-#   "asked on ⟨date⟩" or "answered → ⟨D-entry⟩".
+#   question is on our open question list, model-specs README §5 and the open questions
+#   below), "asked on ⟨date⟩" or "answered → ⟨D-entry⟩".
 #
 # Provisional defaults ship labeled.
 
