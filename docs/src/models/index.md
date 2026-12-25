@@ -1,16 +1,16 @@
 # [Model gallery](@id models)
 
-Seven published models, ready to run. Each page shows what the model is about, runs it in a
-few lines, gives the complete `@potts_model` next to the paper's equations, and says how the
-results compare with the paper.
+Seven models from the literature, ready to run. Each page shows what the model is about, runs
+it in a few lines, gives the complete `@potts_model` next to the equations, and says if and
+how the results were compared with the paper.
 
 ```@raw html
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:1.5rem;">
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:1.5rem;margin-bottom:1.5rem;">
 ```
 
 ```@raw html
 <div>
-<video src="../assets/paper_runs/graner_glazier.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="../assets/paper_runs/graner_glazier.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Cell sorting](@ref model-graner-glazier)** (Graner & Glazier 1992)
 
@@ -27,7 +27,7 @@ Checked against the paper: partly, two results differ. [Script](scripts/graner_g
 
 ```@raw html
 <div>
-<video src="../assets/paper_runs/merks_vasculogenesis.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="../assets/paper_runs/merks_vasculogenesis.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Blood vessel networks](@ref model-merks)** (Merks et al. 2006, 2008)
 
@@ -44,7 +44,7 @@ Checked against the paper: yes, with open points. [Script](scripts/merks.jl)
 
 ```@raw html
 <div>
-<video src="../assets/paper_runs/akeeb_invasion.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="../assets/paper_runs/akeeb_invasion.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Tumor invasion](@ref model-akeeb)** (Akeeb, Marcus & Jiang 2026)
 
@@ -61,7 +61,7 @@ Checked against the paper: yes, with one deviation. [Script](scripts/akeeb.jl)
 
 ```@raw html
 <div>
-<video src="../assets/paper_runs/wortel_act.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="../assets/paper_runs/wortel_act.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Cell crawling](@ref model-wortel-act)** (Niculescu et al. 2015; Wortel et al. 2021)
 
@@ -78,7 +78,7 @@ Checked against the paper: no comparison on the page. [Script](scripts/wortel_ac
 
 ```@raw html
 <div>
-<video src="../assets/paper_runs/openvt_monolayer.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="../assets/paper_runs/openvt_monolayer.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Growing monolayer](@ref model-openvt)** (OpenVT benchmark)
 
@@ -95,7 +95,7 @@ Checked against the paper: no comparison on the page. [Script](scripts/openvt.jl
 
 ```@raw html
 <div>
-<video controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"><source src="foam/boundary_shear.mp4" type="video/mp4"><source src="../published/04_foam_boundary_ordered.mp4" type="video/mp4"></video>
+<video controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"><source src="foam/boundary_shear.mp4#t=5" type="video/mp4"><source src="../published/04_foam_boundary_ordered.mp4#t=5" type="video/mp4"></video>
 ```
 **[Foam under shear](@ref model-foam)** (Jiang et al. 1999)
 
@@ -112,7 +112,7 @@ Checked against the paper: provisional, most checks fail. [Script](scripts/foam.
 
 ```@raw html
 <div>
-<video src="fortuna/crawling.mp4" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
+<video src="fortuna/crawling.mp4#t=5" controls loop muted playsinline preload="metadata" style="width:100%;height:210px;object-fit:contain;"></video>
 ```
 **[Crawling cell in 3D](@ref model-fortuna)** (Fortuna et al. 2020)
 
