@@ -7858,5 +7858,6 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
 - **Auto-merge stays.** `pr-auto-merge.yml` still needs `ready-to-merge`, an approving review on the head and the required checks. Only `needs-human`, `manual-merge` and `blocked` stop it. The stage labels of the Hub (`needs-gate`, `needs-gpu-gate`, `needs-review`, `bench:ab`, `bench:ab-rocm`) no longer do.
 - **Hosted schedules.** `compat-1.12.yml` and `check-bounds-weekly.yml` run in shards on `ubuntu-latest`. The 1.12 lane starts from the shared lock of D-272 instead of its own Manifest on the PC.
 - **Nightly A/B.** `nightly-bench.yml` runs the batch of D-390 on `rocm-pc` with `tools/pc/nightly-bench.sh`. The cases, the backends' rule and the exit codes of D-390 do not change. The A/B runs inside the CI job, not in the pueue `ab` lane, because `ab.jl` waits for every CI job but its own ancestor. The job pauses the lanes meanwhile.
+  - Only GitHub's `schedule` (04:30 UTC) and `workflow_dispatch` start it (maintainer, 2026-12-24: "whatever is more idiomatic with julia CI"). GitHub starts scheduled runs hours late, so the start time varies.
   - A range that changes no package source, benchmark or `Project.toml` advances the last benchmarked commit without an A/B.
   - An unresolved range has one open issue. A later night with a new head comments on it.
