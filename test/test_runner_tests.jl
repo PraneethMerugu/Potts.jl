@@ -465,7 +465,10 @@ end
             @test check(t, g, r"lockless") === nothing          # with a pattern it runs
         end
         @test check(root, "PottsDynamics_core", nothing) === nothing    # not a heavy group
-        @test check(root, "Gate", nothing) === nothing
+        for name in (nothing, r"GPU")                           # the gate never runs
+            msg = argument_error(() -> check(root, "Gate", name))
+            @test occursin("GROUP=Gate", msg) && occursin("tools/kaimon.md", msg)
+        end
         # the entry point of runtests.jl refuses before anything runs
         withenv("GROUP" => "GPU", "POTTS_TEST_NAME" => nothing) do
             run() = PottsTestRunner.run_tests(TESTDIRS["PottsDynamics"], String[])
@@ -477,6 +480,7 @@ end
         for (t, g) in heavy
             @test check(t, g, nothing) === nothing              # outside Kaimon it runs
         end
+        @test check(root, "Gate", nothing) === nothing
     end
     load(toml) = argument_error(() -> PottsTestRunner.load_groups(table_dir(toml)))
     @test occursin("kaimon", load("all = [\"a\"]\n[a]\nkaimon = \"always\"\n"))
@@ -649,7 +653,8 @@ end
     t0 = time()
     ts = withenv(env...) do
         @testset Collect "probe" begin
-            PottsTestRunner.run_tests(dir, ["L.*"])
+            # not the entry point of runtests.jl, which refuses the gate under Kaimon
+            PottsTestRunner.run_tests(dir; group = "Gate", name = r"L.*")
         end
     end
     @test time() - t0 < 25                    # the slow lane was stopped at its timeout

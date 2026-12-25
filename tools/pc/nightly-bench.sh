@@ -33,8 +33,8 @@ WORK=$CIDIR/nightly-ab
 IDLE_WAIT=${NIGHTLY_IDLE_WAIT:-3600}
 AB_TIMEOUT=${NIGHTLY_AB_TIMEOUT:-9000}
 mkdir -p "$CIDIR" "$OUT" "$(dirname "$LOCK")"
-# The runner is a system service without a user session: the systemd-run --user of ab.jl's
-# memory cap needs this to find the user's service manager.
+# The runner is a system service without a user session: the systemd-run --user of the
+# memory caps needs this to find the user's service manager.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 note() { echo "$*" | tee -a "$OUT/summary.md"; }
@@ -49,16 +49,37 @@ finish() { # result failed
 
 advance() { echo "$head" > "$LAST.tmp" && mv "$LAST.tmp" "$LAST" && note "Last benchmarked \`main\`: $head"; }
 
-checkout() { # name sha: a detached worktree with the lock of the last green CI run
-    local dir=$WORK/$1
+checkout() { # name sha [manifest]: a detached worktree, with new dependencies or these
+    local dir=$WORK/$1 code='using Pkg; Pkg.instantiate()'
     git worktree add --quiet --force --detach "$dir" "$2" || return 1
-    [ -f "$CIDIR/Manifest.toml" ] && cp "$CIDIR/Manifest.toml" "$dir/Manifest.toml"
-    (
-        cd "$dir" || exit 1
-        [ -f .github/ci/lock_rename.sh ] && bash .github/ci/lock_rename.sh Manifest.toml
-        taskset -c 0-11,16-27 timeout -s KILL 1800 julia --startup-file=no --project=. \
-            -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'
-    ) > "$OUT/instantiate-$1.log" 2>&1
+    if [ -n "${3:-}" ]; then
+        cp "$3" "$dir/Manifest.toml" || return 1
+        code='using Pkg; Pkg.resolve(); Pkg.instantiate()'
+    fi
+    (cd "$dir" && taskset -c 0-11,16-27 timeout -s KILL 1800 \
+        julia --startup-file=no --project=. -e "$code") > "$OUT/instantiate-$1.log" 2>&1
+}
+
+version_changes() { # base and head Manifest: the packages whose version differs
+    julia --startup-file=no -e '
+        using TOML
+        versions(f) = Dict((name, e["uuid"]) => get(e, "version", "stdlib")
+            for (name, es) in TOML.parsefile(f)["deps"] for e in es)
+        base, head = versions.(ARGS)
+        for k in sort!(collect(union(keys(base), keys(head))))
+            a, b = get(base, k, "-"), get(head, k, "-")
+            a == b || println(k[1], ": ", a, " => ", b)
+        end' "$1" "$2"
+}
+
+capped() { # a command under a 40G scope, or without the cap when no user scope can start
+    # not julia-scoped.sh: it would wait for the ab.lock that this job holds
+    if systemd-run --user --scope -q true 2> /dev/null; then
+        systemd-run --user --scope -q -p MemoryMax=40G -p MemorySwapMax=0 "$@"
+    else
+        echo "no user scope here: running without the memory cap" >&2
+        "$@"
+    fi
 }
 
 remove_checkouts() {
@@ -83,7 +104,7 @@ ab() { # backend: prints pass|regression|unreadable|disturbed|error
 }
 
 run() {
-    local changed backends results="" b r failed=false result
+    local changed backends drift results="" b r failed=false result
     head=$(git rev-parse HEAD) || exit 1
     base=$(cat "$LAST" 2> /dev/null) || base=$(git rev-parse HEAD~1)
     note "### Nightly A/B: \`${base:0:9}..${head:0:9}\`"
@@ -113,16 +134,31 @@ run() {
 
     trap remove_checkouts EXIT
     trap 'exit 143' TERM INT HUP
-    exec 9>> "$LOCK"
+    if ! exec 9>> "$LOCK"; then
+        note "Cannot open $LOCK."
+        finish error true
+    fi
     if ! flock -w "$IDLE_WAIT" 9; then
         note "Scoped Julia runs or another A/B did not end within $((IDLE_WAIT / 60)) min."
         finish busy false
     fi
 
     remove_checkouts
-    if ! checkout base "$base" || ! checkout head "$head"; then
+    # both sides time the same dependencies: head resolves them, base takes its Manifest
+    if ! checkout head "$head" || ! checkout base "$base" "$WORK/head/Manifest.toml" ||
+        ! drift=$(version_changes "$WORK/base/Manifest.toml" "$WORK/head/Manifest.toml"); then
         note "The checkouts could not be prepared (instantiate-*.log)."
         finish error true
+    fi
+    if [ -n "$drift" ]; then
+        note "Package versions that differ (base => head):"
+        note '```text'
+        note "$drift"
+        note '```'
+        if ! grep -qE '(^|/)Project\.toml$' <<< "$changed"; then
+            note "No Project.toml changed, so both sides must have the same versions."
+            finish error true
+        fi
     fi
     for b in $backends; do
         r=$(ab "$b")
@@ -130,7 +166,7 @@ run() {
         results="$results $r"
         [ "$r" = error ] && failed=true
     done
-    if (cd "$WORK/head" && timeout -s KILL 1800 julia -t auto \
+    if (cd "$WORK/head" && capped timeout -s KILL 1800 julia -t auto \
         --project=benchmark benchmark/graner.jl cpu 200 1) > "$OUT/graner.log" 2>&1; then
         note "- graner.jl: \`$(tail -1 "$OUT/graner.log")\`"
     else

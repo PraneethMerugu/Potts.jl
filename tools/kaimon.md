@@ -16,8 +16,14 @@ The one rule for test runs on the PC. `AGENTS.md` and `CLAUDE.md` point here. `t
   ```
 
   The wait for an A/B counts against the limit. From an agent, use Bash with `run_in_background: true` and a `timeout` longer than the limit (at most 7200000 ms).
-- **Heavy suites** (`All`, `GPU` and `PottsModels` at the root; `All` and `core` of `lib/PottsModels`) run under Kaimon only with a pattern. A whole heavy suite is a direct run, for example `GROUP=GPU POTTS_GPU=rocm` with `HSA_OVERRIDE_GFX_VERSION` unset.
-- **Do not run `GROUP=Gate` here**, also not as the Kaimon profile `Gate`. Its lanes run in parallel and would share one 40G scope. CI uses it for the ROCm group (`ci.yml`).
+- **Heavy suites** (`All`, `GPU` and `PottsModels` at the root; `All` and `core` of `lib/PottsModels`) run under Kaimon only with a pattern. A whole heavy suite is a direct run. For ROCm, set the device environment as CI does (`~/.bashrc` sets `HSA_OVERRIDE_GFX_VERSION`, which must be unset):
+
+  ```bash
+  env -u HSA_OVERRIDE_GFX_VERSION GPU_MAX_HW_QUEUES=8 GROUP=GPU POTTS_GPU=rocm \
+      timeout -s KILL 7200 ~/potts-queue/julia-scoped.sh --project=test test/runtests.jl
+  ```
+
+- **Do not run `GROUP=Gate` here**, and the runner refuses the Kaimon profile `Gate`. Its lanes run in parallel and would share one 40G scope. CI uses it for the ROCm group (`ci.yml`).
 - **Before a PR**, run targeted patterns only. The GitHub-hosted check "CPU tests" (`pr-tests.yml`) runs the CPU suites that the change affects. No workflow runs ROCm on a PR: when device or kernel code changes, run the targeted ROCm profiles of the touched packages here before the merge. After the merge, `ci-cpu.yml` runs every CPU suite and `ci.yml` the ROCm `GPU` group.
 - **Timing:** an A/B by hand is `~/potts-queue/ab.sh <base-dir> <cand-dir> <cases> <cpu|rocm>`; the nightly one is `nightly-bench.yml`. While an A/B runs (`flock -ns ~/potts-queue/ab.lock true` fails), do not run `ex` and do not push to `main`. Never report a time from a warm session.
 - Never use `kill`, `pkill`, `pgrep -f` or `pkill -f`.

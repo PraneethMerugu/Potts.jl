@@ -106,7 +106,8 @@ from the generator's output.
 
 A heavy suite (a group marked `kaimon = "pattern"`, or `All` when the setting is) runs under
 Kaimon (`KAIMON_TEST_RUN_ID` set) only with a pattern. Without one the runner throws:
-the whole suite is a direct Julia run (`tools/kaimon.md`). The heavy suites are
+the whole suite is a direct Julia run (`tools/kaimon.md`). `GROUP=Gate` throws under Kaimon,
+with or without a pattern. The heavy suites are
 `All`, `GPU`, `GPU_corepde`, `GPU_potts` and `PottsModels` at the root, and `All` and
 `core` of `lib/PottsModels`.
 

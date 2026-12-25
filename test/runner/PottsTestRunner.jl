@@ -341,7 +341,7 @@ end
 
 The entry point of `runtests.jl`: `args` is at most one item-name pattern (see
 [`name_pattern`](@ref)); `GROUP` and the other selections come from the environment. Under
-Kaimon, a group marked `kaimon = "pattern"` needs a pattern (see
+Kaimon, a group marked `kaimon = "pattern"` needs a pattern and `Gate` does not run (see
 [`check_kaimon_rule`](@ref)).
 """
 function run_tests(testdir::AbstractString, args::AbstractVector{<:AbstractString})
@@ -356,11 +356,19 @@ end
 
 Under Kaimon (`KAIMON_TEST_RUN_ID` set), a group that `test_groups.toml` marks
 `kaimon = "pattern"` (a heavy suite: the setting marks `All`) runs only with an item-name
-pattern. Without one this throws an `ArgumentError`: a whole heavy suite runs outside
+pattern, and `Gate` does not run: its parallel lanes would share the one memory scope of a
+Kaimon run. Otherwise this throws an `ArgumentError`: a whole heavy suite runs outside
 Kaimon.
 """
 function check_kaimon_rule(t::GroupTable, group::AbstractString, name)
     isempty(envstr("KAIMON_TEST_RUN_ID")) && return nothing
+    group == "Gate" && throw(
+        ArgumentError(
+            "GROUP=Gate does not run under Kaimon: its parallel lanes would share one \
+            memory scope. Run one group with a pattern, or a whole suite with Julia \
+            directly (tools/kaimon.md)"
+        )
+    )
     name === nothing || return nothing
     mark = if group == "All"
         get(t.settings, "kaimon", nothing)
