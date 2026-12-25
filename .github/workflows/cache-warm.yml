@@ -1,17 +1,18 @@
-# Builds and saves the shared Julia depot of the GitHub-hosted jobs, and seeds the lock
-# (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.4, §2.5). Only this workflow saves
-# a depot, and only on `main`, so every PR restores the same one
-# (.github/actions/julia-depot). PR jobs restore and never save.
+# Builds and saves the Julia depot that the GitHub-hosted jobs restore
+# (.github/actions/julia-depot, D-414). Only this workflow saves a depot, and a pull request
+# can restore only an entry of `main`, so every PR starts from the same one.
 #
-# Runs on pushes to `main` that change a Project, package code (stale compile caches) or
-# this machinery, twice a week (GitHub evicts a cache entry that nobody reads for 7 days),
-# and on dispatch. A dispatch with `seed_lock_from_pc` first saves rocm-pc's last green
-# Manifest (~/potts-ci/Manifest.toml, D-272) as the lock. Without a lock the depot job
-# resolves afresh. This workflow saves no lock (D-272: only a green run does): ci.yml saves
-# `potts-lock-ci-<sha>-<run>` when its GPU group and the CI (CPU) run of the commit passed with
-# the same Manifest (plan §2.5).
-# tools/pc/ci-busy.sh counts a run of this workflow only while its rocm-pc job (seed-lock)
-# runs.
+# Runs on pushes to `main` that change a Project or package code (stale compile caches) or
+# this machinery, twice a week (new dependency releases, and GitHub evicts an entry that
+# nobody reads for 7 days), and on dispatch. A push updates the last depot. The other runs
+# build a new one (about 80–115 min), so the files of old dependency and Julia versions do not
+# pile up: on `main`, julia-actions/cache removes nothing from a depot.
+#
+# This workflow always resolves the newest dependency versions. The depot keeps the Manifest,
+# and the jobs that restore it start from those versions.
+#
+# Nothing deletes the older entries: over 10 GB, GitHub evicts the entry that was read least
+# recently, and jobs read only the newest.
 name: Cache warm
 
 on:
@@ -23,7 +24,6 @@ on:
       - 'test/Project.toml'
       - 'lib/*/test/Project.toml'
       - 'docs/Project.toml'
-      - '.github/ci/runic/**'
       - 'src/**'
       - 'ext/**'
       - 'lib/*/src/**'
@@ -34,75 +34,61 @@ on:
   schedule:
     - cron: '23 4 * * 1,4'
   workflow_dispatch:
-    inputs:
-      update_deps:
-        description: Resolve the dependencies afresh, not from the lock
-        type: boolean
-        default: false
-      seed_lock_from_pc:
-        description: First save rocm-pc's ~/potts-ci/Manifest.toml as the lock
-        type: boolean
-        default: false
 
 concurrency:
-  group: cache-warm
+  group: cache-warm-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  actions: write # gh cache delete
 
 env:
   JULIA_PKG_PRECOMPILE_AUTO: "0"
 
 jobs:
-  seed-lock:
-    name: Seed the lock from rocm-pc
-    if: github.event_name == 'workflow_dispatch' && inputs.seed_lock_from_pc
-    runs-on: [self-hosted, Linux, X64, rocm]
-    timeout-minutes: 10
-    steps:
-      - name: Copy the last green Manifest of ci.yml
-        run: mkdir -p .potts-lock && cp "$HOME/potts-ci/Manifest.toml" .potts-lock/Manifest.toml
-      - uses: actions/cache/save@v6
-        with:
-          path: .potts-lock/Manifest.toml
-          key: potts-lock-bootstrap-${{ github.run_id }}
-
   warm:
     name: Build and save the depot
-    needs: seed-lock
-    if: ${{ !cancelled() && needs.seed-lock.result != 'failure' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
+    env:
+      # The CPU targets of the official Julia binaries (#238). Without them a compile cache
+      # is for the CPU of the runner that built it, and a job on another CPU rebuilds about
+      # 500 packages. Only this job sets them: Julia loads a cache on every CPU that it fits,
+      # and a job that saves nothing compiles faster for its own CPU.
+      JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
     steps:
       - uses: actions/checkout@v7
-      - id: depot
-        uses: ./.github/actions/julia-depot
+      - uses: julia-actions/setup-julia@v3
         with:
-          update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
-      - name: Runner CPU (#238)
-        # A compile cache may be rejected on a CPU other than the one it was built for
-        # (#238): this records each run's CPU, to compare with the packages that precompile
-        # rebuilds.
+          version: '1.13'
+      # Restores the last depot, and saves this one after the last step. The exact
+      # version: .github/actions/julia-depot repeats its path list.
+      - uses: julia-actions/cache@v3.5.0
+        with:
+          cache-name: julia-depot-1.13
+          include-matrix: 'false'
+          save-always: 'false'
+          # off `main` it would delete older entries, which needs `actions: write`
+          delete-old-caches: 'false'
+      - name: Start from an empty depot
+        if: github.event_name != 'push'
+        run: rm -rf ~/.julia/{artifacts,packages,registries,compiled,scratchspaces,logs,cache}
+      - name: Runner CPU and instantiate
         run: |
           lscpu | grep -m1 'Model name' || true
-          julia --startup-file=no -e 'println("Julia CPU target: ", Sys.CPU_NAME)'
-      - name: Drop the compile caches of the workspace packages
-        # A depot keeps up to 10 caches per package; a fresh build keeps one, and the
-        # warm depot always has the head of `main`.
-        if: steps.depot.outputs.depot-matched-key != steps.depot.outputs.depot-key
-        run: rm -rf ~/.julia/compiled/v*/{Potts,CorePotts,LatticeFields,LatticePDE}*
-      - name: Precompile the CPU test environments, docs and Runic
+          julia --startup-file=no -e 'println("Julia CPU: ", Sys.CPU_NAME)'
+          julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate()'
+      - name: Precompile the CPU test environments and docs
         run: |
           julia --startup-file=no .github/ci/precompile.jl test lib/LatticeFields/test \
             lib/LatticePDE/test lib/CorePotts/test lib/PottsModels/test docs
-          julia --startup-file=no --project=.github/ci/runic \
-            -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
       - name: Precompile LatticeFields and CorePotts under --check-bounds=yes
         run: |
           julia --startup-file=no --check-bounds=yes .github/ci/precompile.jl \
             lib/LatticeFields/test lib/CorePotts/test
+      - name: Keep the Manifest in the depot
+        # in `compiled`, because the cache action saves only certain directories
+        run: cp Manifest.toml ~/.julia/compiled/depot-Manifest.toml
       - name: Depot size
         run: |
           {
@@ -111,29 +97,34 @@ jobs:
             du -sh ~/.julia/* ~/.julia
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Save the depot
-        if: steps.depot.outputs.depot-matched-key != steps.depot.outputs.depot-key
+
+  restore:
+    name: Restore the depot on a second runner
+    # the way every other hosted job does, without a JULIA_CPU_TARGET. A depot that fits this
+    # runner's CPU (#238) and its own Manifest rebuilds no package.
+    needs: warm
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - id: depot
         uses: ./.github/actions/julia-depot
-        with:
-          mode: save
-          key: ${{ steps.depot.outputs.depot-key }}
-      - name: Delete the older depots and locks of main
-        # Keeps the 10 GB cache budget for the current depot. Deletes nothing unless the
-        # current depot is listed.
+      - name: The restored depot is the one of this run
         env:
-          GH_TOKEN: ${{ github.token }}
-          KEEP: ${{ steps.depot.outputs.depot-key }}
+          KEY: ${{ steps.depot.outputs.depot-matched-key }}
         run: |
-          set -euo pipefail
-          R="$GITHUB_REPOSITORY"
-          list() { gh cache list -R "$R" --ref refs/heads/main --limit 100 "$@"; }
-          if [ "$(list --key "$KEEP" --json key --jq length)" -lt 1 ]; then
-            echo "::warning::The depot $KEEP is not in the cache list; deleting nothing"
-            exit 0
+          case "$KEY" in
+            *";run_id=$GITHUB_RUN_ID;"*) ;;
+            *)
+              echo "::error::Restored '${KEY:-nothing}', not the depot of run $GITHUB_RUN_ID:" \
+                "compare the path list of .github/actions/julia-depot with julia-actions/cache"
+              exit 1 ;;
+          esac
+      - name: Precompile the test and docs environments
+        run: |
+          set -o pipefail
+          julia --startup-file=no .github/ci/precompile.jl test docs 2>&1 | tee precompile.log
+          if grep -q 'successfully precompiled' precompile.log; then
+            echo "::error::This runner rebuilt packages of the depot (see the log above)"
+            exit 1
           fi
-          list --key potts-depot-v1- --json id,key \
-            --jq ".[] | select(.key != \"$KEEP\") | .id" |
-            while read -r id; do gh cache delete -R "$R" "$id"; echo "deleted depot $id"; done
-          # the three newest locks stay
-          list --key potts-lock- --sort created_at --order desc --json id --jq '.[3:][] | .id' |
-            while read -r id; do gh cache delete -R "$R" "$id"; echo "deleted lock $id"; done

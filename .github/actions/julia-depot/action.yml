@@ -1,154 +1,91 @@
-# The dependency lock and the shared Julia depot of the GitHub-hosted jobs.
+# Set up Julia, restore the Julia depot of `main` and instantiate the workspace, for the
+# GitHub-hosted jobs. cache-warm.yml saves the depot with julia-actions/cache, and in it the
+# Manifest that it was built with (D-414).
 #
-# mode: restore (every job): set up Julia, restore the newest `potts-lock-` Manifest (the
-#   lock), restore the newest depot that `main` saved, then (resolve: true) resolve and
-#   instantiate the workspace from the lock. It saves nothing: only cache-warm.yml, on
-#   `main`, saves (mode: save), so every PR restores the same depot.
-# mode: save (cache-warm.yml only): save the depot under `key`.
+# The jobs restore with actions/cache/restore, because julia-actions/cache cannot turn its
+# save off. A depot is about 1.5 GB and a pull request runs up to 23 jobs, so their saves
+# would push the depot of `main` out of the repository's 10 GB of caches.
 #
-# Keys: `potts-depot-v1-<os>-<julia minor>-<Manifest hash>-<sha>` and
-# `potts-lock-ci-<sha>-<run id>` (ci.yml's `lock` job; the restore matches every
-# `potts-lock-` entry). The lock lives at `.potts-lock/Manifest.toml` in the checkout: actions/cache stores paths relative to the workspace, so a path in the
-# checkout restores to the same place on every runner. The two path lists below must stay
-# identical, or a save and a restore do not match.
+# GitHub finds an entry only when `path` and the key prefix equal those of the save. `path`
+# is the list of julia-actions/cache v3.5.0 (its `cache-paths` output), so cache-warm.yml
+# pins that version. Its `restore` job fails when the two differ.
 name: Julia depot
-description: Restore the dependency lock and the main-branch Julia depot, or save the depot
+description: Set up Julia, restore the Julia depot of main (read-only) and instantiate the workspace
 
 inputs:
-  mode:
-    description: restore or save
-    default: restore
-  resolve:
-    description: Resolve and instantiate the workspace from the lock (restore mode)
-    default: 'true'
-  update-deps:
-    description: Resolve afresh instead of from the lock (restore mode)
-    default: 'false'
   julia-version:
-    description: Julia version for setup-julia (restore mode)
+    description: Julia version for setup-julia, and of the depot
     default: '1.13'
-  key:
-    description: The depot key to save (save mode)
-    default: ''
 
 outputs:
-  depot-key:
-    description: The depot key of this commit and resolved Manifest (to save on main)
-    value: ${{ steps.resolve.outputs.depot-key }}
   depot-matched-key:
-    description: The key of the depot that was restored (empty when none)
+    description: The key of the restored depot (empty when none)
     value: ${{ steps.depot.outputs.cache-matched-key }}
-  lock-matched-key:
-    description: The key of the lock that was restored (empty when none)
-    value: ${{ steps.lock.outputs.cache-matched-key }}
-  lock-changed:
-    description: "'true' when there was no lock or the resolved Manifest differs from it"
-    value: ${{ steps.resolve.outputs.lock-changed }}
 
 runs:
   using: composite
   steps:
-    - if: inputs.mode == 'restore'
-      uses: julia-actions/setup-julia@v2
+    - uses: julia-actions/setup-julia@v3
       with:
         version: ${{ inputs.julia-version }}
-
-    - id: lock
-      if: inputs.mode == 'restore'
-      uses: actions/cache/restore@v6
-      with:
-        path: .potts-lock/Manifest.toml
-        key: potts-lock-${{ github.sha }}
-        restore-keys: potts-lock-
-
-    - id: prefix
-      if: inputs.mode == 'restore'
-      shell: bash
-      run: |
-        set -euo pipefail
-        minor=$(julia --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)')
-        if [ -f .potts-lock/Manifest.toml ]; then
-          lockhash=$(sha256sum .potts-lock/Manifest.toml | cut -c1-16)
-        else
-          lockhash=none
-        fi
-        echo "prefix=potts-depot-v1-${RUNNER_OS}-${minor}-" >> "$GITHUB_OUTPUT"
-        echo "lockhash=$lockhash" >> "$GITHUB_OUTPUT"
-
     - id: depot
-      if: inputs.mode == 'restore'
       uses: actions/cache/restore@v6
       with:
         path: |
-          ~/.julia/artifacts
-          ~/.julia/packages
-          ~/.julia/registries
-          ~/.julia/compiled
-          ~/.julia/scratchspaces
-          ~/.julia/logs
-        key: ${{ steps.prefix.outputs.prefix }}${{ steps.prefix.outputs.lockhash }}-${{ github.sha }}
-        restore-keys: |
-          ${{ steps.prefix.outputs.prefix }}${{ steps.prefix.outputs.lockhash }}-
-          ${{ steps.prefix.outputs.prefix }}
-
-    - id: resolve
-      if: inputs.mode == 'restore'
+          /home/runner/.julia/artifacts
+          /home/runner/.julia/packages
+          /home/runner/.julia/registries
+          /home/runner/.julia/compiled
+          /home/runner/.julia/scratchspaces
+          /home/runner/.julia/logs
+          /home/runner/.julia/cache
+          !/home/runner/.julia/artifacts/*.pid
+          !/home/runner/.julia/artifacts/*.pidfile
+          !/home/runner/.julia/compiled/v*.*/*.pid
+          !/home/runner/.julia/compiled/v*.*/*.pidfile
+          !/home/runner/.julia/compiled/v*.*/*/*.pid
+          !/home/runner/.julia/compiled/v*.*/*/*.pidfile
+          !/home/runner/.julia/packages/*/*.pid
+          !/home/runner/.julia/packages/*/*.pidfile
+          !/home/runner/.julia/registries/*/.pid
+          !/home/runner/.julia/registries/*/.pidfile
+          !/home/runner/.julia/logs/*.pid
+          !/home/runner/.julia/logs/*.pidfile
+          !/home/runner/.julia/cache/v*.*/*/lock.mdb
+        key: julia-depot-${{ inputs.julia-version }};os=${{ runner.os }};run_id=${{ github.run_id }};run_attempt=${{ github.run_attempt }}
+        restore-keys: julia-depot-${{ inputs.julia-version }};os=${{ runner.os }};
+    - name: Runner CPU and instantiate
+      # The job starts from the Manifest that the depot was built with. Without it, each
+      # dependency release after the build makes the job compile the packages that use it.
+      #
+      # `Pkg.resolve` keeps those versions and applies a changed Project file.
+      # `Pkg.instantiate` alone only warns about such a change and keeps the old versions.
+      # When the versions do not fit (a raised compat entry, or a release that the registry of
+      # the depot does not have yet), `Pkg.resolve` throws, and the job resolves afresh.
+      #
+      # Without a Manifest, `Pkg.instantiate` installs or updates the registry and resolves
+      # the Project files.
       shell: bash
       env:
-        RESOLVE: ${{ inputs.resolve }}
-        UPDATE_DEPS: ${{ inputs.update-deps }}
-        PREFIX: ${{ steps.prefix.outputs.prefix }}
-        LOCKHASH: ${{ steps.prefix.outputs.lockhash }}
-        LOCK_KEY: ${{ steps.lock.outputs.cache-matched-key }}
-        DEPOT_KEY: ${{ steps.depot.outputs.cache-matched-key }}
+        MATCHED_KEY: ${{ steps.depot.outputs.cache-matched-key }}
       run: |
-        set -euo pipefail
-        LOCK=.potts-lock/Manifest.toml
-        echo "Depot restored from: ${DEPOT_KEY:-nothing (cold start)}"
-        if [ "$RESOLVE" != "true" ]; then
-          echo "depot-key=${PREFIX}${LOCKHASH}-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-          echo "lock-changed=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        # Dependencies start from the lock (D-272): `Pkg.resolve` changes only what the
-        # Projects require, so a new release of a dependency cannot break a job by itself.
-        if [ "$UPDATE_DEPS" != "true" ] && [ -f "$LOCK" ]; then
-          cp "$LOCK" Manifest.toml
-          bash .github/ci/lock_rename.sh Manifest.toml
-          echo "Dependencies start from the lock $LOCK_KEY"
-        elif [ "$UPDATE_DEPS" = "true" ]; then
-          echo "::notice::update_deps: resolving the dependencies afresh"
-        else
-          echo "::notice::No potts-lock- cache entry: resolving the dependencies afresh." \
-            "Seed one with a cache-warm.yml dispatch (seed_lock_from_pc)."
-        fi
+        lscpu | grep -m1 'Model name' || true
+        julia --startup-file=no -e 'println("Julia CPU: ", Sys.CPU_NAME)'
+        echo "Depot: ${MATCHED_KEY:-none (cold start)}"
+        saved=~/.julia/compiled/depot-Manifest.toml
+        if [ -f "$saved" ] && [ ! -f Manifest.toml ]; then cp "$saved" Manifest.toml; fi
         julia --startup-file=no --project=. -e '
           using Pkg
-          if isempty(Pkg.Registry.reachable_registries())
-              Pkg.Registry.add("General")
+          if isfile("Manifest.toml")
+              try
+                  Pkg.resolve()
+                  println("Dependencies: the versions of the depot")
+              catch err
+                  println("::notice::The versions of the depot do not fit, resolving afresh: ",
+                      first(split(sprint(showerror, err), "\n")))
+                  rm("Manifest.toml")
+              end
           else
-              Pkg.Registry.update()
+              println("Dependencies: resolved afresh")
           end
-          Pkg.resolve()
           Pkg.instantiate()'
-        changed=true
-        if [ -f "$LOCK" ]; then
-          echo "Dependency changes against the lock:"
-          julia --startup-file=no .github/ci/manifest_diff.jl "$LOCK" Manifest.toml
-          cmp -s "$LOCK" Manifest.toml && changed=false
-        fi
-        hash=$(sha256sum Manifest.toml | cut -c1-16)
-        echo "depot-key=${PREFIX}${hash}-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-        echo "lock-changed=$changed" >> "$GITHUB_OUTPUT"
-
-    - if: inputs.mode == 'save'
-      uses: actions/cache/save@v6
-      with:
-        path: |
-          ~/.julia/artifacts
-          ~/.julia/packages
-          ~/.julia/registries
-          ~/.julia/compiled
-          ~/.julia/scratchspaces
-          ~/.julia/logs
-        key: ${{ inputs.key }}

@@ -1,7 +1,7 @@
 # Fast deterministic PR checks on GitHub-hosted runners (safe for all PRs).
 # The CPU suites run in pr-tests.yml (the check "CPU tests"); ROCm GPU suites and A/B
 # benchmarks run on rocm-pc (ci.yml, nightly-bench.yml, and by hand).
-# The jobs restore the dependency lock and the depot that cache-warm.yml saves on `main`
+# The jobs restore the depot that cache-warm.yml saves on `main`
 # (.github/actions/julia-depot) and save nothing. pr-auto-merge.yml requires the job names
 # "Runic formatting" and "Test runner & CorePotts QA": keep them.
 name: PR Fast Checks
@@ -46,10 +46,10 @@ jobs:
   qa-fast:
     name: Test runner & CorePotts QA
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - name: Restore the lock and the main depot, resolve and instantiate
+      - name: Set up Julia, restore the main depot, instantiate
         uses: ./.github/actions/julia-depot
       - name: Precompile QA targets (without the GPU packages)
         run: julia --startup-file=no .github/ci/precompile.jl test lib/CorePotts/test
@@ -61,18 +61,11 @@ jobs:
   docs:
     name: Docs build and doctests
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - name: Restore the lock and the main depot, resolve and instantiate
+      - name: Set up Julia, restore the main depot, instantiate
         uses: ./.github/actions/julia-depot
-      - name: Runner CPU (#238)
-        # A compile cache may be rejected on a CPU other than the one it was built for
-        # (#238): this records each run's CPU, to compare with the packages that precompile
-        # rebuilds.
-        run: |
-          lscpu | grep -m1 'Model name' || true
-          julia --startup-file=no -e 'println("Julia CPU target: ", Sys.CPU_NAME)'
       - name: Build docs and run doctests
         run: |
           julia --startup-file=no .github/ci/precompile.jl docs

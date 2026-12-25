@@ -2,23 +2,18 @@
 # (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.5, §2.6, §4 Phase 3).
 #
 # The authority for the CPU suites of `main` (ci.yml on rocm-pc runs the ROCm GPU group). It
-# runs the 20 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
+# runs the 21 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
 # filters: the CPU groups in file shards (POTTS_TEST_SHARD, weights in each test
 # directory's shard_weights.toml), plus LatticeFields and CorePotts under
 # --check-bounds=yes. Coverage runs on the groups that rocm-pc covered before (not
 # PottsModels, not the check-bounds jobs). Each job (.github/ci/cpu_job.sh) uploads its log,
 # pass log (POTTS_TEST_PASSLOG), Manifest and a result line; the summary job tabulates
-# them, merges the coverage of all jobs (coverage_summary.jl --roots, non-gating), and
-# uploads the `Manifest` artifact when every job resolved the same one. ci.yml saves the
-# dependency lock only when this run succeeded and its Manifest equals ci.yml's (D-272,
-# plan §2.5), so a dispatch with `update_deps` must go to both workflows.
+# them and merges the coverage of all jobs (coverage_summary.jl --roots, non-gating).
 #
 # A push that changes only files no test reads (design notes, agent memory) runs no job;
-# every other push runs all 20 (affected.jl `--any`).
+# every other push runs all 21 (affected.jl `--any`).
 #
-# Named "CI (CPU)", not "CI": tools/pc/ci-busy.sh counts only rocm-pc workflows, so gates on
-# the PC do not wait for these cloud jobs. The jobs restore the depot that cache-warm.yml
-# saves and save nothing.
+# The jobs restore the depot that cache-warm.yml saves and save nothing.
 name: CI (CPU)
 
 on:
@@ -27,11 +22,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      update_deps:
-        description: Resolve the dependencies afresh, not from the lock (dispatch ci.yml too)
-        type: boolean
-        default: false
 
 concurrency:
   group: ci-cpu-${{ github.ref }}
@@ -79,17 +69,15 @@ jobs:
     needs: matrix
     if: needs.matrix.outputs.count != '0'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - id: depot
-        name: Restore the lock and the main depot, resolve and instantiate
+        name: Set up Julia, restore the main depot, instantiate
         uses: ./.github/actions/julia-depot
-        with:
-          update-deps: ${{ inputs.update_deps == true && 'true' || 'false' }}
       - name: Precompile ${{ matrix.envdir }}
         env:
           CB: ${{ matrix.cb }}
@@ -137,7 +125,7 @@ jobs:
           retention-days: 14
 
   summary:
-    name: Summary (results, coverage, Manifest, weights)
+    name: Summary (results, coverage, weights)
     needs: [matrix, test]
     if: ${{ !cancelled() && needs.matrix.outputs.count != '0' }}
     runs-on: ubuntu-latest
@@ -169,27 +157,8 @@ jobs:
             done
             n=$(ls out | wc -l)
             echo
-            echo "$n of 20 jobs uploaded a result."
+            echo "$n of 21 jobs uploaded a result."
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - id: manifest
-        name: Every job resolved the same Manifest
-        # the `Manifest` artifact, which ci.yml compares before it saves the lock, exists
-        # only when they did
-        run: |
-          sha256sum out/*/Manifest.toml | awk '{print $1}' | sort | uniq -c
-          n=$(sha256sum out/*/Manifest.toml | awk '{print $1}' | sort -u | wc -l)
-          if [ "$n" -ne 1 ]; then
-            echo "::warning::The jobs resolved $n different Manifests: no Manifest artifact"
-            exit 0
-          fi
-          mkdir -p manifest && cp "$(ls out/*/Manifest.toml | head -1)" manifest/Manifest.toml
-          echo "same=true" >> "$GITHUB_OUTPUT"
-      - if: steps.manifest.outputs.same == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: Manifest
-          path: manifest/Manifest.toml
-          retention-days: 30
       - name: Coverage summary across all jobs (non-gating, H4)
         continue-on-error: true
         if: ${{ hashFiles('cov/**/coverage-root.txt') != '' }}
