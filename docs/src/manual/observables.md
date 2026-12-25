@@ -22,7 +22,7 @@ using PottsDynamics.Layouts
     @observed begin
         ndark ~ count(true for c in cells(dark))
         mean_volume ~ mean(volume for c in cells)
-        dark_area ~ sum(volume for c in cells(dark))
+        dark_volume ~ sum(volume for c in cells(dark))
         oversized(cell) ~ volume > 25
     end
     @sweep Metropolis(; temperature = 10.0)
@@ -32,7 +32,7 @@ end
 op = layout(Tiling((5, 5); region = (11:30, 11:30), kinds = [:dark, :light]), census)
 prob = PottsProblem(census, op, (0, 50); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
-(ndark = sol[:ndark], mean_volume = sol[:mean_volume], dark_area = sol[:dark_area],
+(ndark = sol[:ndark], mean_volume = sol[:mean_volume], dark_volume = sol[:dark_volume],
  oversized = count(sol[:oversized][end]))
 ```
 
@@ -43,9 +43,8 @@ parameters. `observe(prob, x)` evaluates a quantity on the initial state, and
 
 ## Energy
 
-`total_energy(prob, u)` is ``H`` of a state `u` (by default the initial state). It is a
-useful summary of relaxation, and a check of a model: PottsDynamics derives ``\Delta H`` from the
-same terms, and the test suite verifies that they agree.
+`total_energy(prob, u)` is ``H`` of a state `u` (by default the initial state). It shows how far a run has
+relaxed:
 
 ```@example observables
 total_energy.(Ref(prob), sol.u)
@@ -53,18 +52,32 @@ total_energy.(Ref(prob), sol.u)
 
 ## Analysis helpers
 
-`PottsModels.Analysis` has plain-Julia functions for saved states: `centroids(σ)` of every
-cell (`periodic = (true, …)` takes each cell's minimum image on periodic axes), the cell
-adjacency graph `cell_graph(σ)` with `contact_components` and `reachable`, profile helpers
-`column_tops` and `trapezoid_integral`, peak finding (`find_peaks`, `peak_prominences`, `peak_widths`),
-and chains of cells along a periodic axis with their relaxation curves (`chain_centroids`,
-`chain_width`, `crossing_time`, `relaxation_mse`), and a two-sample comparison of
-per-seed values (`welch_test`, `welch_test_table`). See the [API](@ref api).
+`PottsModels.Analysis` has plain Julia functions for saved states. For example, count the clusters of
+dark cells that touch each other:
+
+```@example observables
+using PottsModels.Analysis: centroids, cell_graph, contact_components
+σ = ownership(sol.u[end])
+g = cell_graph(σ)
+dark = findall(==(1), sol[:kind][end])
+length(centroids(σ)), length(contact_components(g, dark))    # cells, dark clusters
+```
+
+| To measure | Functions |
+|:---|:---|
+| cell positions | `centroids(σ)`; `periodic = (true, …)` takes the minimum image on periodic axes |
+| contacts between cells | `cell_graph(σ)`, with `contact_components` and `reachable` |
+| profiles | `column_tops`, `trapezoid_integral` |
+| peaks | `find_peaks`, `peak_prominences`, `peak_widths` |
+| chains of cells along a periodic axis | `chain_centroids`, `chain_width`, `crossing_time`, `relaxation_mse` |
+| two samples of values per seed | `welch_test`, `welch_test_table` |
+
+The [API](@ref api) lists them all. [Analysis](@ref manual-analysis) covers motion.
 
 Morphology helpers work on masks, such as `σ .> 0` or the sites of one kind:
 
 | Function | Returns |
-|---|---|
+|:---|:---|
 | `skeletonize(mask)` | the skeleton of a 2D mask (Zhang–Suen thinning, then a pass that removes 2 × 2 blocks); its lines end about half a width short of each tip |
 | `skeleton_counts(skel; min_length)` | the tips, junctions, branches (tip-to-junction edges of at least `min_length`, measured on the skeleton) and loops (independent cycles) of a skeleton; `skeleton_graph` has the nodes and edges |
 | `spanning_cluster(f, σ; axis, adjacency, periodic)`, `percolates` | the sites of the clusters where `f` holds that reach both ends of `axis` |
@@ -84,11 +97,4 @@ variable is enough, because daughters copy it.
 using PottsModels.Analysis: skeletonize, skeleton_counts, percolates
 mask = ownership(sol.u[end]) .> 0
 skeleton_counts(skeletonize(mask)), percolates(mask; axis = 1)
-```
-
-```@example observables
-using PottsModels.Analysis: centroids, cell_graph, contact_components
-σ = ownership(sol.u[end])
-g = cell_graph(σ)
-length(centroids(σ)), length(contact_components(g, findall(==(1), sol[:kind][end])))   # dark cells' clusters
 ```

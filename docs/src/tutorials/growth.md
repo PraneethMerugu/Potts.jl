@@ -1,12 +1,13 @@
 # [Tutorial 3: growth, division and death](@id tutorial-growth)
 
-This tutorial builds a growing colony from one cell. Tissues grow because cells grow and
-divide. They shrink because cells die. You will learn:
+One cell grows, divides, and becomes a colony. Then we let some of the cells die:
 
-- how to give each cell its own state with a `cell` variable;
-- how to update cell state every MCS (Monte Carlo step) with `@after_mcs` and `Pre`;
-- how to divide cells with `@divide`, and what happens to the daughters' state;
-- how to make cells die, and how to extend a model with `@extend`.
+```@raw html
+<video src="../growth_death.mp4" controls autoplay loop muted playsinline width="420"></video>
+```
+
+Growth needs memory: each cell keeps its own target volume and updates it every MCS (Monte Carlo
+step). Division and death then follow from simple rules.
 
 ```@example growth
 using PottsDynamics, PottsModels, CairoMakie
@@ -17,15 +18,8 @@ nothing # hide
 
 ## The growing monolayer
 
-The OpenVT *growing monolayer* benchmark starts from one cell. Each cell's target volume
-grows steadily. A cell that has reached twice the initial volume divides along a random
-plane.
-
-This is the model with the parameters of the benchmark's Artistoo implementation. It is
-the shipped constructor `OpenVTGrowingMonolayer`. Only the lattice is smaller (benchmark:
-400×400; here: 80×80), and the run is shorter. This tutorial uses that 2024 set as a
-lighter teaching example. The benchmark's reference model is `OpenVTReferenceMonolayer`
-(the manuscript's Table S1, [Paper models](@ref model-openvt)).
+This is the OpenVT *growing monolayer* benchmark. The target volume of each cell grows steadily,
+and a cell that reaches twice its first volume divides along a random plane:
 
 ```@example growth
 @potts_model GrowingMonolayer begin
@@ -38,31 +32,27 @@ lighter teaching example. The benchmark's reference model is `OpenVTReferenceMon
         T = 20.0
         J[kind, kind] = [0.0 20.0; 20.0 20.0]   # no net adhesion
     end
-    @variables V_target(cell) = A₀
+    @variables V_target(cell) = A₀              # one target volume per cell
     @lattice Lattice((80, 80); boundary = Closed(), neighborhood = Moore(1))
     @neighborhoods proposal = Moore(1)
     @energy begin
         cells(cell) => λ * (volume - V_target)^2
         contacts => J[kind, neighbor_kind]
     end
+    # at the end of every MCS, grow the target (β = 0: always)
     @after_mcs V_target ~ ifelse(volume >= β * Pre(V_target), Pre(V_target) + A₀ / τ, Pre(V_target))
+    # at twice A₀, cut the cell in two and reset both targets
     @divide cells(cell) when = volume >= 2A₀, along = RandomPlane(), V_target => A₀
     @sweep Metropolis(; temperature = T)
 end
 nothing # hide
 ```
 
-The new pieces:
+Two things to know:
 
-- `@variables V_target(cell) = A₀` gives **every cell** its own target volume, starting at
-  `A₀`. The energy reads it like `volume`: each cell is pulled towards its own target.
-- `@after_mcs` runs equations at the end of every MCS. The left side is the new value.
-  `Pre(V_target)` is the value before the update. So the target grows by `A₀/τ` per MCS,
-  as long as `volume >= β * Pre(V_target)` (with `β = 0`, always).
-- `@divide cells(cell) when = …, along = …, rules…` acts at the end of the MCS. It divides
-  every cell of kind `cell` whose condition holds. `RandomPlane()` cuts along a uniformly
-  random line through the centroid. `V_target => A₀` resets the target of **both**
-  daughters. State without a rule is copied to both.
+- In `@after_mcs`, the left side is the new value and `Pre(V_target)` is the value before the
+  update.
+- `V_target => A₀` sets the target of **both** daughters. State without a rule is copied to both.
 
 `openvt_monolayer_state` places one square cell of volume `A₀` at the center:
 
@@ -82,25 +72,26 @@ nothing # hide
 <video src="../growth_monolayer.mp4" controls autoplay loop muted playsinline width="420"></video>
 ```
 
-`capacity` is the number of cell slots that the state reserves. Every division takes a new
-slot. The capacity is set when the problem is built: `remake` cannot change it. For more
-slots, build a new `PottsProblem` with a larger `capacity`. This is fast, because the
-model's code is reused (no recompilation).
+`capacity` is the number of cell slots that the problem reserves, and every division takes a new
+one. For more slots, build a new `PottsProblem` with a larger `capacity`. That is fast, because
+the compiled code is reused.
 
-The written-out model is the shipped one: the same seed gives the same run, site for
-site. The result `true` below shows it.
+!!! note "This model ships with PottsModels"
+    `OpenVTGrowingMonolayer` is the same model with the parameters of the benchmark's Artistoo
+    implementation, on a 400×400 lattice. The benchmark's reference model is
+    `OpenVTReferenceMonolayer` ([its page](@ref model-openvt)). The same seed gives the same run
+    as ours, site for site:
 
-```@example growth
-shipped = OpenVTGrowingMonolayer(; name = :openvt, lattice = (80, 80))
-sol_shipped = solve(PottsProblem(shipped, start, (0, 420); seed = 1, capacity = 200), SequentialCPM(); save_everystep = false)
-ownership(sol_shipped.u[end]) == ownership(sol.u[end])
-```
+    ```@example growth
+    shipped = OpenVTGrowingMonolayer(; name = :openvt, lattice = (80, 80))
+    sol_shipped = solve(PottsProblem(shipped, start, (0, 420); seed = 1, capacity = 200), SequentialCPM(); save_everystep = false)
+    ownership(sol_shipped.u[end]) == ownership(sol.u[end])
+    ```
 
 ## Counting cells
 
-Dividing cells take new cell numbers. A cell that disappears leaves its slot with volume 0
-until a later division reuses it (see [Cell death](#Cell-death) below). So the live
-cells are those with a positive volume:
+A cell that has lost all its sites keeps its slot, with volume 0, until a later division reuses it.
+So count the cells with a positive volume:
 
 ```@example growth
 ncells = [count(>(0), v) for v in sol[:volume]]
@@ -112,8 +103,8 @@ axislegend(ax; position = :lt)
 fig
 ```
 
-The colony doubles about every `τ` MCS, as designed. `sol.stats.lifecycle.divisions`
-counts the divisions of the run.
+The colony doubles about every `τ` MCS, as designed. `sol.stats.lifecycle.divisions` counts the
+divisions of the run.
 
 !!! note "Contact inhibition"
     The benchmark's inhibited runs set `β ≈ 0.9`: a cell squeezed below 90% of its target
@@ -122,14 +113,13 @@ counts the divisions of the run.
 
 ## Cell death
 
-The benchmark has no death, so we add it as an **extension** of the model. `@extend`
-builds on a model: it takes all its sections and adds new ones. Here each living cell
-starts dying with probability `p_death` per MCS. A dying cell's target volume drops to
-zero, so the volume term squeezes it out:
+The benchmark has no death, so add it as an **extension**: `@extend` takes all the sections of a
+model and adds new ones. Each living cell starts to die with probability `p_death` per MCS. The
+target volume of a dying cell drops to zero, so the volume term squeezes it out:
 
 ```@example growth
 @potts_model GrowthAndDeath begin
-    @extend V_target, A₀, τ, β = base = GrowingMonolayer()
+    @extend V_target, A₀, τ, β = base = GrowingMonolayer()   # the names we use below
     @parameters p_death = 0.002
     @variables begin
         dying(cell) = 0.0
@@ -145,24 +135,14 @@ end
 nothing # hide
 ```
 
-- `@extend V_target, A₀, τ, β = base = GrowingMonolayer()` includes the base model and makes
-  its names usable here. `base` is the variable (and the name) that holds the base model
-  while the extension is built. The names before it are the base's names that the new
-  sections use. The base's other names stay in the model, with their terms and updates,
-  but the new sections cannot use them (see [Extending a model](@ref "Extending a model")).
-- The new `@after_mcs` update of `V_target` **replaces** the base's (one equation per
-  variable). `dying` is new.
-- `rand()` is a uniform random number. It is drawn fresh for every cell at every MCS from
-  the problem's seed.
-- `deaths(model)` is one number for the whole model. Its update counts the cells that
-  started dying in this MCS (a fold over the cells with a condition). It adds them up, so
-  it counts every death of the run.
-- In a fold over `cells`, a bare cell quantity is the value of the cell that the fold
-  visits: `dying` in `count(true for c in cells if (dying > 0) && …)` is the `dying` of each
-  cell `c` in turn. The name `c` only marks the fold: the body does not have to use it.
+- **Names.** The extension can use only the base's names listed in `@extend`. The others stay in the
+  model, with their terms and updates ([Extending a model](@ref "Extending a model")).
+- **Updates.** The new update of `V_target` **replaces** the base's: one equation per variable.
+- **Random numbers.** `rand()` is drawn fresh for every cell at every MCS, from the problem's seed.
+- **Folds.** `count(true for c in cells if …)` visits every cell. Inside it, a bare `dying` is the
+  `dying` of the cell being visited. The name `c` only marks the fold.
 
-This extension starts from four cells (a `Tiling` layout, see [Tutorial 4](@ref
-tutorial-layouts)). With four cells, the colony survives early deaths:
+Start from four cells, so that the colony survives early deaths:
 
 ```@example growth
 @named growth_death = GrowthAndDeath()
@@ -191,14 +171,9 @@ fig
 ```
 
 !!! note "How a cell dies"
-    A cell is gone when it has no site left. Any rule that drives its volume to zero does
-    it: a zero target, as here, or a contact term that makes the cell lose every copy. The
-    dead cell's slot keeps volume 0 until a later division gives it to a daughter.
-    So count deaths as they happen (as `deaths` does), not from the dead cells of a saved
-    state.
-
-    If cells must never disappear, add `@constraint no_extinction`. It forbids copies that
-    would take a cell's last site.
+    A cell is gone when it has no site left. Count deaths as they happen, as `deaths` does. Slots
+    with volume 0 in a saved state do not give the number, because a division can reuse them. If
+    cells must never disappear, add `@constraint no_extinction`.
 
 !!! details "Advanced: more division rules"
     - `when` can use any cell quantity, `mcs` and `rand()`:
@@ -215,26 +190,15 @@ fig
 
     See [Lifecycle](@ref manual-lifecycle).
 
-## What you learned
+## The benchmark at full size
 
-- `x(cell)` variables hold per-cell state. `@after_mcs x ~ f(Pre(x), …)` updates it.
-- `@divide cells(k) when = …, along = …, x => value` divides cells and sets daughter state.
-- Cells die by losing all their sites. `rand()` gives reproducible random events.
-- `@extend` builds a new model on an existing one. An update of the same variable replaces
-  the base's.
-
-The benchmark's reference model, `OpenVTReferenceMonolayer` (Table S1), from one cell to
-10⁴ cells:
+`OpenVTReferenceMonolayer`, the benchmark's reference model, from one cell to 10⁴ cells:
 
 ```@example growth
 Main.paper_run("openvt_monolayer", "../../") # hide
 ```
 
-**See also:**
+## Next
 
-- [the OpenVT benchmark page](@ref model-openvt) for `OpenVTReferenceMonolayer`, the
-  benchmark's reference model;
-- [Tutorial 9](@ref tutorial-tumor-3d), a 3D tumor in which a nutrient controls growth and
-  death.
-
-Next, [Tutorial 4](@ref tutorial-layouts) builds initial states from layouts.
+[Tutorial 4](@ref tutorial-tumor-3d) puts fields, growth and death together in a 3D tumor, where a
+nutrient decides which cells divide and which die.

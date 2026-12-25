@@ -8,9 +8,19 @@ are always allowed. How strictly the rules apply depends on the page tier (§1).
 
 | Tier | Pages | Rules that apply |
 |---|---|---|
-| **Procedural** | `getting_started.md` (from *Step 1*), `tutorials/*`, `workshop.md`, `faq.md`, the *Usage* and *Examples* parts of docstrings, run and install instructions | All of §2, §3 and §4 |
-| **Reference** | `manual/*`, `api.md`, `experimental.md`, `modelingtoolkit.md`, `coming_from.md`, `index.md`, the concept part of `getting_started.md` | §3 and §4; §2 as guidance |
+| **Narrative** | `index.md`, `getting_started.md`, `tutorials/*` | §3, §4 and §5, and the narrative rules below. §2 only for numbered steps and install instructions |
+| **Procedural** | `workshop.md`, `faq.md`, the *Usage* and *Examples* parts of docstrings, run and install instructions | All of §2, §3, §4 and §5 |
+| **Reference** | `manual/*`, `api.md`, `experimental.md`, `modelingtoolkit.md`, `performance.md`, the tables of `coming_from.md` | §3, §4 and §5; §2 as guidance |
 | **Paper** | `models/*`, `published/*`, reproduction write-ups | §4 only, and only where the paper does not say otherwise. The paper's terms and symbols win (see *Docs paper fidelity*). Explain a paper term once with the glossary term: "the paper's *differential adhesion* (our contact energy `J`)" |
+
+**Narrative rules.** These pages are where a reader decides to stay.
+
+- Open with the biology or the picture, not with the software: "Cells follow chemicals."
+- Say why a step matters before you say how to do it, in one sentence.
+- State what the model shows. Give its limits once, in one sentence, with a link to the published
+  model.
+- Do not open with "You will learn" or close with "What you learned". Close with one link to
+  the next page.
 
 ## 2. Procedural rules
 
@@ -18,8 +28,9 @@ are always allowed. How strictly the rules apply depends on the page tier (§1).
    "You may want to set `T` to 10."
 2. **At most 20 words** in an instruction sentence. Code spans count as one word.
 3. **Number the steps** when their order matters. One step is one action and its result.
-4. **Put a warning before the step it applies to.** Use `!!! warning`, and start with the
-   consequence: "This overwrites `sol`." Use `!!! note` for things that are not hazards.
+4. **Put a warning before the step it applies to.** §5 rule 3 says which hazards need one. Use
+   `!!! warning`, and start with the consequence: "This overwrites `sol`." Use `!!! note` for
+   things that are not hazards.
 5. **Name the condition first:** "If the lattice is 3D, set `spacing`." Do not write
    "Set `spacing`, if the lattice is 3D."
 6. **Show the expected result** after a step whose outcome is not obvious, for example a
@@ -38,7 +49,7 @@ are always allowed. How strictly the rules apply depends on the page tier (§1).
 5. **Say what a thing does, then how.** The first sentence of a page or section says what
    it gives the reader.
 6. **Use numbers and units**, not *fast*, *large* or *a few*: "about 3 s per 1000 MCS
-   on a 200 × 200 lattice".
+   on a 200 × 200 lattice". §5 rule 6 says where timings live.
 7. **Use a list for three or more parallel items**, and a table for items that share
    attributes.
 
@@ -98,3 +109,36 @@ Write *neighbor*, *neighborhood*, *color*, *center*, *gray*, *modeling*, *behavi
 
 Add a row when a page introduces a concept that users must name. Before adding a synonym,
 search the docs for the term already in use (`grep -rn` under `docs/src`) and keep it.
+
+## 5. Page shape
+
+These rules set the order and the length of a page. They apply to every tier but Paper.
+
+1. **Show it first.** A tutorial opens with its result: a figure or a video, after at most 80
+   words. A manual page shows a working example within its first 150 words.
+2. **Comment the code, do not narrate it.** Say what a line is in a comment on that line. Use
+   prose for why, and for what surprises people.
+3. **Limits go last.** Put refusals and edge cases in one *Limits* section at the end. A
+   warning goes before a step only if the step can lose data or give a wrong result without
+   an error. This takes precedence over §2 rule 4.
+4. **Say it once.** Each caveat has one home, and other pages link to it (table below).
+5. **No internal evidence.** No decision IDs, test names, commit hashes or design-document
+   paths in `docs/src`. Give the conclusion. `performance.md` may name a commit beside its
+   timings, `modelingtoolkit.md` may name the test of its claims, and paper pages may cite
+   their own evidence.
+6. **Date a number or drop it.** If a measurement is out of date, remove it. Timings live in
+   `performance.md`.
+7. **Vary the rhythm in tutorials.** The 20-word limit applies to numbered steps, not to
+   explanations.
+8. **Table cells hold at most 25 words.** Move the rest to a list under the table. The
+   translation tables of `coming_from.md` are exempt.
+
+| Caveat | Home |
+|---|---|
+| what `remake` changes without compiling | `tutorials/scans.md` |
+| our MCS and the MCS of Graner and Glazier | `getting_started.md` |
+| compile times, run times, speed-ups | `performance.md` |
+| checkerboard runs do not repeat from a seed | `manual/algorithms.md` |
+| which GPUs are tested | `tutorials/gpu.md` |
+| Morpheus's signs and scalings | `coming_from.md` |
+| a dead cell keeps its slot | `manual/lifecycle.md` |

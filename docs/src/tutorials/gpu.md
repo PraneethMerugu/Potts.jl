@@ -1,42 +1,42 @@
-# [Tutorial 8: running on a GPU](@id tutorial-gpu)
+# [Running on a GPU](@id tutorial-gpu)
 
-The same model runs on a GPU without changes. You build the problem in single precision.
-You then solve it with the parallel `CheckerboardCPM` algorithm on a GPU backend. You will
-learn:
+The same model runs on a GPU without changes. Build the problem in single precision, and solve it
+with `CheckerboardCPM` on a GPU backend:
 
-- what `CheckerboardCPM` does and how it differs from `SequentialCPM`;
-- how to build a problem for a GPU with `T = Float32`;
-- the two lines that move a run to the GPU.
+```julia
+using PottsDynamics, PottsModels
+using AMDGPU                                              # Apple GPU: using Metal
 
-!!! warning "This page runs on the CPU"
-    The documentation is built on a machine without a GPU. Every block on this page runs on
-    the CPU, except the two blocks marked **GPU only**. These two blocks show the lines to
-    add.
+σ0, kinds0 = graner_glazier_state(16)                     # a 1152 × 1152 lattice
+@named gg = GranerGlazier(; lattice = size(σ0))
+prob = PottsProblem(gg, [ownership => σ0, kind => kinds0], (0, 1600); seed = 1, T = Float32)
+sol = solve(prob, CheckerboardCPM(); backend = ROCBackend(), saveat = 100)   # Apple: MetalBackend()
+```
 
-GPU runs use a [KernelAbstractions](https://github.com/JuliaGPU/KernelAbstractions.jl)
-backend. ROCm (AMD GPUs, through [AMDGPU.jl](https://github.com/JuliaGPU/AMDGPU.jl)) is tested
-in CI. Metal (Apple GPUs, through [Metal.jl](https://github.com/JuliaGPU/Metal.jl)) is
-supported but not tested in CI.
+- **`T = Float32`** builds the state and the generated code in single precision. Apple GPUs have no
+  double precision, and other GPUs are much faster in single precision.
+- **`CheckerboardCPM()`** makes copy attempts in parallel. `SequentialCPM` makes one after another
+  and runs only on the CPU.
+- **`backend`** comes from the GPU package. Load that package after PottsDynamics and PottsModels:
+  on AMD GPUs, the first problem then compiles less.
 
-## The checkerboard algorithm
+Everything else works as on the CPU. The state stays on the GPU during the run, and each saved state
+comes back to the host. So `sol[:volume]`, `pottsplot(sol)` and your own analysis need no change.
 
-`CheckerboardCPM` makes copy attempts in parallel. `SequentialCPM` makes one copy attempt
-after another, which cannot be parallelized. `CheckerboardCPM` cuts the lattice into blocks
-and makes copy attempts in all blocks at once, at sites far enough apart not to interact. It
-samples the same model with kinetics close to `SequentialCPM`'s (see
-[Kinetics](@ref manual-algorithms-checkerboard-time)).
+| GPU | Package | Backend | Status |
+|:---|:---|:---|:---|
+| AMD (ROCm) | [AMDGPU.jl](https://github.com/JuliaGPU/AMDGPU.jl) | `ROCBackend()` | tested in CI |
+| Apple (Metal) | [Metal.jl](https://github.com/JuliaGPU/Metal.jl) | `MetalBackend()` | supported, not tested in CI |
 
-- Use one algorithm throughout a study.
-- On a GPU, or on the CPU with more than one Julia thread, the same seed does not give the
-  same run: the outcome depends on the timing of the parallel work. On one thread it does.
+## Try it without a GPU
 
-`CheckerboardCPM` runs on the CPU too:
+Leave out `backend`, and the same algorithm runs on the CPU. This page did so to make the video:
 
 ```@example gpu
 using PottsDynamics, PottsModels, CairoMakie
 CairoMakie.activate!(type = "png") # hide
 
-σ0, kinds0 = graner_glazier_state(2)                  # the paper's aggregate, 2×2 tiles
+σ0, kinds0 = graner_glazier_state(2)                      # four copies of the 64-cell aggregate
 @named gg = GranerGlazier(; lattice = size(σ0))
 prob = PottsProblem(gg, [ownership => σ0, kind => kinds0], (0, 1600); seed = 1, T = Float32)
 sol = solve(prob, CheckerboardCPM(); saveat = 25)
@@ -51,109 +51,53 @@ nothing # hide
 <video src="../gpu_checkerboard.mp4" controls autoplay loop muted playsinline width="420"></video>
 ```
 
-This is the shipped Graner & Glazier model with the paper's parameters, on four tiles of
-the paper's aggregate.
+`CheckerboardCPM` cuts the lattice into blocks and works in all of them at once, at sites far enough
+apart not to interact. It samples the same model, with kinetics close to those of `SequentialCPM`
+([Kinetics](@ref manual-algorithms-checkerboard-time)). Use one algorithm throughout a study.
 
-| | Paper | Here |
-|---|---|---|
-| Cells | one aggregate of about 1000 cells | 4 × 64 cells |
-| Copy attempts | sequential | checkerboard |
-| Run length | up to 10⁴ of its MCS (Monte Carlo steps) | 100 of its MCS |
+!!! warning "The same seed does not repeat a GPU run"
+    On a GPU, or on more than one CPU thread, the outcome depends on the timing of the parallel
+    work. Report statistics over replicates, not one run.
 
-`T = Float32` builds the generated code and the state in single precision. GPUs need it.
-Apple GPUs have no double precision at all. Other GPUs are much faster in single precision.
-`remake` converts the parameters you give it to the problem's type.
+## Run many replicates at once
 
-## Moving to the GPU
-
-1. Load the GPU package. Load it after PottsDynamics and PottsModels, as on this page. On AMD
-   GPUs, PottsDynamics caches its compiled code for this order, so the first problem compiles less.
-2. Pass its backend to `solve`.
-
-**GPU only** (not run when the documentation is built):
+One run of a small lattice leaves most of a GPU idle. An ensemble fills it:
 
 ```julia
-using Metal
-sol = solve(prob, CheckerboardCPM(); backend = MetalBackend(), saveat = 25)
+ens = solve(EnsembleProblem(prob), CheckerboardCPM(); backend = ROCBackend(),
+    trajectories = 64, saveat = 100)
 ```
 
-Everything else is unchanged. The state lives on the GPU during the run. PottsDynamics.jl
-transfers every saved state back to the host, so `sol.u`, `sol[:volume]`, `pottsplot`
-and the rest work as on the CPU. Ensembles take the backend too:
+On ROCm, `solve` packs the replicates of a small model into one batch when it can. For 160 replicates
+on a 72 × 72 lattice, the batch was 12.6 times as fast as the same runs side by side, and 2.4 times as
+fast as all threads of the CPU ([timings of December 2026](@ref performance-ensembles)).
 
-**GPU only**:
+!!! details "Advanced: batches, threads and AMD queues"
+    **What batches by itself.** On ROCm, `solve` uses `EnsembleBatched()` when all of these hold:
 
-```julia
-solve(EnsembleProblem(prob), CheckerboardCPM(); backend = MetalBackend(), trajectories = 64, saveat = 100)
-```
+    - the lattice has at most 640 blocks, so that one MCS fits in one workgroup;
+    - there is no `callback`;
+    - the model has no fields, lifecycle rules or host phases;
+    - `prob_func` changes only the seed and the parameter values.
 
-On an AMD GPU (ROCm), an ensemble of a `CheckerboardCPM` problem can run as one batch
-(`EnsembleBatched`): each MCS of all its trajectories is one kernel launch, with one
-workgroup per trajectory, and each site, cell, model, copy and history phase is one launch
-for all of them. One run of a small lattice leaves most of the GPU idle; a batch fills it
-with the workgroups of the other trajectories. Each trajectory keeps its own random
-stream. A batch holds at most 512 trajectories (fewer when they do not fit in half of
-the free GPU memory); more trajectories run as consecutive batches.
+    A batch holds at most 512 replicates, and more run as consecutive batches. Every other ensemble
+    runs with `EnsembleThreads()`: several runs at once, each on its own GPU queue.
 
-Without an ensemble algorithm, `solve` batches only when the whole MCS of the model
-batches: a lattice whose blocks fit in one workgroup (at most 640 blocks), no `callback`,
-trajectories of one size (a `prob_func` may change the seed and the parameter values, not
-the capacity), and only sweeps and site, cell, model, copy and history phases (no field
-phase, no lifecycle, no `HostPhase`). Every other ensemble, and every ensemble on another
-GPU, runs with `EnsembleThreads()`: several runs at once, each on its own GPU queue. A
-run that waits for the GPU yields its CPU thread. So the `MetalBackend()` call above runs
-`EnsembleThreads()`.
+    **Choosing yourself.** Pass `EnsembleBatched()` ([experimental](@ref experimental-api)),
+    `EnsembleThreads()` or `EnsembleSerial()` after the algorithm. `EnsembleBatched()` also takes models with fields or lifecycle rules, but then it
+    can be slower than `EnsembleThreads()`. If it cannot batch, it throws an error that names the
+    reason. On Metal it is written but not tested. The docstring of [`EnsembleBatched`](@ref) has
+    the full rules.
 
-Pass an ensemble algorithm to choose. `EnsembleBatched()` also batches a model with other
-phases (they run once per trajectory, which can be slower than `EnsembleThreads()`), and on
-Metal (written, but not yet tested on a Mac). It throws an error that names the reason
-when the ensemble cannot batch. `EnsembleThreads()` always runs trajectories side by side,
-and `EnsembleSerial()` runs them one after another.
+    **AMD queues.** For `EnsembleThreads()`, set `GPU_MAX_HW_QUEUES=8` before Julia starts:
+    `GPU_MAX_HW_QUEUES=8 julia -t 16`. By default, HIP puts all queues of a process on 4 hardware
+    queues. Set from Julia after `using AMDGPU`, the variable has no effect.
 
-With `EnsembleThreads()` on AMD GPUs, HIP puts all GPU queues of a process on 4 hardware
-queues by default. Export `GPU_MAX_HW_QUEUES=8` (or `16`) before Julia loads AMDGPU, for
-example `GPU_MAX_HW_QUEUES=8 julia -t 16`. Set from Julia after `using AMDGPU`, it has no
-effect. On an AMD Radeon 8060S, about 8 queues run at once. There, 64 trajectories of a
-72² Graner–Glazier model under `EnsembleThreads()` on 16 Julia threads gave 6.0 times the
-MCS per second of one run with the default. With `GPU_MAX_HW_QUEUES=8` they gave 8.5
-times. Other GPUs are not measured.
+## Make it fast
 
-On the CPU, use the same calls without `backend`, as above:
-
-```@example gpu
-ens = solve(EnsembleProblem(prob; output_func = (s, i) -> (total_energy(prob, s.u[end]), false)),
-    CheckerboardCPM(); trajectories = 2, save_everystep = false)
-ens.u
-```
-
-## Tips for fast GPU runs
-
-- **Save sparingly.** Each saved state is a transfer from the GPU to the host. Save only
-  the times you need (`saveat`). In an ensemble, you can instead reduce on the fly with an
-  `output_func`.
-- **Big lattices pay off.** A GPU is fast when there are many blocks to run at once. Small
-  lattices are often faster on the CPU.
-- **Run ensembles for many seeds.** Many runs at once fill the GPU better than one run
-  alone (see above). On AMD GPUs, export `GPU_MAX_HW_QUEUES=8` before Julia loads AMDGPU
-  for ensembles that run with `EnsembleThreads()`.
-- **Use the same model.** Everything a model can express runs on the GPU: fields, cell and
-  model ODEs with fixed-step solvers, divisions, links and components. An `Adaptive` ODE
-  solver integrates on the host and transfers the state once per MCS.
-- **Random numbers.** PottsDynamics.jl draws the random numbers from counter-based streams keyed by
-  the seed, so the draws do not depend on thread scheduling. The outcome of a
-  `CheckerboardCPM` run still does, because its copies read cell totals as they change.
-
-## What you learned
-
-- `CheckerboardCPM` is the parallel algorithm. It runs on the CPU and on GPUs.
-- `PottsProblem(…; T = Float32)` builds a single-precision problem.
-- `solve(prob, CheckerboardCPM(); backend = MetalBackend(), save_everystep = false)` runs it on an Apple GPU.
-
-The full run of the sorting model, as long as in the paper:
-
-```@example gpu
-Main.paper_run("graner_glazier", "../../") # hide
-```
-
-Next, [Tutorial 9](@ref tutorial-tumor-3d) builds a 3D tumor with a nutrient field, growth,
-division and death.
+- **Use a large lattice or many replicates.** On a small lattice, one run is often faster on the CPU
+  ([timings](@ref performance)). Time your own model before you choose.
+- **Save sparingly.** Each saved state is a transfer to the host. Save only the times you need, or
+  reduce each run with the `output_func` of the ensemble.
+- **Use fixed-step ODE solvers.** Fields, cell ODEs, divisions, links and components all run on the
+  GPU. An `Adaptive` ODE solver runs on the host and transfers the state once per MCS.

@@ -1,0 +1,32 @@
+/* The three-video strip at the top of the home page. */
+.potts-hero {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.9rem;
+    align-items: start;
+    margin: 1.2rem 0;
+}
+
+.potts-hero figure {
+    margin: 0 !important; /* over the theme's top margin on later figures */
+    text-align: center;
+}
+
+.potts-hero video {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    border-radius: 6px;
+}
+
+.potts-hero figcaption {
+    font-size: 0.85rem;
+    line-height: 1.35;
+    margin-top: 0.4rem;
+}
+
+@media (max-width: 640px) {
+    .potts-hero {
+        grid-template-columns: 1fr;
+    }
+}

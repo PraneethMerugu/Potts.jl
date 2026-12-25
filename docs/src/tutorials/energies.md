@@ -1,14 +1,14 @@
 # [Tutorial 1: energies and adhesion](@id tutorial-energies)
 
-This tutorial builds the energy ``H`` of a cellular Potts model term by term. Cells move
-and change shape only to lower ``H``. Everything a cell "wants" is written into ``H``.
-You will learn:
+The same two kinds of cells can sort, mix or scatter. Only the contact energies differ:
 
-- how the volume term keeps a cell at its target volume, and what its strength does;
-- how a surface term controls the shape of a cell;
-- how a table of contact energies makes cells sort, engulf or scatter;
-- how the temperature sets the amount of membrane fluctuation;
-- the one-line library forms `Volume`, `Surface` and `Adhesion`, and per-kind targets.
+```@raw html
+<img src="../energies_outcomes.png" width="720" alt="Three aggregates after 600 MCS: sorted, mixed and scattered">
+```
+
+Here, everything a cell "wants" is a term of the energy ``H``. Cells tend toward low ``H``, and the
+temperature lets them climb: a copy that raises ``H`` by ``\Delta H`` is still accepted with
+probability ``e^{-\Delta H / T}``. This tutorial builds ``H`` term by term.
 
 ```@example energies
 using PottsDynamics, CairoMakie
@@ -19,8 +19,7 @@ nothing # hide
 
 ## One cell and its volume
 
-Start with one cell in the medium. The model has a volume term and a contact term with
-the medium:
+Start with one cell in the medium:
 
 ```@example energies
 @potts_model OneCell begin
@@ -48,29 +47,27 @@ sol = solve(prob, SequentialCPM(); saveat = 5)
 nothing # hide
 ```
 
-`layout` paints an initial state on the lattice of the model. Here `Tiling` fills the region
-with boxes of 6×6 sites, one cell per box. The region holds one box.
-[Tutorial 4](@ref tutorial-layouts) shows the other layouts.
+`layout` paints the start. Here `Tiling` fills a region with boxes of 6×6 sites, one cell per
+box, and the region holds one box ([more layouts](@ref tutorial-layouts)).
 
-The cell starts with 36 sites and grows towards its target volume of 40. `sol[:volume]` holds the volumes of all cells at every saved time. The first (and only)
-cell is element 1:
+The cell starts with 36 sites and grows towards its target of 40. `sol[:volume]` holds the
+volumes of all cells at every saved time, and this cell is element 1:
 
 ```@example energies
-area(sol) = [v[1] for v in sol[:volume]]
+cell_volume(sol) = [v[1] for v in sol[:volume]]
 fig = Figure(size = (600, 300))
-ax = Axis(fig[1, 1]; xlabel = "MCS", ylabel = "area")
-lines!(ax, sol.t, area(sol); label = "λ = 1")
+ax = Axis(fig[1, 1]; xlabel = "MCS", ylabel = "volume (sites)")
+lines!(ax, sol.t, cell_volume(sol); label = "λ = 1")
 hlines!(ax, 40; color = :gray, linestyle = :dash)
 fig
 ```
 
-The volume fluctuates around ``V_0``. A stronger constraint ``\lambda`` holds it tighter.
-Change ``\lambda`` with `remake`, which does not compile the model again:
+The volume fluctuates around ``V_0``. A larger ``\lambda`` holds it tighter:
 
 ```@example energies
 for λ in (0.3, 5.0)
     s = solve(remake(prob; p = [:λ => λ]), SequentialCPM(); saveat = 5)
-    lines!(ax, s.t, area(s); label = "λ = $λ")
+    lines!(ax, s.t, cell_volume(s); label = "λ = $λ")
 end
 axislegend(ax; position = :rb)
 fig
@@ -84,13 +81,8 @@ fig
 
 ## The surface term and cell shape
 
-The surface term controls the shape of a cell. `surface` is the number of bonds between
-the cell and its neighbors (here the 8 Moore neighbors of each boundary site). The target
-surface has three effects:
-
-- a target surface that is small for the volume makes the cell round;
-- a larger one makes it irregular;
-- a very large one tears it into pieces.
+`surface` is the number of bonds between a cell and its neighbors, here the 8 Moore neighbors of
+each site. A small target surface makes the cell round, and a larger one makes it irregular:
 
 ```@example energies
 fig = Figure(size = (700, 260))
@@ -103,24 +95,18 @@ end
 fig
 ```
 
-At ``S_0 = 110`` the surface term rewards boundary so much that the cell splits off
-fragments. Nothing in the energy keeps a cell in one piece. To keep it in one piece, add
-`@constraint connectivity(cell)` (see [Constraints](@ref manual-constraint)).
+At ``S_0 = 110`` the term rewards boundary so much that the cell tears into pieces. Nothing in
+the energy keeps a cell whole. To keep it whole, add `@constraint connectivity(cell)`
+([Constraints](@ref manual-constraint)).
 
 ## Adhesion between kinds
 
-If a model has several kinds, the contact table ``J`` decides which cells stick to which.
-Steinberg's *differential adhesion hypothesis* says that tissues sort like immiscible
-liquids. Below are three contact tables for a two-kind aggregate (rows and columns:
-medium, dark, light).
-
-The "sorting" table is the one of Graner & Glazier (1992). The rest of this model is a
-generic teaching setup, not their model: smaller cells, a 50×50 lattice, a tiled start and
-4-neighbor copies. For the paper's model, see [Getting started](@ref getting-started) and
-the `GranerGlazier` constructor.
+With several kinds, the contact table ``J`` decides which cells stick to which. This is
+Steinberg's *differential adhesion hypothesis*: tissues sort like immiscible liquids. Compare
+three tables for one mixed aggregate of dark and light cells:
 
 | Table | dark–dark | dark–light | light–light | cell–medium | Outcome |
-|---|---|---|---|---|---|
+|:---|:---|:---|:---|:---|:---|
 | sorting | 2 | 11 | 14 | 16 | dark inside, light outside |
 | mixing | 14 | 2 | 14 | 16 | dark and light alternate |
 | scattering | 14 | 14 | 14 | 4 | cells leave the aggregate |
@@ -156,12 +142,15 @@ for (i, (label, J)) in enumerate(tables)
     hidedecorations!(ax)
     pottsplot!(ax, s)
 end
+save("energies_outcomes.png", fig) # hide
 fig
 ```
 
-Dark cells are blue and light cells are green. The rule of thumb: a kind pair that is cheap to keep in contact ends up in contact. If
-the cells stick to the medium more than to each other (``J_{cM}`` small), the aggregate
-falls apart.
+Dark cells are blue and light cells are green. A pair of kinds that is cheap to keep in contact
+ends up in contact. If contact with the medium is cheapest, the aggregate falls apart.
+
+The sorting table is the one of Graner and Glazier (1992), in a smaller setup than theirs.
+[Getting started](@ref getting-started) runs their model.
 
 !!! note "Surface tension"
     For two kinds `d` and `l` the effective surface tensions are
@@ -171,11 +160,8 @@ falls apart.
 
 ## Temperature
 
-The temperature sets how often a copy that raises ``H`` is accepted:
-
-- at low ``T`` the cells barely move, and the tiled start stays frozen in place;
-- at ``T = 10`` the kinds sort;
-- at high ``T`` the boundaries are ragged, and the sorting is noisier.
+The temperature sets how often a copy that raises ``H`` is accepted. At low ``T`` the tiled start
+stays almost frozen. At high ``T`` the boundaries are ragged and the sorting is noisier:
 
 ```@example energies
 fig = Figure(size = (900, 300))
@@ -190,8 +176,8 @@ fig
 
 ## Library one-liners
 
-Common terms have one-line forms. They expand to the same `domain => expression` pairs.
-This model is `TwoKinds`, written with them:
+Common terms have one-line forms, which expand to the same `domain => expression` pairs. Here is
+`TwoKinds` again:
 
 ```@example energies
 @potts_model TwoKindsShort begin
@@ -216,17 +202,16 @@ total_energy(short_prob) == total_energy(base)
 ```
 
 The result `true` shows that both forms give the same energy.
-`Surface(kinds...; target, strength)` is the surface term. Use the form that reads better.
-To extend a term, use the written-out form.
+`Surface(kinds...; target, strength)` is the surface term.
 
-Inside `@potts_model`, `Volume` is always the Potts term. In the REPL, after
-`using CairoMakie`, `Volume` is Makie's plot type of the same name. For the help of the
-term, type `?PottsDynamics.Volume`.
+!!! note "`Volume` in the REPL"
+    Inside `@potts_model`, `Volume` is always the Potts term. After `using CairoMakie`, the name
+    is Makie's plot type in the REPL. For the help of the term, type `?PottsDynamics.Volume`.
 
 ## Per-kind parameters
 
-A parameter can be indexed by kind, like `J`. Here the target volume of dark cells is twice
-that of light cells. `V₀[kind]` is a vector with one entry per kind, medium first:
+A parameter can have one value per kind, as `J` has one per pair. Here dark cells get twice the
+target volume of light cells. The medium comes first:
 
 ```@example energies
 @potts_model TwoSizes begin
@@ -251,14 +236,7 @@ vols, kinds = s[:volume][end], s[:kind][end]
 (dark = sum(vols[kinds .== 1]) / count(==(1), kinds), light = sum(vols[kinds .== 2]) / count(==(2), kinds))
 ```
 
-## What you learned
+## Next
 
-- Every energy term is `domain => expression`. `cells(kinds…)` sums over cells, and
-  `contacts` sums over neighboring pairs of sites in different cells.
-- ``\lambda`` sets how tightly a cell holds its volume. A surface term shapes the cell.
-- The contact table decides sorting, mixing or scattering. The temperature sets the
-  fluctuations.
-- Kind-indexed parameters (`J[kind, kind]`, `V₀[kind]`) give each kind its own values.
-
-The [energy manual page](@ref manual-energy) lists every domain and the quantities each
-can read. Next, [Tutorial 2](@ref tutorial-chemotaxis) adds a chemical field.
+The [energy manual page](@ref manual-energy) lists every domain and the quantities each can
+read. [Tutorial 2](@ref tutorial-chemotaxis) adds a chemical that cells follow.

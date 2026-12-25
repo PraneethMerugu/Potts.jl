@@ -1,16 +1,13 @@
-# [Tutorial 5: cell ODEs and ModelingToolkit components](@id tutorial-cell-odes)
+# [ODEs and ModelingToolkit components in cells](@id tutorial-cell-odes)
 
-PottsDynamics.jl puts ordinary differential equations (ODEs) inside cells. You write them as plain
-equations or as ModelingToolkit systems. Inside each cell, chemistry runs on its own time
-scale: a cell-cycle clock, a signaling pathway or a gene network. You will learn:
+Give every cell its own chemistry: a cell-cycle clock, a signaling pathway or a gene network. Here
+a clock runs in each cell and decides when it divides:
 
-- how to write a per-cell ODE and a whole-model ODE in `@equations`;
-- how to choose the ODE solver of a problem;
-- how to put a ModelingToolkit `System` in every cell with `@components`, couple it to the
-  cell and let it trigger division;
-- (advanced) how to add a Boolean gene network.
+```@raw html
+<video src="../cell_odes_cycle.mp4" controls autoplay loop muted playsinline width="420"></video>
+```
 
-The models on this page are generic teaching models.
+You write the chemistry as plain equations, or plug in an existing ModelingToolkit system.
 
 ```@example odes
 using PottsDynamics, CairoMakie
@@ -21,10 +18,8 @@ nothing # hide
 
 ## A cell-cycle clock as a component
 
-You build a ModelingToolkit model from variables, parameters and equations. Here is a
-one-variable cell cycle. The phase `m` grows at rate `r/τ`, so it reaches 1 after `τ` MCS
-(Monte Carlo steps) when `r = 1`. PottsDynamics provides the time variable `PottsDynamics.t` and the
-derivative `PottsDynamics.D`:
+Here is a one-variable cell cycle as a ModelingToolkit system. The phase `m` grows at rate `r/τ`, so
+it reaches 1 after `τ` MCS (Monte Carlo steps) when `r = 1`:
 
 ```@example odes
 using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
@@ -34,8 +29,8 @@ using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
 @named cycle = System([PottsDynamics.D(m) ~ r / τ], PottsDynamics.t)
 ```
 
-`@components cells(cell) cycle = cycle` gives **every cell** of kind `cell` its own copy of
-this system. Inside the model, `cycle.m` is the cell's phase and `cycle.r` its rate:
+`@components` gives **every cell** its own copy. Inside the model, `cycle.m` is the cell's phase and
+`cycle.r` its rate:
 
 ```@example odes
 @potts_model Cycling begin
@@ -72,14 +67,8 @@ Three couplings link the clock to the cell:
 - **The clock triggers division.** `when = cycle.m >= 1` divides the cell, and
   `cycle.m => 0.0` restarts both daughters' clocks.
 
-`D(p) ~ 0.1 - 0.05 * p` is a plain per-cell ODE for the cell variable `p`. The scope of the
-variable decides what the equation is:
-
-- a `cell` variable gives one ODE per cell;
-- a `field` gives a PDE;
-- a `model` variable gives one ODE for the whole model.
-
-`p => Halve()` halves `p` between the daughters.
+`D(p) ~ …` is a plain ODE without a component. The scope of the variable decides what it means: a
+`cell` variable gives one ODE per cell, and a `model` variable one for the whole model.
 
 ```@example odes
 @named cycling = Cycling()
@@ -93,10 +82,6 @@ end
 nothing # hide
 ```
 
-```@raw html
-<video src="../cell_odes_cycle.mp4" controls autoplay loop muted playsinline width="420"></video>
-```
-
 A component's variables are cell variables named `component₊variable` (the `₊` is typed
 `\_+` then Tab). Read them like any other:
 
@@ -104,19 +89,19 @@ A component's variables are cell variables named `component₊variable` (the `�
 phases = sol[:cycle₊m][end]
 alive = sol[:volume][end] .> 0
 fig = Figure(size = (600, 300))
-ax = Axis(fig[1, 1]; xlabel = "cell-cycle phase m", ylabel = "area")
+ax = Axis(fig[1, 1]; xlabel = "cell-cycle phase m", ylabel = "volume (sites)")
 scatter!(ax, phases[alive], sol[:volume][end][alive])
 fig
 ```
 
-The component's uncoupled parameters become model parameters, so `remake` changes them.
-For example, `remake(prob; p = [:cycle₊τ => 30.0])` halves the cycle time.
+The component's other parameters become model parameters. For example,
+`remake(prob; p = [:cycle₊τ => 30.0])` halves the cycle time.
 
 ## Choosing the ODE solver
 
-The problem, not the model, chooses how to integrate the ODEs. The default,
-`ode_solver = ExplicitEuler()`, takes one Euler time step per MCS. `PottsDynamics.RK4(substeps = n)` is the
-classic fourth-order Runge–Kutta method with `n` time steps per MCS:
+The problem, not the model, chooses the solver. The default, `ode_solver = ExplicitEuler()`, takes
+one Euler time step per MCS. `PottsDynamics.RK4(substeps = n)` is the classic fourth-order
+Runge–Kutta method with `n` time steps per MCS:
 
 ```@example odes
 prob_rk4 = remake(prob; ode_solver = PottsDynamics.RK4(substeps = 2))
@@ -134,14 +119,12 @@ sol_adaptive = solve(prob_adaptive, SequentialCPM(); save_everystep = false)
 count(>(0), sol_adaptive[:volume][end])
 ```
 
-`solvers = [p => PottsDynamics.RK4(substeps = 4)]` gives one variable (or one component, `cycle`) its
-own solver. The rest use `ode_solver`. Changing a solver regenerates the code, which takes
-a moment. Changing parameters does not regenerate the code.
+`solvers = [p => PottsDynamics.RK4(substeps = 4)]` gives one variable (or one component, `cycle`)
+its own solver. The rest use `ode_solver`.
 
 !!! note "Time units"
-    By default, one MCS is one unit of ODE time. To match the rates of a published ODE
-    model, change this with `mcs_duration`. `@sweep Metropolis(; temperature = T,
-    mcs_duration = 0.5)` makes one MCS half a time unit.
+    One MCS is one unit of ODE time. To match the rates of a published model, set another
+    duration: `@sweep Metropolis(; temperature = T, mcs_duration = 0.5)`.
 
 ## A model-level ODE
 
@@ -167,15 +150,12 @@ fig
 `@components model drug = sys` adds one instance of a ModelingToolkit system to the whole
 model. An example is a pharmacokinetic model whose dose depends on the cell count.
 
-## Advanced: a Boolean gene network
+## A Boolean gene network
 
-!!! warning "Advanced"
-    This section uses discrete-time ModelingToolkit systems. Skip it on a first reading.
-
-A discrete-time ModelingToolkit system with a `ShiftIndex` clock is a Boolean (or any
-discrete) network. It updates once per MCS. `A(k)` is the new value and `A(k - 1)` the
-previous one. Here `B` follows `A`. `A` switches on when the input `on` is true and `B` was
-off. The pair therefore oscillates once the cell's signal arrives:
+A discrete-time ModelingToolkit system with a `ShiftIndex` clock is a Boolean (or any discrete)
+network. It updates once per MCS: `A(k)` is the new value and `A(k - 1)` the previous one. Here `B`
+follows `A`, and `A` switches on when the input `on` is true and `B` was off. So the pair oscillates
+once the cell's signal arrives:
 
 ```@example odes
 using PottsDynamics.ModelingToolkitBase: ShiftIndex
@@ -207,13 +187,8 @@ sol_grn = solve(PottsProblem(switch, op, (0, 15)), SequentialCPM(); saveat = 1)
 PottsDynamics.jl stores the network nodes as 0/1 cell variables. A node can trigger division
 (`when = grn.A & (volume > 40)`). You can also couple nodes to continuous components.
 
-## What you learned
+## See also
 
-- `D(x) ~ …` in `@equations` is a per-cell ODE for a `cell` variable and a global ODE for a
-  `model` variable.
-- `@components cells(k) name = sys` puts a ModelingToolkit system in every cell. Couple it
-  with `name.param ~ expression` and read it as `name.var`.
-- The problem chooses the integrator: `ode_solver = ExplicitEuler()`, `PottsDynamics.RK4(substeps = n)` or
-  `Adaptive(alg)`, and `solvers = [...]` per variable.
-
-Next, [Tutorial 6](@ref tutorial-links) links cells together.
+[Equations and solvers](@ref manual-equations) is the reference for `@equations` and `@components`.
+[Relation to ModelingToolkit](@ref modelingtoolkit) says what ModelingToolkit does and what
+PottsDynamics.jl does itself.

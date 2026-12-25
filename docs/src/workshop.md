@@ -246,8 +246,8 @@ A layer uses `PottsDynamics.paint!`, `PottsDynamics.LayoutState`, `PottsDynamics
 ## Going further
 
 - Put a cell-cycle clock in the cells of the OpenVT model with `@components`. Make cells
-  divide when the clock completes, instead of at a fixed volume ([Tutorial 5](@ref
-  tutorial-cell-odes)).
+  divide when the clock completes, instead of at a fixed volume ([ODEs in
+  cells](@ref tutorial-cell-odes)).
 - Link the leaders of Exercise 3 to followers on contact. See whether the leaders drag the
-  followers along ([Tutorial 6](@ref tutorial-links)).
-- If you have a GPU, run Exercise 1 on it ([Tutorial 8](@ref tutorial-gpu)).
+  followers along ([Links between cells](@ref tutorial-links)).
+- If you have a GPU, run Exercise 1 on it ([Running on a GPU](@ref tutorial-gpu)).
