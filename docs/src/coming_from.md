@@ -168,6 +168,9 @@ end
     (c[target] - c[source])
 ```
 
+The forms in this section do not cover chemotaxis data that a script sets per cell from
+Python, or the `DisallowChemotaxisBetweenCompartments` attribute of `ChemotaxisByType`.
+
 ### [The Connectivity plugin](@id coming-from-connectivity)
 
 From version 4.7.0 on, the plugin ignores `<Penalty>`. It adds a fixed energy of 64 to each

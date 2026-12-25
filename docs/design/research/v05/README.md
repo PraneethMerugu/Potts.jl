@@ -20,6 +20,7 @@ maintained. `DECISIONS.md` and the merged PRs hold the rulings that followed.
 | `ensemble-replica-slice-2026-12-22.md` | Strided batched replicas on ROCm | D-408, #330 |
 | `ensemble-hw-queue-cap-2026-12-22.md` | `GPU_MAX_HW_QUEUES` and the cap of 8 trajectories | D-407, #329 |
 | `ttfx-probe-2026-12-23.md` | Compile and load times before #334 | #266, #334 |
+| `coming-from-audit.md` | Source lines for every grade in `docs/src/coming_from.md`, at pinned revisions | #255, #358 |
 
 ## Issue drafts
 
