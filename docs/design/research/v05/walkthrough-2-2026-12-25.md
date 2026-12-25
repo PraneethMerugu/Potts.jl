@@ -1,8 +1,9 @@
 # v0.5 release gate walkthrough: friction log (`D-393` / `#256`)
 
-> Follow-up: PR #374 addresses B1, B2, P1, P3, P4 and P5. The log below is as written before it.
+**Final verdict: PASS, 0 blocking items, with the documentation of PR #374 (`790e17052`).** The recheck is at the end of this log. The gate holds once that PR is merged.
+> That PR addresses B1, B2, P1, P3, P4 and P5. The sections before the recheck describe `a73a35cc4`.
 
-**Verdict: BLOCKED, by two missing install lines in the docs (B1, B2).**
+**First verdict, at `a73a35cc4`: BLOCKED, by two missing install lines in the docs (B1, B2).**
 
 The packages themselves passed. The registry install works, and every documented snippet I ran works once the two missing packages are installed. No finding needs a change to package code. After the two documentation fixes, only `cell_odes.md` and `gpu.md` need another check.
 
@@ -117,3 +118,18 @@ The working files (registry and install scripts, block extraction, runners, extr
 model and the logs) were in a temporary workspace and are not in the repository. Relative paths in this
 log, such as `./rc-source`, `depot-clean` and `custom/lure.jl`, refer to that workspace. To repeat the
 walkthrough, follow "What was tested" above.
+
+## Recheck of PR #374 (`790e17052`)
+
+The PR changes documentation only, so the registry packages are unchanged. Each page ran in a new project, in page order, with its own `Pkg.add` lines. The compiled depot of the first walkthrough was reused, so these times leave out most package compilation.
+
+| Page | Result | Blocks passed | Time |
+|:---|:---|---:|---:|
+| `tutorials/cell_odes.md` (B1) | **PASS** | 10/10 | 132 s |
+| `tutorials/gpu.md` (B2), ROCm and CPU code | **PASS** | 4/4 | 111 s |
+| `lib/CorePotts/README.md` (P3) | **PASS** | 1/1 | |
+
+- **B1 resolved.** The install line works in the middle of the session, and the `Adaptive(Tsit5())` block gives 16 cells. The FAQ now names both exceptions.
+- **B2 resolved.** The install line comes before `using AMDGPU`. The note covers the recompilation (P1).
+- **Read, not run.** The renames in `chemotaxis.md` (P5) and `energies.md` (P4), and the four-package install in the GPU note.
+- **Still open, non-blocking.** P2, P6, P7 and P8.
