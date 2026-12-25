@@ -9,7 +9,7 @@
 # <worktree>/test, <worktree>/lib/*/ and <worktree>/lib/*/test. Kaimon needs both kinds:
 # start_session takes a test project (a REPL in that environment), and run_tests looks up the
 # launch settings of the package root. Every entry starts Julia through kaimon-julia.sh (40G
-# scope; test runs wait for A/B windows, CI jobs and gates). Run "remove" before deleting a
+# scope; test runs wait for CI jobs and A/Bs). Run "remove" before deleting a
 # worktree. The file is rewritten atomically; a running Kaimon reads it on the next call.
 set -eu
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/kaimon/projects.json"

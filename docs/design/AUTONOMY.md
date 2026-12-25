@@ -178,7 +178,7 @@ coordinator, each iteration:
    coordinator, not the implementer, as the branch's first commit ("freeze: <item>"), so
    that the reviewer can verify they predate the code.
    - No file is frozen and nothing hashes a test. `lib/PottsModels/test/frozen.toml`,
-     `tools/frozen_diff.jl` and the frozen step in `tools/pc/item.sh` were deleted on
+     `tools/frozen_diff.jl` and the frozen step of the branch checks were deleted on
      2026-11-12 (D-275, user ruling "get rid of all pinning", choice "delete the pins now,
      no replacement") because a pin fires on change rather than on wrongness.
    - An implementer may add tests; it may not edit the acceptance tests it was dispatched
@@ -197,7 +197,7 @@ coordinator, each iteration:
      - No device-code change (kernels, device structs, codegen of device functions): CPU only.
      - Front-end or analysis-only change, with no change to the generated sweep code: no A/B, only the suites and CI.
      - The case set is targeted (D-390); the full set runs nightly.
-     - **Quiet windows.** While an A/B runs there are no research screens and no pushes. The coordinator announces when a window starts and ends, and the spec chat checks the PC queue and asks before launching.
+     - **Quiet windows.** While an A/B runs there are no research screens and no pushes. The coordinator announces when a window starts and ends. On the PC, `tools/pc/ab.sh` and the nightly hold `~/potts-queue/ab.lock`, and every scoped Julia run waits for it (`tools/pc/README.md`).
    - **Defaults.** Two same-commit controls (`<base>-abctl`, `<candidate>-abctl`) and Tuple-cache seeding. Rounds rotate over 8, pinned to CPU 12, and the harness waits for an idle runner and GPU inside the machine lock. The statistic is paired, with a 95 % bootstrap interval.
    - **Verdict.** Let `dev` be the largest control deviation |ratio − 1| and margin = 1.05 − dev.
      - Exit 0 (pass): every candidate/base ≤ margin.
@@ -247,7 +247,7 @@ must justify it in the diff: a name in `PottsDynamics.DSL`, a keyword in its con
     command line), then compare with the same run of the base commit;
   - the pre-merge CPU suites run on GitHub-hosted runners (`pr-tests.yml`, the check "CPU
     tests"), and the implementer or the coordinator runs targeted ROCm verification on the
-    PC for device code (`.paseo/prompts/kaimon.md`, `D-413`); full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
+    PC for device code (`tools/kaimon.md`, `D-413`); full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
     while manual or coordinator local merges still verify the full merged tree;
   - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.
 - **Docs build.** `julia --project=docs docs/make.jl` is a standing suite. P6.1a's docstrings

@@ -140,7 +140,7 @@ end
     @test AFF.ALL == every
     # documents, agent files and benchmarks select only the tests that read them
     for p in (
-            "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", ".paseo/x.yml",
+            "docs/design/DECISIONS.md", "docs/agent-memory/MEMORY.md", "tools/kaimon.md",
             "lib/CorePotts/NOTES.md", "benchmark/gate.jl",
         )
         @test isempty(sel(p))

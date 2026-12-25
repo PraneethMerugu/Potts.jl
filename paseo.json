@@ -11,9 +11,6 @@
     },
     "gate": {
       "command": "timeout -s KILL 1800 \"$HOME/potts-queue/julia-scoped.sh\" --project=benchmark benchmark/gate.jl rocm"
-    },
-    "pueue-status": {
-      "command": "\"$HOME/potts-queue/lane-status.sh\""
     }
   }
 }

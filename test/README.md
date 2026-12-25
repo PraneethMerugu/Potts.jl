@@ -6,7 +6,7 @@ package in `lib/`. The tests are [ReTestItems](https://github.com/JuliaTesting/R
 test items: every `*_tests.jl` file holds `@testitem`s, and the models and helpers that they
 share are `@testsetup` modules or files in `shared/`.
 
-One runner runs them all: `test/runner/PottsTestRunner.jl`. CI, the gate scripts, people at a
+One runner runs them all: `test/runner/PottsTestRunner.jl`. CI, people at a
 REPL and agents call the same function, `run_tests`, and choose what runs with the same
 environment variables.
 
@@ -98,7 +98,6 @@ at the root, `core` in a package that has one. `pattern` is the argument.
 ```
 run_tests(project_path = "<wt>/lib/CorePotts", profile = "qa")
 run_tests(project_path = "<wt>", profile = "GPU", pattern = "device IR")
-run_tests(project_path = "<wt>", profile = "Gate", pattern = "GPU")
 ```
 
 The `kaimon.toml` files are generated: after editing a `test_groups.toml`, run
@@ -106,16 +105,16 @@ The `kaimon.toml` files are generated: after editing a `test_groups.toml`, run
 from the generator's output.
 
 A heavy suite (a group marked `kaimon = "pattern"`, or `All` when the setting is) runs under
-Kaimon (`KAIMON_TEST_RUN_ID` set) only with a pattern. Without one the runner throws and
-names `profile = "Gate"`, which runs the whole suite as a gate lane. The heavy suites are
+Kaimon (`KAIMON_TEST_RUN_ID` set) only with a pattern. Without one the runner throws:
+the whole suite is a direct Julia run (`tools/kaimon.md`). `GROUP=Gate` throws under Kaimon,
+with or without a pattern. The heavy suites are
 `All`, `GPU`, `GPU_corepde`, `GPU_potts` and `PottsModels` at the root, and `All` and
 `core` of `lib/PottsModels`.
 
 Kaimon's summary counts the results of the calling process only, so a package's subprocess
 shows only as a failure of the run. On the PC, Kaimon starts Julia through
-`~/potts-queue/kaimon-julia.sh`, which waits while an A/B or a CI job runs, takes the gate
-lock (shared; exclusive for `profile = "Gate"`), then runs on the gate cores in a 40G scope
-in `potts-gates.slice` with `HSA_OVERRIDE_GFX_VERSION` unset.
+`~/potts-queue/kaimon-julia.sh`, which waits while an A/B or a CI job runs, then runs off the
+benchmark cores in a 40G scope in `potts-gates.slice` with `HSA_OVERRIDE_GFX_VERSION` unset.
 
 ### The gate: `GROUP=Gate`
 
@@ -167,10 +166,8 @@ set. It gets `POTTS_LANE_CPU` (its slot: the first `max_lanes` entries of the `;
 `POTTS_LANE_CPUS` are the slots, and fewer entries run fewer lanes at once),
 `POTTS_LANE_TIMEOUT` and `POTTS_LANE_NAME`. The runner kills a process
 `lane_timeout + POTTS_LANE_GRACE` seconds after it starts (grace: 60 with a launcher, 0
-without). On the PC, the launcher is `tools/pc/lane-julia.sh` (pinned cores, its own 40G
-scope bound to the gate's, `timeout` inside the scope), set by `kaimon-julia.sh` for
-`profile = "Gate"` and by `~/potts-queue/gate.sh <worktree> [lane regex]` (by hand or as a
-pueue `suites` task).
+without). CI runs the `GPU` set without a launcher (`ci.yml`). Do not run the gate by hand on
+the PC: without a launcher, its lanes share one 40G scope (`tools/kaimon.md`).
 
 A group of another package runs in a subprocess, in that package's test environment, with
 the same variables. The subprocess gets `--check-bounds=auto` unless the caller set
