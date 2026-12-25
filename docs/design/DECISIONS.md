@@ -3482,6 +3482,8 @@ Amended by D-349 (2026-11-27): `@discrete_events` and `@terminate` (G1d) are off
 
 ## D-185 OpenVT consortium figures follow the other frameworks' style; paper-model pages are rewritten and merged into one section (2026-10-08; user rulings, confirmed in the coordinator session)
 
+Amended by D-415 (2026-12-25 in PR #371): seven bands replace the five-part page order, and the pages 01, 04, 09 and 10 are frozen again in that layout. Page 15, which this entry also re-froze, is no longer in `reproductions/`.
+
 - **Consortium figures (amends D-156 and D-172 for these figures only).** This covers F1's Potts.jl panel and closeup, the F7 and F8 snapshots, and everything in the submission package (D-180).
   - **F1 colour.** Cells are coloured by area with `coolwarm`, scaled to the panel's own cell-area min–max, on the case (a) 10⁴-cell run.
     - The evidence: CC3D, TST and Artistoo closeups are coolwarm by area. Spearman(area, red−blue) is 0.995, 1.000 and 0.825 respectively.
@@ -7469,6 +7471,8 @@ Amended by D-410 (2026-12-24 in PR #352): the plotting calls of the frozen repro
 
 Amended by D-411 (2026-12-24 in PR #356): the rename `Potts` to `PottsDynamics` also covers the `.jl` scripts under `lib/PottsModels/reproductions/data/`, in a separate commit.
 
+Amended by D-415 (2026-12-25 in PR #371): the frozen reproduction pages 01, 04, 09 and 10 may also change their layout and prose.
+
 - **N1.** `@divide … along =` takes named planes only (`minor_axis()`, `major_axis()`, `RandomPlane()`). A vector plane is `normal = v` (`normal = (1.0, 0.0)`, `normal = o`), and the `normal(v)` wrapper goes. Why: a named plane names an axis the plane contains, while a vector was the plane's normal, so one keyword read two ways 90° apart.
 - **N2.** `Pre(x, k)` becomes `lag(x, k)`. One-argument `Pre(x)` stays ModelingToolkit's (the value before the update).
 - **N3.** `@relations` becomes `@neighborhoods`; `@relationship` stays. The STYLE glossary row changes with it.
@@ -7906,3 +7910,17 @@ Amended by D-414: `compat-1.12.yml` resolves the Project files directly and star
   - Result (PR #364): runners with `emeraldrapids`, `graniterapids`, `znver3` and `znver4` CPUs (7 runs) restored a depot built on `graniterapids` and rebuilt no package of the test and docs environments.
   - Why only there: a package takes longer to compile for four targets, and a job that saves nothing gains nothing. The median times of the workspace packages were 684 s against 399 s (PottsDynamics), 427 s against 232 s (LatticePDE) and 274 s against 149 s (PottsModels).
 - **Open.** The docs build of `docs.yml` moves to `ubuntu-latest` in a later change, when the hosted docs job is fast enough with a restored depot.
+
+## D-415 The paper reproductions are the model pages of the docs; `POTTS_DOCS_PUBLISHED` is retired (2026-12-25; maintainer approval of 2026-12-25; code in #366 and #371; refs #124, #254; amends D-394 (frozen files) and D-185 (page order and layout freeze))
+
+- **Status.** Active (maintainer-approved 2026-12-25).
+- **Frozen files (exception to D-394, layout and prose only).** The reproduction pages `01_merks.jl`, `04_foam.jl`, `09_cell_sorting.jl` and `10_akeeb.jl` may change their layout and prose: the new layout (#366), and the links to the downloads (#371).
+  - Unchanged: seeds, parameters of the existing runs, run lengths, targets, tolerances, pass rules, assertions, the rows of the deviations tables (D-154) and `reproductions/data/**`.
+  - #366 added short illustrative runs. No verdict reads them.
+  - `test/reproductions/01_merks_page_tests.jl` follows the layout: items (f), (g), (h) and (k) changed and item (l) is new in #366. In #371 the opt-in docs build of item (j) no longer sets the retired variable.
+- **Page order (amends D-185).** D-185 set five parts: a short intro, the `@potts_model` code, a minimal run, the results with the deviations table, and a collapsed "Details" section. It re-froze pages 01, 09, 10 and 15 for that layout only; page 15 is no longer in `reproductions/`. #366 replaces the order with seven bands: the question, the runs at paper scale, a quickstart, the model at a glance, visual validation, explore and measure, and one collapsed audit that now holds the deviations table. Pages 01, 04, 09 and 10 are frozen again in this layout. The rest of D-185 stands, including one section with one page per paper.
+- **One docs build.** `docs/make.jl` always renders the four reproductions at `published/<stem>/`, and they carry the `@id model-<name>`. `POTTS_DOCS_PUBLISHED` is removed, with no replacement. Why: with two builds, the deployed site showed the short model pages and not the comparison with the papers, and no CI workflow ran the second build.
+- **Old addresses.** `models/merks/`, `models/foam/`, `models/graner_glazier/` and `models/akeeb/` stay as short pages that link to the reproduction, as D-185 asks for old URLs.
+- **Downloads.** `docs/models/render.jl` writes a script for all seven models and copies the cell-sorting notebook. For the four models the script is a short tour of the model, not the source of the reproduction page.
+- **Ignore rules.** Generated pages are listed in the root `.gitignore`, never in a `.gitignore` under `docs/src`: that file would reach the site and hide pages from the deploy. `docs/make.jl` stops on one.
+- **Models without a reproduction.** Fortuna, OpenVT and Wortel Act keep their pages in `docs/models/`. When a model gets a reproduction page, it gets a line in `REPRODUCTION_PAGES` (`docs/models/render.jl`).
