@@ -11,7 +11,8 @@
 # The cron is 23:30 EST (00:30 EDT), because GitHub starts scheduled runs late. The runs of
 # determinism-nightly.yml (04:00 UTC) started 5.7 to 7.4 h late on 2026-12-17 to 2026-12-24;
 # with that delay this job starts between 05:00 and 07:00 EST. The delay is not constant: it
-# was 8.7 to 20 h on 2026-12-05 to 2026-12-16. The job holds the runner and the pueue lanes, so CI, gates and Kaimon test runs wait for it.
+# was 8.8 to 20 h on 2026-12-05 to 2026-12-16. The job holds the runner and the pueue lanes,
+# so CI, gates and Kaimon test runs wait for it.
 # tools/pc/ci-busy.sh lists this file by name.
 name: Nightly Bench
 
