@@ -540,6 +540,40 @@ end
     end
 end
 
+# The notice of a device run at the default `region` (#242): its whole condition on the CPU,
+# with a backend that is only a type; the runs on the device are in the root's
+# gpu_interfaces_tests.jl.
+@testitem "contact pairs: the notice of a device run at the default region" setup = [
+    CP_contact_pairs,
+] tags = [:corepotts, :contact_pairs] begin
+    using CorePotts: _live_pairs_notice, Exec
+    struct FakeDevice <: CorePotts.KernelAbstractions.Backend end
+    dev, cpu = FakeDevice(), CorePotts.KernelAbstractions.CPU()
+    pairs, none = (; contact_pairs = ContactPairs(Moore(1))), (;)
+    msg = r"contact store.*7 sites apart.*can be approximate.*`region = 1`.*/issues/242"
+    @test @test_logs (:warn, msg) _live_pairs_notice(dev, nothing, pairs, 1, 8)
+    # the region that keeps the default is the one the default chose
+    @test @test_logs (:warn, r"6 sites apart.*pass `region = 2`") _live_pairs_notice(
+        dev, nothing, pairs, 2, 4
+    )
+    # one warning for the trajectories of an ensemble (one logger)
+    @test_logs (:warn, msg) foreach(
+        _ -> _live_pairs_notice(dev, nothing, pairs, 1, 8), 1:64
+    )
+    # no warning: an explicit region, a model without the store, the CPU
+    @test !(@test_logs _live_pairs_notice(dev, 1, pairs, 1, 8))
+    @test !(@test_logs _live_pairs_notice(dev, 3, pairs, 3, 8))
+    @test !(@test_logs _live_pairs_notice(dev, nothing, none, 1, 8))
+    @test !(@test_logs _live_pairs_notice(cpu, nothing, pairs, 1, 8))
+    # `verbose = false` of `init` is `Exec.VERBOSE[]` in its setup
+    @test_logs Base.ScopedValues.with(
+        () -> _live_pairs_notice(dev, nothing, pairs, 1, 8), Exec.VERBOSE => false
+    )
+    # a CPU run at the default region
+    st, lat = cp_state((30, 24), 5, Moore(1); degree = 16)
+    @test_logs init(cp_problem(st, lat, Moore(1)), CheckerboardCPM())
+end
+
 @testitem "contact pairs: a warm step allocates nothing" setup = [CP_contact_pairs] tags = [
     :corepotts, :contact_pairs, :alloc,
 ] begin
