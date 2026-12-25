@@ -3,7 +3,7 @@
 # `::Function` arguments, `Float64` in adapted structs, `@inbounds`, long lines), on the
 # merge base and on the pull request's head. Nothing fails on the numbers: the job writes
 # the comparison to its summary and to one pull request comment that it updates on every
-# push. The Paseo Hub workflow `github-pr-stats` reviews the changes on request.
+# push. The reviewer reads it.
 name: Code stats
 
 on:

@@ -110,12 +110,11 @@ diffs.
 
 ### 7.1 Roles
 
-- **Coordinator / Hub Orchestration.** One coordinator session and event-driven Paseo Hub
-  triggers (`.paseo/triggers/*.yml`, `D-374`).
+- **Coordinator.** One coordinator session. No Hub trigger or bot starts agents (`D-413`).
   - Owns `ROADMAP.md`, `PROGRESS.md`, `DECISIONS.md`, and merge orchestration into `main`.
-  - Dispatches or chains planning, build, decoupled CPU/GPU gates, adversarial review,
-    paired CPU/ROCm A/Bs, and auto-merge (`ready-to-merge`, or `ready-for-human` when
-    `manual-merge` is set).
+  - Dispatches planning, build, targeted ROCm checks, adversarial review and paired CPU/ROCm
+    A/Bs, then adds `ready-to-merge` for the auto-merge, or leaves the merge to the
+    maintainer (`manual-merge`).
   - Does not write feature code itself, except for merge fixes.
 - **Implementers.** Agents with `isolation: "worktree"`, each on branch `feat/<item>` cut
   from the current `main`.
@@ -161,12 +160,14 @@ coordinator, each iteration:
   4. implementer: implement → own suites green → perf gate (§7.3) → report
   5. REVIEW: a fresh reviewer on `git diff main...feat/<item>`; findings go back to the
      same implementer (SendMessage); at most 3 rounds, then a PROGRESS blocker
-  6. MERGE: on a Hub-orchestrated PR (`D-374`), the GitHub check "CPU tests"
-     (`pr-tests.yml`) and the decoupled `needs-gpu-gate`, `needs-review`, and (when
-     required) `bench:ab` / `bench:ab-rocm` advance cleanly under the 1h Hub token cap to
-     `ready-to-merge` -> `.github/workflows/pr-auto-merge.yml` (or
-     `ready-for-human` with `manual-merge`); locally, `git merge --no-ff feat/<item>` once
-     the reviewer approves AND suites/gates pass; tick ROADMAP, log PROGRESS, delete worktree
+  6. MERGE: on a PR (`D-413`), when the GitHub check "CPU tests" (`pr-tests.yml`), the
+     targeted ROCm checks for device code, the review and any required A/B passed, add
+     `ready-to-merge`: `.github/workflows/pr-auto-merge.yml` merges a PR that has an
+     approving GitHub review on its head and none of `needs-human`, `manual-merge` and
+     `blocked`. GitHub does not let authors approve their own PRs, so this needs another
+     account; a single-maintainer PR is merged directly when its review and CI are green.
+     Locally, `git merge --no-ff feat/<item>` once the reviewer approves AND suites/gates
+     pass; tick ROADMAP, log PROGRESS, delete worktree
   7. at a phase end, or on a science question (§7.5): stop and ask; continue other items
      meanwhile when they do not depend on the answer
 ```
@@ -190,7 +191,7 @@ coordinator, each iteration:
      retired with the mechanism it qualified.
 2. **Performance gate** (D-171). "The +5 % gate" is the paired A/B on the PC.
    - **Per PR: targeted** (D-390). `julia benchmark/ab.jl <base> <candidate> <cases> <backend>`, where `<cases>` is the gate cases the change reaches plus `graner_glazier_72`, named by the reviewer. A change on the shared sweep or ownership path uses `graner_glazier_72,merks_100,openvt_monolayer_100,akeeb_99x60`. The backend is the one the change touches: `cpu` for host-only, `rocm` for device-only, both when both.
-   - **Nightly: full set** (D-390). `all` cases on CPU, plus ROCm when device or core files changed, between the last benchmarked `main` and the new head. A regression or an unreadable result is bisected with targeted A/Bs over the PRs merged in the range.
+   - **Nightly: full set** (D-390). `all` cases on CPU, plus ROCm when device or core files changed, between the last benchmarked `main` and the new head (`.github/workflows/nightly-bench.yml`, D-413). A regression or an unreadable result is bisected with targeted A/Bs over the PRs merged in the range.
    - **Batches and scope** (D-242).
      - One paired A/B per batch of core items, against main, with the same gate. If the batch fails, bisect within it.
      - No device-code change (kernels, device structs, codegen of device functions): CPU only.
@@ -245,9 +246,8 @@ must justify it in the diff: a name in `PottsDynamics.DSL`, a keyword in its con
     shows no other busy Julia process (never `pgrep -f`/`pkill -f`: they match their own
     command line), then compare with the same run of the base commit;
   - the pre-merge CPU suites run on GitHub-hosted runners (`pr-tests.yml`, the check "CPU
-    tests"), and a decoupled trigger runs targeted ROCm verification
-    (`github-pr-gate-gpu.yml`, `D-374`), so every stage finishes strictly within
-    the 1h Hub token cap; full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
+    tests"), and the implementer or the coordinator runs targeted ROCm verification on the
+    PC for device code (`.paseo/prompts/kaimon.md`, `D-413`); full `GROUP=Gate` ROCm `GPU` runs on `main` post-merge CI (`ci.yml`),
     while manual or coordinator local merges still verify the full merged tree;
   - Benchmarks run on the reserved cores 12–13 (14–15 for a second agent), never alongside a CI job. The coordinator holds pushes to `main` during a benchmark window, because each push starts CI on the same PC.
 - **Docs build.** `julia --project=docs docs/make.jl` is a standing suite. P6.1a's docstrings

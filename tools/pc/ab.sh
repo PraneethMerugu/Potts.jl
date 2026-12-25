@@ -13,10 +13,10 @@
 set -u
 ITEM=$1 BASE=$2 CAND=$3 CASES=$4 BACKEND=$5
 P=${PUEUE:-$HOME/.local/bin/pueue}
-CI=$HOME/potts-ci S=$HOME/potts-ci/$ITEM-status
-mkdir -p "$CI"
+CIDIR=$HOME/potts-ci S=$HOME/potts-ci/$ITEM-status
+mkdir -p "$CIDIR"
 export PATH=$HOME/.juliaup/bin:$PATH
-echo $$ > "$CI/$ITEM-ab-$BACKEND.pid"
+echo $$ > "$CIDIR/$ITEM-ab-$BACKEND.pid"
 
 count() { # count <group> <state>: tasks of that group in that state; exits if pueue fails
     local json n
@@ -51,14 +51,14 @@ echo "ab-$BACKEND window start $(date +%H:%M) pid=$$" >> "$S"
 # Close the window even if this script is killed (pueue kill sends TERM)
 trap 'echo "ab-$BACKEND window end $(date +%H:%M) (aborted)" >> "$S"; exit 143' TERM INT HUP
 
-cd "$CAND" && julia benchmark/ab.jl "$BASE" "$CAND" "$CASES" "$BACKEND" > "$CI/$ITEM-ab-$BACKEND.log" 2>&1
+cd "$CAND" && julia benchmark/ab.jl "$BASE" "$CAND" "$CASES" "$BACKEND" > "$CIDIR/$ITEM-ab-$BACKEND.log" 2>&1
 code=$?
 echo "ab-$BACKEND $code" >> "$S"
 trap - TERM INT HUP
 echo "ab-$BACKEND window end $(date +%H:%M)" >> "$S"
 
 # Release paused lanes unless another A/B waits or the coordinator holds them.
-if [ "$(count ab Queued)" = 0 ] && [ ! -e "$CI/lane-s.hold" ]; then
+if [ "$(count ab Queued)" = 0 ] && [ ! -e "$CIDIR/lane-s.hold" ]; then
     for g in suites heavy-models; do
         "$P" group 2>/dev/null | grep -qw "$g" && "$P" start --group "$g" > /dev/null
     done

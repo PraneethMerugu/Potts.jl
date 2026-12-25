@@ -10,7 +10,7 @@
 - [ ] Formatting (`Runic`) & QA (`CorePotts_qa`, `PottsDynamics_qa`, etc.)
 - [ ] CPU tests (Kaimon `profile=` runs / the gate, `GROUP=Gate`: paste `summary.txt`)
 - [ ] ROCm GPU + `DeviceIRScan` (`GROUP=GPU` when touching `src/`, `lib/CorePotts/src/`, `lib/LatticeFields/src/`, or `ext/`)
-- [ ] Performance (`benchmark/gate.jl`, or `benchmark/ab.jl` if `bench:ab`)
+- [ ] Performance (`benchmark/gate.jl`, and a targeted `benchmark/ab.jl` if the generated sweep code changed, D-390)
 - [ ] Docs build (`julia --project=docs docs/make.jl` if docs/docstrings changed)
 
 Notes / measured output:

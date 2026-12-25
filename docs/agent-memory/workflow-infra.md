@@ -1,11 +1,11 @@
 # Workflow, Compute Infrastructure & Factory Rules
 
-Execution, queue management, Kaimon REPL usage, and Paseo Hub factory topology on `rocm-pc`.
+Execution, queue management, and Kaimon REPL usage on `rocm-pc`.
 
-## 1. Option A Factory Architecture (`paseo-hub-factory-ruling`, 2026-11-30)
+## 1. GitHub Flow (`D-413`; the Hub factory of 2026-11-30 is retired)
 
-- **Single source of truth:** GitHub `PraneethMerugu/Potts.jl` targeting **`main`** (Issues, Milestones, PR state-machine labels), paired with **1 Discord server** (`#engine`, `#models` Forum, `#bugs-ci`, `#compute-ops`) and versioned `.paseo/` workflows/triggers. No Beads alongside GitHub Issues.
-- **Self-hosted Paseo Hub on `rocm-pc`:** Tailscale Funnel (`tailscale funnel --bg 3000`) with `PASEO_HUB_APP_URL`, `PASEO_HUB_TRUSTED_CLIENT_IP_HEADER=x-forwarded-for`, restricted `PASEO_REGISTRATION_MODE`, separate GitHub OAuth App (user login) and self-owned GitHub App (`[bot]` PRs/webhooks), plus Discord **Message Content Intent**.
+- **Single source of truth:** GitHub issues, milestones and PRs targeting **`main`**. No Hub triggers, `@paseo` bots or Discord alerts: a coordinator session dispatches the work.
+- **Runners:** CPU suites, Julia 1.12 compat and check-bounds run on `ubuntu-latest`. `rocm-pc` runs `ci.yml` (ROCm GPU group), `docs.yml`, `determinism-nightly.yml` and `nightly-bench.yml`. No workflow runs ROCm on a PR: run the targeted ROCm checks by hand.
 - **Scaling & human gates:** Isolated worktrees (`git worktree`), centralized model tiers, ≤ 2 autonomous fix retries before `needs-human`, and human merge gates on `main`. Never force-push (`D-025`).
 
 ## 2. `rocm-pc` Compute & Process Rules (`pc-kill-policy`, `pc-queue-two-lanes`, `D-248`)
