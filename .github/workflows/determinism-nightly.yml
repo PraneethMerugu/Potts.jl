@@ -28,6 +28,6 @@ jobs:
           TMPDEPOT=$(mktemp -d)
           trap 'rm -rf "$TMPDEPOT"' EXIT
           export JULIA_DEPOT_PATH="$TMPDEPOT:$HOME/.julia"
-          $PIN julia --startup-file=no --project=. -e 'using Pkg; Pkg.resolve(; io=devnull); Pkg.instantiate(; io=devnull); Pkg.precompile()'
+          $PIN julia --startup-file=no --project=. -e 'using Pkg; Pkg.instantiate(; io=devnull); Pkg.precompile()'
           $PIN julia --startup-file=no --project=lib/PottsModels/test -e 'using Pkg; Pkg.precompile()'
           $PIN julia --startup-file=no tools/fingerprint_compare.jl

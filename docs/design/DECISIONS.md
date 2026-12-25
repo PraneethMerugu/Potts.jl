@@ -7132,7 +7132,7 @@ Amended by D-413: the Hub flow, `pr-cpu-review.yml` and the `ci-notify.yml` aler
 
 Amended by D-414 (proposed): the "Lock" item is retired. The rest stands.
 
-Amended by PR #362 (`5b0135c64`, 2026-12-25): `gate.sh`, the Kaimon profile `Gate` and `tools/pc/ci-busy.sh` are removed. Reproduce a failure on `rocm-pc` with a targeted Kaimon run or a direct run through `julia-scoped.sh` (`tools/kaimon.md`).
+Amended by PR #362 (`5b0135c64`, 2026-12-25): `gate.sh` and `tools/pc/ci-busy.sh` are removed, and the runner refuses the Kaimon profile `Gate`. Reproduce a failure on `rocm-pc` with a targeted Kaimon run or a direct run through `julia-scoped.sh` (`tools/kaimon.md`).
 
 ## D-383 The per-pair contact store (RL3) is built on the lockless checkerboard without RL1; a full row fails the run; read contract (2026-12-08; W5.3c G6b, issue #111, PR #194; amends `parallel-mechanisms.md` §5.1 and §5.9)
 
@@ -7860,6 +7860,8 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
 - Neither commit changes a seed, target, tolerance, parameter, run length or record.
 - **History keeps the old name.** These are not edited: past entries of this file (except the "Amended by" lines), `docs/design/research/`, `docs/design/cutover/`, `AUDIT.md`, `MONOREPO_MIGRATION_PLAN.md`, `ROADMAP.md`, `PROGRESS.md` and `docs/agent-memory/`. The active files of `docs/agent-memory/` follow in #357.
 
+Amended by D-414 (proposed): `lock_rename.sh` is removed, because CI keeps no lock. In an old local checkout, delete `Manifest.toml` and run `Pkg.instantiate()`.
+
 ## D-412 Deprecation shims after registration, and the freeze exception for `EnsembleBatched` (2026-12-24; maintainer rulings of 2026-12-16 and 2026-12-23, recorded late; amends D-254, D-393 and D-408)
 
 - **Status.** Active (maintainer-approved 2026-12-24). It records maintainer rulings of 2026-12-16 and 2026-12-23. The approval includes the exemption of the experimental names (D-397).
@@ -7882,15 +7884,18 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
 
 Amended by PR #362 (`5b0135c64`, 2026-12-25): `.paseo/` is removed completely, and its Kaimon rules move to `tools/kaimon.md`. The nightly A/B holds `~/potts-queue/ab.lock` and pauses no lanes, because pueue is gone (D-248).
 
+Amended by D-414 (proposed): `compat-1.12.yml` resolves the Project files directly and starts from no lock.
+
 ## D-414 Standard Julia caching in CI: no dependency lock, one shared depot built for several CPUs (2026-12-24; #238; supersedes D-272; amends D-382 (Lock), D-411 (`lock_rename.sh`) and D-413 (the lock of the 1.12 lane))
 
 - **Status.** Proposed (maintainer rulings of 2026-12-24 on the direction: standard Julia caching, #238 on GitHub-hosted runners only, `docs.yml` stays on `rocm-pc` for now).
-- **No lock.** CI starts from no saved Manifest. Each job runs `Pkg.instantiate()` in a checkout without a Manifest: Pkg updates the registry and resolves the Project files. Removed: the `potts-lock-` cache entries, the `lock` job of `ci.yml`, the `seed-lock` job of `cache-warm.yml`, the `update_deps` inputs, the copies from `~/potts-ci/Manifest.toml`, `lock_rename.sh` and `manifest_diff.jl`.
+- **No lock.** CI starts from no saved Manifest. Each job runs `Pkg.instantiate()` in a checkout without a Manifest: Pkg updates the registry and resolves the Project files. In `determinism-nightly.yml` a temporary depot comes first, so `Pkg.instantiate()` reads the registry of `~/.julia` and does not refresh it. Removed: the `potts-lock-` cache entries, the `lock` job of `ci.yml`, the `seed-lock` job of `cache-warm.yml`, the `update_deps` inputs, the copies from `~/potts-ci/Manifest.toml`, `lock_rename.sh` and `manifest_diff.jl`.
   - Reason: the lock had stopped working. The last entry that a green run saved is from 2026-12-10. After it, every run started from a hand-seeded entry of 2026-12-18.
   - Cost: a new release of a dependency can break a green commit again, which is what D-272 prevented. The `[compat]` entries are the only bound. The CPU jobs and the GPU job upload the Manifest that they resolved, so two runs can be compared.
 - **One depot, saved only on `main`.** `cache-warm.yml` saves the Julia depot with `julia-actions/cache`. The other GitHub-hosted jobs restore it with `actions/cache/restore`, in `.github/actions/julia-depot`.
   - Reason: `julia-actions/cache` v3.5.0 has no restore-only mode. A depot is about 1.5 GB compressed, a pull request runs up to 23 jobs that need it, and GitHub keeps 10 GB of caches for the repository. Saves from pull requests would push out the depot of `main`.
   - The action repeats the path list of `julia-actions/cache`, because GitHub matches an entry by its paths. `cache-warm.yml` pins the version, and its second job fails when it cannot restore the new depot.
+  - A push to `main` updates the last depot. The scheduled and dispatched runs build a new one, because the action removes no old packages, artifacts or compile caches from a depot on `main`.
   - The 1.12 lane has no saved depot.
 - **`JULIA_CPU_TARGET` (#238).** Only the job of `cache-warm.yml` that builds the depot sets it, to the target list of the official Julia binaries: `generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)`. Every other job, hosted or on `rocm-pc`, compiles for its own CPU and loads the caches of the depot.
   - Reason: Julia rejects a compile cache that does not fit the CPU, and GitHub mixes AMD and Intel runners. In 14 docs jobs of pull requests (2026-12-23 to 2026-12-25), all with a restored depot, 9 rebuilt 515 to 554 packages in 1255 to 2006 s, and 5 rebuilt 2 to 13 packages in 401 to 726 s.

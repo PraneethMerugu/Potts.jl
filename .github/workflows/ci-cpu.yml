@@ -2,7 +2,7 @@
 # (docs/design/research/ci-shard-and-rocm-slim-plan.md §2.2, §2.5, §2.6, §4 Phase 3).
 #
 # The authority for the CPU suites of `main` (ci.yml on rocm-pc runs the ROCm GPU group). It
-# runs the 20 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
+# runs the 21 jobs of plan §2.2, the table in .github/ci/affected.jl that pr-tests.yml
 # filters: the CPU groups in file shards (POTTS_TEST_SHARD, weights in each test
 # directory's shard_weights.toml), plus LatticeFields and CorePotts under
 # --check-bounds=yes. Coverage runs on the groups that rocm-pc covered before (not
@@ -11,7 +11,7 @@
 # them and merges the coverage of all jobs (coverage_summary.jl --roots, non-gating).
 #
 # A push that changes only files no test reads (design notes, agent memory) runs no job;
-# every other push runs all 20 (affected.jl `--any`).
+# every other push runs all 21 (affected.jl `--any`).
 #
 # The jobs restore the depot that cache-warm.yml saves and save nothing.
 name: CI (CPU)
@@ -157,7 +157,7 @@ jobs:
             done
             n=$(ls out | wc -l)
             echo
-            echo "$n of 20 jobs uploaded a result."
+            echo "$n of 21 jobs uploaded a result."
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Coverage summary across all jobs (non-gating, H4)
         continue-on-error: true

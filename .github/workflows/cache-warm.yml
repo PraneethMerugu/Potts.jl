@@ -4,9 +4,11 @@
 #
 # Runs on pushes to `main` that change a Project or package code (stale compile caches) or
 # this machinery, twice a week (new dependency releases, and GitHub evicts an entry that
-# nobody reads for 7 days), and on dispatch.
+# nobody reads for 7 days), and on dispatch. A push updates the last depot. The other runs
+# build a new one (about 80 min), so the files of old dependency and Julia versions do not
+# pile up: on `main`, julia-actions/cache removes nothing from a depot.
 #
-# Nothing deletes the older depots: over 10 GB, GitHub evicts the entry that was read least
+# Nothing deletes the older entries: over 10 GB, GitHub evicts the entry that was read least
 # recently, and jobs read only the newest.
 name: Cache warm
 
@@ -56,13 +58,18 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1.13'
-      # Restores the last depot, and saves the new one after the last step. The exact
+      # Restores the last depot, and saves this one after the last step. The exact
       # version: .github/actions/julia-depot repeats its path list.
       - uses: julia-actions/cache@v3.5.0
         with:
           cache-name: julia-depot-1.13
           include-matrix: 'false'
           save-always: 'false'
+          # off `main` it would delete older entries, which needs `actions: write`
+          delete-old-caches: 'false'
+      - name: Start from an empty depot
+        if: github.event_name != 'push'
+        run: rm -rf ~/.julia/{artifacts,packages,registries,compiled,scratchspaces,logs,cache}
       - name: Runner CPU and instantiate
         run: |
           lscpu | grep -m1 'Model name' || true
