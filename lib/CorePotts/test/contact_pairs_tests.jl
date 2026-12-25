@@ -550,7 +550,7 @@ end
     struct FakeDevice <: CorePotts.KernelAbstractions.Backend end
     dev, cpu = FakeDevice(), CorePotts.KernelAbstractions.CPU()
     pairs, none = (; contact_pairs = ContactPairs(Moore(1))), (;)
-    msg = r"per-pair contact store.*7 sites apart.*ΔH .* approximate.*`region = 1`.*#242"
+    msg = r"contact store.*7 sites apart.*can be approximate.*`region = 1`.*/issues/242"
     @test @test_logs (:warn, msg) _live_pairs_notice(dev, nothing, pairs, 1, 8)
     # the region that keeps the default is the one the default chose
     @test @test_logs (:warn, r"6 sites apart.*pass `region = 2`") _live_pairs_notice(

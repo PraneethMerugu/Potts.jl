@@ -512,7 +512,7 @@ default_parts(N::Int) = max(2, round(Int, 64^(1 / N)))
 
 # A model that keeps the per-pair contact store (an `interfaces` term) on a device at the
 # default `region` (#242): copies on neighboring cells run at once and read each other's
-# moments live, so the energy change of an accepted copy is approximate. A notice at
+# moments live, so the energy change of an accepted copy can be approximate. A notice at
 # `init`, silent with `verbose = false`; `maxlog` keeps it to one for all the trajectories
 # of an ensemble, and one per session. `b`, `k`: the side of a sub-region that the default
 # chose and the parts. Returns whether the run is such a run.
@@ -523,11 +523,13 @@ function _live_pairs_notice(backend, region, ctx, b, k)
         "CheckerboardCPM on a device at the default `region`, with a per-pair contact \
             store (an `interfaces` term): copies on neighboring cells, ",
         (k - 1) * b, " sites apart or more, run at once and read each other's live \
-            moments, so the ΔH of an accepted copy is approximate. For an exact ΔH (to \
-            rounding), pass a `region` with (parts - 1) × region of about two cell \
-            diameters: `CheckerboardCPM(; region = 3)` for 18-site cells in 2D, a slower \
-            run. To keep the default without this warning, pass `region = ", b,
-        "`. See #242 and the docs page Known issues. This warning shows once"
+            moments, so the ΔH of an accepted copy can be approximate. For an exact ΔH \
+            (to rounding), pass a `region` with (parts - 1) × region at least about twice \
+            the longest cell length: `CheckerboardCPM(; region = 3)` with the default \
+            `parts` for 18-site cells in 2D, a slower run. To keep the default without \
+            this warning, pass `region = ", b, "`. See the docs page Known issues and \
+            https://github.com/PraneethMerugu/PottsDynamics.jl/issues/242. This warning \
+            shows once"
     ) maxlog = 1
     return true
 end
