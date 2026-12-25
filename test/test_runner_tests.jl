@@ -461,7 +461,7 @@ end
     withenv("KAIMON_TEST_RUN_ID" => "7") do
         for (t, g) in heavy
             msg = argument_error(() -> check(t, g, nothing))
-            @test occursin("GROUP=$g", msg) && occursin("profile = \"Gate\"", msg)
+            @test occursin("GROUP=$g", msg) && occursin("tools/kaimon.md", msg)
             @test check(t, g, r"lockless") === nothing          # with a pattern it runs
         end
         @test check(root, "PottsDynamics_core", nothing) === nothing    # not a heavy group
@@ -470,7 +470,7 @@ end
         withenv("GROUP" => "GPU", "POTTS_TEST_NAME" => nothing) do
             run() = PottsTestRunner.run_tests(TESTDIRS["PottsDynamics"], String[])
             msg = argument_error(run)
-            @test occursin("profile = \"Gate\"", msg)
+            @test occursin("tools/kaimon.md", msg)
         end
     end
     withenv("KAIMON_TEST_RUN_ID" => nothing) do

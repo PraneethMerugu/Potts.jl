@@ -356,8 +356,8 @@ end
 
 Under Kaimon (`KAIMON_TEST_RUN_ID` set), a group that `test_groups.toml` marks
 `kaimon = "pattern"` (a heavy suite: the setting marks `All`) runs only with an item-name
-pattern. Without one this throws an `ArgumentError` that names the gate: a whole heavy suite
-runs as a lane of `GROUP=Gate` (Kaimon's `profile = "Gate"`).
+pattern. Without one this throws an `ArgumentError`: a whole heavy suite runs outside
+Kaimon.
 """
 function check_kaimon_rule(t::GroupTable, group::AbstractString, name)
     isempty(envstr("KAIMON_TEST_RUN_ID")) && return nothing
@@ -371,9 +371,8 @@ function check_kaimon_rule(t::GroupTable, group::AbstractString, name)
     throw(
         ArgumentError(
             "GROUP=$group in $(t.testdir) is a heavy suite: under Kaimon it runs only with \
-            an item-name pattern. Run the whole suite as a gate lane: Kaimon's run_tests \
-            with project_path = <worktree>, profile = \"Gate\" and pattern = <lane set> \
-            (test/README.md), or ~/potts-queue/gate.sh <worktree> <lane set>"
+            an item-name pattern. Run the whole suite with Julia directly \
+            (tools/kaimon.md)"
         )
     )
 end
@@ -732,8 +731,7 @@ function run_limited(cmd, io, limit, grace)
 end
 
 # The launcher of the lanes' processes: POTTS_LANE_JULIA (a script that takes Julia's
-# arguments: on the PC, tools/pc/lane-julia.sh pins the lane's cores and runs it in its own
-# memory scope under `timeout`), else this Julia.
+# arguments, for example to pin the lane's cores or cap its memory), else this Julia.
 function lane_launcher()
     l = envstr("POTTS_LANE_JULIA")
     return isempty(l) ? (Base.julia_cmd(), false) : (Cmd([l]), true)

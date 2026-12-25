@@ -15,16 +15,17 @@ One Julia ≥ 1.13 workspace (`julia = "1.12 - 1.13"`): root [Project.toml](Proj
 
 **Gitignored paths:** `rg` and `grep_code` skip `.gitignore`d files—read `docs/references/`, `docs/src/status.md`, and `docs/design/research/author-questions/` explicitly when needed.
 
-## Compute, Pueue & Kaimon (`rocm-pc`)
+## Compute & Kaimon (`rocm-pc`)
 
-- **40G scope + timeout:** Run fresh Julia processes through `~/potts-queue/julia-scoped.sh` (`MemoryMax=40G` systemd scope) wrapped in `timeout -s KILL <secs>`.
-- **Never kill processes manually:** Never use `kill`, `pkill`, or `pgrep -f`/`pkill -f` (self-match hazard). Poll saved PIDs (`kill -0 $pid`) or `pueue status`.
-- **Pueue lanes:** `suites` (`slots=1`, cores `0-11,16-27`), `ab` (`slots=1`, exclusive quiet machine), and `heavy-models`.
-- **Quiet A/B windows:** Check `pueue status --group ab` first. While an `ab` runs, **do not push to `main` (restarts ~30 min CI), run Kaimon `ex`, or start suites/screens**.
+Rules: [tools/kaimon.md](tools/kaimon.md); scripts: [tools/pc/README.md](tools/pc/README.md).
+
+- **40G scope + timeout:** Run every direct Julia job as `timeout -s KILL <secs> ~/potts-queue/julia-scoped.sh <julia args>` (`MemoryMax=40G`, no swap), e.g. `GROUP=<group> ... --project=test test/runtests.jl`.
+- **No process killing:** Never run `kill`, `pkill`, or `pgrep -f`/`pkill -f` (self-match hazard). Poll saved PIDs (`kill -0 $pid`).
+- **Quiet A/B windows:** An A/B (`~/potts-queue/ab.sh <base-dir> <cand-dir> <cases> <cpu|rocm>`, or the nightly `nightly-bench.yml`) holds `~/potts-queue/ab.lock`, and scoped runs wait for it. While `flock -ns ~/potts-queue/ab.lock true` fails, do not push to `main` (it starts ~30 min of CI) and do not run Kaimon `ex`.
 - **Kaimon MCP (`http://localhost:2828/mcp`):**
-  - Register worktrees with `~/potts-queue/kaimon-register.sh add <wt>` (and `remove <wt>` before deleting).
-  - Iterate in a private warm session: `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → `run_tests(name="...")` via `ex`; shut down (`manage_repl shutdown`) when done.
-  - Verify fixes in a clean process via **targeted** `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, profile="<group>", pattern="...")`: the profile is the test group (generated `kaimon.toml`; `profile="gpu"` in a package or `profile="GPU", pattern="<regex>"` at the root for ROCm). Call `check_tests` once after its `~eta`. Full or multi-suite gates (including the full `GPU` group) run only as `GROUP=Gate` via `~/potts-queue/gate.sh <wt> '<lanes>'` (Bash `run_in_background` with `timeout: 7200000`, or a pueue `suites` task when it can pass 2 h, as with `GPU`; `.paseo/prompts/kaimon.md`); A/Bs run only through the pueue `ab` lane. The runner refuses full `PottsModels`, full `GPU` or `All` under Kaimon without a pattern. Rules: [.paseo/prompts/kaimon.md](.paseo/prompts/kaimon.md). Never report `ex` timings as gates or A/Bs.
+  - Register worktrees with `~/potts-queue/kaimon-register.sh add <wt>` (`remove <wt>` before cleanup).
+  - Iterate in a private session: `start_session(project_path=<wt>/test or <wt>/lib/<Pkg>/test, private=true)` → `include("<wt>/test/runner/session.jl")` → `run_tests(name="...")` via `ex`; shut down (`manage_repl shutdown`) when finished. Never report `ex` timings.
+  - Verify fixes in a clean process via **targeted** `run_tests(project_path=<wt>/lib/<Pkg> or <wt>, profile="<group>", pattern="...")`: the profile is the test group (generated `kaimon.toml`; `profile="gpu"` in a package or `profile="GPU", pattern="<regex>"` at the root for ROCm). Call `check_tests` once after its `~eta`. Full `PottsModels`, `GPU` or `All` need a pattern under Kaimon; CI runs the whole suites.
 
 ## Code Rules (`INTERNALS §5` & `D-046`)
 

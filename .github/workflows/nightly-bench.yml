@@ -1,19 +1,18 @@
 # The nightly paired A/B of `main` on rocm-pc (D-390): the last benchmarked commit
 # (~/potts-ci/last-benchmarked-main.txt) against the head, on every gate case, on the CPU and,
-# when package source or a Project.toml changed, on ROCm; then benchmark/graner.jl. tools/pc/nightly-bench.sh
-# has the steps, the results and the reason that the A/B runs inside this job and not as a
-# pueue task.
+# when package source or a Project.toml changed, on ROCm; then benchmark/graner.jl.
+# tools/pc/nightly-bench.sh has the steps, the results and the lock that keeps the A/B alone on
+# the machine.
 #
-# A pass advances the last benchmarked commit. A disturbed run or a busy machine leaves it, so
+# A pass advances the last benchmarked commit. A disturbed run or a busy lock leaves it, so
 # the next night times the range again. A regression or an unreadable result leaves it too and
 # files an issue, one per unresolved range.
 #
 # The cron is 23:30 EST (00:30 EDT), because GitHub starts scheduled runs late. The runs of
 # determinism-nightly.yml (04:00 UTC) started 5.7 to 7.4 h late on 2026-12-17 to 2026-12-24;
 # with that delay this job starts between 05:00 and 07:00 EST. The delay is not constant: it
-# was 8.8 to 20 h on 2026-12-05 to 2026-12-16. The job holds the runner and the pueue lanes,
-# so CI, gates and Kaimon test runs wait for it.
-# tools/pc/ci-busy.sh lists this file by name.
+# was 8.8 to 20 h on 2026-12-05 to 2026-12-16. The job holds the runner, so CI and
+# Kaimon test runs wait for it.
 name: Nightly Bench
 
 on:
@@ -52,10 +51,6 @@ jobs:
         run: |
           unset HSA_OVERRIDE_GFX_VERSION
           bash tools/pc/nightly-bench.sh run
-      - name: Release the pueue lanes
-        # `run` releases them itself; this covers a run that was cancelled or killed
-        if: always()
-        run: bash tools/pc/nightly-bench.sh release
       - name: Summary
         if: ${{ !cancelled() }}
         run: cat "$NIGHTLY_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
@@ -69,7 +64,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       - name: File an issue
-        # `!cancelled()`: a failed release or upload must not suppress the issue
+        # `!cancelled()`: a failed upload must not suppress the issue
         if: ${{ !cancelled() && (steps.bench.outputs.result == 'regression' || steps.bench.outputs.result == 'unreadable') }}
         env:
           GH_TOKEN: ${{ github.token }}
