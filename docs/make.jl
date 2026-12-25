@@ -3,16 +3,15 @@
 # The "Paper models" section (D-185) opens with the gallery, `models/index.md`, and has one
 # page per paper:
 #
-# - Default build: the model pages rendered from the Literate scripts in `docs/models/` (see
-#   `docs/models/render.jl`), at `models/<name>/`.
-# - `POTTS_DOCS_PUBLISHED=true`: the paper reproductions in
-#   `lib/PottsModels/reproductions/*.jl` are rendered by Literate into `docs/src/published/`
-#   (generated, gitignored) and replace the model page of their paper. The old URL
-#   `models/<name>/` becomes a short page linking to `published/<NN_name>/`. A model with no
-#   reproduction page (Wortel Act) keeps its model page in both builds.
+# - The paper reproductions, `lib/PottsModels/reproductions/*.jl`, are rendered by Literate
+#   into `docs/src/published/` (generated, gitignored). The old URL of such a model,
+#   `models/<name>/`, is a short page linking to `published/<NN_name>/`.
+# - A model with no reproduction (Fortuna, OpenVT, Wortel Act) has a model page at
+#   `models/<name>/`, rendered from its Literate script in `docs/models/` (see
+#   `docs/models/render.jl`).
 #
-# Either way the heading of each paper's page carries the `@id model-<name>`, so
-# `[…](@ref model-merks)` reaches the paper's page in both builds.
+# The heading of each paper's page carries the `@id model-<name>`, so `[…](@ref model-merks)`
+# reaches it.
 # `POTTS_FULL_REPRODUCTION=true` makes the reproduction pages run their full-size ensembles.
 #
 # `POTTS_DOCS_DEPLOY_ONLY=true` builds nothing: it pushes an existing `docs/build` to
@@ -44,19 +43,29 @@ const SRC = joinpath(@__DIR__, "src")
 const REPRODUCTIONS = joinpath(dirname(@__DIR__), "lib", "PottsModels", "reproductions")
 const PUBLISHED = joinpath(SRC, "published")
 const MODELS = joinpath(SRC, "models")
-const WITH_PUBLISHED = get(ENV, "POTTS_DOCS_PUBLISHED", "false") == "true"
 
-# One page per paper, in the order of the status page: the reproduction page's stem, the
-# model page it replaces (`docs/models/<name>.jl`, `@id model-<name>`), and its title in
-# the navigation. A reproduction script not listed here is added after these, under its
-# own heading. A paper with no model page (no `docs/models/<name>.jl`) gets no short page at
-# `models/<name>/`, and appears only in the published build.
+# Documenter copies a `.gitignore` under `docs/src` into the site, and the `git add` of
+# `deploydocs` obeys it: the files it matches would be missing from the deployed site, with
+# no error.
+for (dir, _, files) in walkdir(SRC)
+    ".gitignore" in files && error(
+        "$(joinpath(dir, ".gitignore")) would hide pages from the deploy; move its \
+        patterns to the .gitignore at the root of the repository"
+    )
+end
+
+# The model pages, the scripts to download, and which model has a reproduction page
+# (`REPRODUCTION_PAGES`)
+include(joinpath(@__DIR__, "models", "render.jl"))
+
+# The papers' pages in the order of the status page: the model (`docs/models/<name>.jl`,
+# `@id model-<name>`) and its title in the navigation.
 const PAPER_PAGES = [
-    ("01_merks", "merks", "Vasculogenesis (Merks et al. 2006, 2008)"),
-    ("04_foam", "foam", "Foam rheology (Jiang et al. 1999)"),
-    ("09_cell_sorting", "graner_glazier", "Cell sorting (Graner & Glazier 1992)"),
-    ("10_akeeb", "akeeb", "Leader–follower invasion (Akeeb, Marcus & Jiang 2026)"),
-    ("14_fortuna", "fortuna", "Nucleus migration (Fortuna et al. 2020)"),
+    ("merks", "Vasculogenesis (Merks et al. 2006, 2008)"),
+    ("foam", "Foam rheology (Jiang et al. 1999)"),
+    ("graner_glazier", "Cell sorting (Graner & Glazier 1992)"),
+    ("akeeb", "Leader–follower invasion (Akeeb, Marcus & Jiang 2026)"),
+    ("fortuna", "Nucleus migration (Fortuna et al. 2020)"),
 ]
 # model pages that are not reproductions of a paper's results (the status page says so)
 const NOT_REPRODUCTIONS = [
@@ -64,84 +73,42 @@ const NOT_REPRODUCTIONS = [
     ("wortel_act", "Actin-driven migration (Act model)"),
 ]
 
-_model_id(name) = "model-" * replace(name, "_" => "-")
-
-# Give a reproduction page's first heading the `@id` of the model page it replaces, unless
-# the heading already has an `@id`. Returns the script's text and whether it got the id.
-function _with_model_id(src, name)
-    lines = String.(split(src, '\n'))
-    i = findfirst(l -> startswith(l, "# # "), lines)
-    (i === nothing || occursin("(@id ", lines[i])) &&
-        return src, occursin("(@id $(_model_id(name)))", src)
-    lines[i] = "# # [" * strip(lines[i][5:end]) * "](@id $(_model_id(name)))"
-    return join(lines, '\n'), true
-end
-
 # stale generated pages would be built even when they are not in `pages`
 for f in (isdir(PUBLISHED) ? readdir(PUBLISHED) : String[])
     endswith(f, ".md") && rm(joinpath(PUBLISHED, f))
 end
-published = String[]       # every rendered reproduction page, `published/<stem>.md`
-has_model_id = Set{String}()   # reproduction stems whose heading carries `model-<name>`
-if WITH_PUBLISHED
-    for f in sort(readdir(REPRODUCTIONS))
-        endswith(f, ".jl") || continue
-        stem = splitext(f)[1]
-        k = findfirst(p -> p[1] == stem, PAPER_PAGES)
-        pre = s -> begin
-            k === nothing && return s
-            s, ok = _with_model_id(s, PAPER_PAGES[k][2])
-            ok && push!(has_model_id, stem)
-            s
-        end
-        kw = (; documenter = true, credit = false, preprocess = pre)
-        Literate.markdown(joinpath(REPRODUCTIONS, f), PUBLISHED; kw...)
-        push!(published, joinpath("published", stem * ".md"))
-    end
-    # the old index page of the "Published models" section, now a page linking onward
-    write(
-        joinpath(PUBLISHED, "index.md"), """
-        # [Published models (moved)](@id published-models)
-
-        !!! note "This section has moved"
-            The reproduction pages are now in the **Paper models** section, one page per \
-        paper,
-            listed on [Paper models: status](../status.md). Their addresses are unchanged.
-        """
-    )
+# every reproduction page, `published/<stem>.md`
+published = map(filter(endswith(".jl"), sort(readdir(REPRODUCTIONS)))) do f
+    kw = (; documenter = true, credit = false)
+    Literate.markdown(joinpath(REPRODUCTIONS, f), PUBLISHED; kw...)
+    return joinpath("published", splitext(f)[1] * ".md")
 end
+# the old index page of the "Published models" section, now a page linking onward
+write(
+    joinpath(PUBLISHED, "index.md"), """
+    # [Published models (moved)](@id published-models)
 
-# The model pages (`docs/models/render.jl`): a model whose reproduction page is built gets a
-# short page at its old URL instead (`render_model_stub`), linking to the reproduction page.
-include(joinpath(@__DIR__, "models", "render.jl"))
+    !!! note "This section has moved"
+        The reproduction pages are now in the **Paper models** section, one page per paper,
+        listed on [Paper models: status](../status.md). Their addresses are unchanged.
+    """
+)
+
 paper_pages = Any[]
-let built = Set(basename.(published))
-    rendered = String[]
-    for (stem, name, title) in PAPER_PAGES
-        has_model_page = isfile(joinpath(@__DIR__, "models", name * ".jl"))
-        if stem * ".md" in built && !has_model_page
-            push!(paper_pages, title => joinpath("published", stem * ".md"))
-        elseif !has_model_page
-            continue
-        elseif stem * ".md" in built
-            render_model_stub(
-                name, joinpath("published", stem * ".md"), title;
-                id = stem in has_model_id ? nothing : _model_id(name)
-            )
-            push!(paper_pages, title => joinpath("published", stem * ".md"))
-        else
-            append!(rendered, render_models(; names = [name]))
-            push!(paper_pages, title => joinpath("models", name * ".md"))
-        end
+for (name, title) in PAPER_PAGES
+    if haskey(REPRODUCTION_PAGES, name)
+        page = joinpath("published", REPRODUCTION_PAGES[name] * ".md")
+        page in published || error("no reproduction script for the page $page")
+        render_model_stub(name, page, title)
+        push!(paper_pages, title => page)
+    else
+        push!(paper_pages, title => only(render_models(; names = [name])))
     end
-    # reproduction pages with no model page of their own, under their own headings
-    for p in published
-        any(q -> q[1] * ".md" == basename(p), PAPER_PAGES) || push!(paper_pages, p)
-    end
-    for (name, title) in NOT_REPRODUCTIONS
-        render_models(; names = [name])
-        push!(paper_pages, title => joinpath("models", name * ".md"))
-    end
+end
+# reproduction pages of no model in `PAPER_PAGES`, under their own headings
+append!(paper_pages, setdiff(published, last.(paper_pages)))
+for (name, title) in NOT_REPRODUCTIONS
+    push!(paper_pages, title => only(render_models(; names = [name])))
 end
 
 # Names that a model or reproduction page documents with an `@docs` block; the API page
@@ -249,7 +216,7 @@ const PAPER_RUNS = joinpath(SRC, "assets", "paper_runs")
 # The "Paper models: status" page, generated from the committed verdict records at build
 # time (`docs/status/render.jl`; the page itself is gitignored).
 include(joinpath(@__DIR__, "status", "render.jl"))
-const STATUS_PAGE = render_status(; published = WITH_PUBLISHED)
+const STATUS_PAGE = render_status()
 
 """
     paper_run(stem, prefix = "")

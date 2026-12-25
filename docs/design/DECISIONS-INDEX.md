@@ -1,4 +1,4 @@
-# Decision Index (`D-001`–`D-414`)
+# Decision Index (`D-001`–`D-415`)
 
 Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in `DECISIONS.md`; check here first to separate **Active** rulings from **Superseded / Retired** ones.
 
@@ -75,6 +75,7 @@ Thematic index to [DECISIONS.md](DECISIONS.md). Do not edit or delete entries in
 | IDs | Topic | Status & Key Notes |
 |---|---|---|
 | `D-049`–`D-051`, `D-146`, `D-154`–`D-156`, `D-172`, `D-183`, `D-185`, `D-195`, `D-249`, `D-300`, `D-325`, `D-326`, `D-332`, `D-349`, `D-387`, `D-388` | Paper model scope (12, then 11 after `D-387`), paper-over-code, deviations tables, ship provisional, no speed claims, per-cell colors, privacy (`D-183`, `D-195`), American spelling (`D-249`), `SciMLStyle` docstrings (`D-326`), parallel-first model plan (`D-332`, `D-349`), FBA/FBCA deferral (`D-387`), U-items (`D-388`) | **Active** (re-freeze clauses in early model entries are historical after `D-275`; `D-051` R0 source scan is a code stat since `D-371`; `D-332` amended by `D-343`, `D-351`, `D-354`, `D-370`, `D-387` (Q1 closed; Q2 and random-order rounds deferred with #202); `D-154`/`D-156` scope amended by `D-387`: FBCA 08a/08b leave the paper; `D-388`: U3 #175 and U6 #178 off the critical path, U5 #177 and U8 #179 deferred). |
+| `D-415` | **Paper reproductions are the model pages**: 01, 04, 09 and 10 are always built, `POTTS_DOCS_PUBLISHED` retired, old `models/<name>/` addresses kept as short pages, a download script for all seven models; layout-and-prose-only exception for the four frozen reproduction pages | **Active** (maintainer-approved 2026-12-25; amends `D-394`, `D-185`). |
 | `D-068`, `D-069`, `D-071`, `D-082`, `D-142`, `D-143`, `D-152`, `D-163`, `D-191`, `D-241` | **10 Akeeb 2026** (`InsertUntil`, `find_peaks`, `μ = 24`, FULL extras, CC3D 4.3.1 vs ≥ 4.7.0) | **Active / Shipped**. |
 | `D-063`, `D-106`, `D-144`, `D-151`, `D-166`, `D-239` | **09 Graner–Glazier** (`MARGIN = 60`, `V-PRE7`, late coarsening deviation) | **Active / Shipped**. |
 | `D-098`, `D-153`, `D-184`, `D-200`, `D-202`, `D-240` | **01 Merks 2006/2008** (`P6.3f` video clock overlays & `P6.3g-v` video re-render open) | **Active / Shipped Provisional**. |

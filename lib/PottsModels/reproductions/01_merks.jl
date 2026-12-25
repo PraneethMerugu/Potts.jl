@@ -523,6 +523,21 @@ let f = Figure(; size = (440, 380))
     f
 end
 
+# !!! tip "Take this model with you"
+#     **[Download the script `merks.jl`](../models/scripts/merks.jl)**: a short tour of
+#     this model in one plain Julia file, with a quickstart, the model's source and more to
+#     try. It has the main results of the full run, but not the audit below.
+#
+#     - **Run it** in a project that has the packages
+#       ([Installation](../index.md#Quickstart)): `julia --project=. merks.jl`.
+#     - **Open it as a notebook** in
+#       [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl). Install it once with
+#       `pkg> app add KaimonSlate`, then run `slate merks.jl` in a terminal, in the same
+#       project folder.
+#     - **Work on it with an agent.** With
+#       [Kaimon](https://github.com/kahliburke/Kaimon.jl) running, an agent can read, edit
+#       and run the cells of the open notebook.
+#
 # ```@docs
 # Merks2006
 # Merks2008

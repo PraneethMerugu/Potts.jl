@@ -2,7 +2,7 @@
 # at docs build time, so its counts never go stale.
 #
 #     include(joinpath(@__DIR__, "status", "render.jl"))     # from docs/make.jl
-#     render_status(; published = WITH_PUBLISHED)           # -> "status.md"
+#     render_status()                                       # -> "status.md"
 #
 # - The per-model rows (status, open deviations, links) come from `docs/status/models.toml`.
 # - The PASS / FAIL / PARKED counts are computed from the committed verdict TSVs,
@@ -251,7 +251,7 @@ function _controls(c)
     end
 end
 
-function render_status(; published::Bool = false)
+function render_status()
     models = TOML.parsefile(joinpath(STATUS_DIR, "models.toml"))["model"]
     io = IOBuffer()
     print(io, STATUS_HEADER)
@@ -276,10 +276,10 @@ function render_status(; published::Bool = false)
         end
         pf(k) = counts === nothing ? "—" : string(counts[k])
         devs = join(("• " * _cell(d) for d in get(m, "deviations", String[])), " ")
-        # the paper's page in the "Paper models" section: its reproduction page when that is
-        # built, its model page otherwise (docs/make.jl, D-185)
+        # the paper's page in the "Paper models" section: its reproduction page when there is
+        # one, its model page otherwise (docs/make.jl, D-185)
         links = String[]
-        if published && haskey(m, "published")
+        if haskey(m, "published")
             push!(links, "[reproduction](published/$(m["published"]).md)")
         elseif haskey(m, "models_page")
             push!(links, "[model page](@ref $(m["models_page"]))")
@@ -315,15 +315,9 @@ function render_status(; published::Bool = false)
         io, """
 
         A dash means the model has no committed full-run record yet. A model whose results
-        come only from the docs-build (SMOKE) tier is "partial (smoke tier)".""",
-        if published
-            " Each row links its paper's page in this section: the reproduction page, " *
-                "which builds the model and runs it against the paper's targets."
-        else
-            " Each row links its paper's page in this section, the model page. The full " *
-                "reproduction pages are built only with `POTTS_DOCS_PUBLISHED=true`; each \
-                    row then links its reproduction page."
-        end
+        come only from the docs-build (SMOKE) tier is "partial (smoke tier)". Each row links
+        its paper's page in this section. A reproduction page builds the model and runs it
+        against the paper's targets; a model page builds the model only."""
     )
     println(
         io, """

@@ -28,9 +28,9 @@ julia --project=docs docs/paper_runs/graner_glazier.jl
 ```
 
 The run is deterministic for a given seed, commit and Julia version. All runs use the CPU
-`SequentialCPM` with the model's declared proposal neighbourhood. Captions name the
-constructor, parameters, machine, backend and commit (`rendered_on()` in `common.jl`). `common.jl` holds the shared
-solve, record and sidecar code. The re-encode step uses Makie's bundled ffmpeg (`FFMPEG_jll`).
+`SequentialCPM` with the model's declared proposal neighbourhood. A caption is
+one sentence about the biology; the sidecar's other entries hold the parameters, machine,
+backend and commit. `common.jl` holds the shared solve, record and sidecar code. The re-encode step uses Makie's bundled ffmpeg (`FFMPEG_jll`).
 Cells are drawn without outlines: one categorical colour per cell, or per
 phenotype where the paper reads the run by kind (cell sorting, leaders and followers). The wall times below are rough figures from the first runs on
 a shared 8-core Apple Silicon machine; each sidecar records the producing machine (`cpu`, `machine`,

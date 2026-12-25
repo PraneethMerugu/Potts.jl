@@ -21,7 +21,7 @@ with $J(d,d) = 2$, $J(l,l) = 14$ and $J(d,M) = J(l,M) = 16$. Below 8 the kinds m
 Each value is **one run with one seed**: 64 cells, for 800 MCS (50 MCS of the papers). It
 illustrates the mechanism and is not a result. The comparison with the papers, with
 replicates, is on the model page:
-<https://praneethmerugu.github.io/PottsDynamics.jl/dev/models/graner_glazier/>.
+<https://praneethmerugu.github.io/PottsDynamics.jl/dev/published/09_cell_sorting/>.
 
 The notebook runs in a project with PottsDynamics, PottsModels and KaimonSlate.
 """

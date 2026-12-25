@@ -254,7 +254,7 @@ version.
 
 The model's defaults give the rest of the published state: the mitotic clocks (drawn per
 follower with probability `pp`, a parameter of the model, from the problem's `seed`), the
-growth rates and the cue (D-397). Give `:pp => 0.3` in the operating point or in
+growth rates and the cue. Give `:pp => 0.3` in the operating point or in
 `remake(prob; p = [:pp => 0.3])` for another PP, and the same `seed` to the problem for the
 published pairing of slab and clocks.
 
