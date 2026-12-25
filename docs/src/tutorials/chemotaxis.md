@@ -31,11 +31,11 @@ Dt = Differential(t)
 @parameters Dc = 1.0 s = 0.1 k = 0.001     # diffusion, production in the strip, decay
 @variables c(..) = 0.0                     # the field, 0 at the start
 C = c(t, x, y)
-strip = PDESystem(
+strip_field = PDESystem(
     [Dt(C) ~ Dc * laplacian(C) + s * (x > 75) - k * C],  # sites 76 to 80: site i has x = i - 0.5
     [],                                                  # edges: the same as the lattice's
     lattice_domain(t, (x, y), (80, 40)),                 # the size of the model's lattice
-    [t, x, y], [C], [Dc, s, k]; name = :strip)
+    [t, x, y], [C], [Dc, s, k]; name = :strip_field)
 nothing # hide
 ```
 
@@ -56,7 +56,7 @@ Couple it to a model of one cell kind:
         cells(cell) => λ * (volume - V₀)^2
         contacts => J[kind, neighbor_kind]
     end
-    @fields c = strip                       # adds the field, and Dc, s and k as parameters
+    @fields c = strip_field                 # adds the field, and Dc, s and k as parameters
     @drive Chemotaxis(c; strength = χ)      # favors copies toward higher c
     @sweep Metropolis(; temperature = T)
 end
@@ -66,7 +66,7 @@ nothing # hide
 !!! note "Two sets of `@parameters` and `@variables`"
     Outside `@potts_model` they are ModelingToolkit's macros and make the symbols of the
     `PDESystem`. Inside, they are sections of the model. Below we run the outer ones again for a
-    second field. That does not change `strip`.
+    second field. That does not change `strip_field`.
 
 Run it with 12 cells on the left, and plot the field at the end:
 
@@ -174,7 +174,7 @@ it to one kind. `Chemotaxis` has keywords for the common variants:
             cells(cell) => λ * (volume - V₀)^2
             contacts => J[kind, neighbor_kind]
         end
-        @fields c = strip
+        @fields c = strip_field
         @drive copy => ifelse(new != 0, -χ * (c[target] - c[source]), 0.0)
         @sweep Metropolis(; temperature = T)
     end

@@ -10,6 +10,7 @@ callbacks, checkpoints and the GPU kernels. PottsDynamics generates the function
 runs; models are written with PottsDynamics' `@potts_model`. PottsDynamics re-exports CorePotts.
 
 ```julia
+using Pkg; Pkg.add("CorePotts")   # once: PottsDynamics alone does not make `using CorePotts` work
 using CorePotts
 
 u = CPMState(Int32[0 1; 1 2], (kind = Int32[1, 2], volume = [2, 1]))

@@ -8,7 +8,9 @@ that folder's project and do not change your other work. Start Julia this way ea
 session, `using Pkg; Pkg.activate("path/to/folder")` does the same.
 
 **Which packages do I need?**
-`Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie"])` covers the tutorials. To solve
+`Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie"])` covers the tutorials, except for two
+optional parts. The ODE solver section of [Cell ODEs](@ref tutorial-cell-odes) adds
+`OrdinaryDiffEqTsit5`, and the [GPU tutorial](@ref tutorial-gpu) adds `AMDGPU` or `Metal`. To solve
 [fields](@ref fields-getting-started) without cells, also add `LatticePDE` and `ModelingToolkitBase`.
 
 | Package | What it is |
