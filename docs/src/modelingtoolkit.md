@@ -258,7 +258,7 @@ cell at once (see [Equations and solvers](@ref manual-equations)).
 A ModelingToolkit `System` given to `@components` goes through `mtkcompile` like any MTK
 model. Only its unknowns after simplification become cell variables (here `decay₊y`, one
 per cell), and a clocked system with a `ShiftIndex` goes through MTK's discrete pass (see
-[Tutorial 5](@ref tutorial-cell-odes)):
+[ODEs and ModelingToolkit components in cells](@ref tutorial-cell-odes)):
 
 ```@example mtk
 sol[:decay₊y][end]

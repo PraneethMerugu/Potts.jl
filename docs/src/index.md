@@ -5,19 +5,26 @@
 ```@raw html
 <div class="potts-hero">
   <figure>
-    <video src="assets/paper_runs/graner_glazier.mp4" autoplay loop muted playsinline></video>
-    <figcaption><strong>Cell sorting</strong><br>Graner &amp; Glazier (1992)</figcaption>
+    <video src="assets/paper_runs/graner_glazier.mp4" controls autoplay loop muted playsinline
+      aria-label="Video: a mixed disk of dark and light cells sorts into domains"></video>
+    <figcaption><strong>Cell sorting</strong><br>Graner &amp; Glazier (1992)<br>Frames annealed at <em>T</em> = 0, spaced logarithmically in time</figcaption>
   </figure>
   <figure>
-    <video src="assets/paper_runs/merks_vasculogenesis.mp4" autoplay loop muted playsinline></video>
+    <video src="assets/paper_runs/merks_vasculogenesis.mp4" controls autoplay loop muted playsinline
+      aria-label="Video: scattered cells elongate and connect into a network"></video>
     <figcaption><strong>Vasculogenesis</strong><br>Merks et al. (2006)</figcaption>
   </figure>
   <figure>
-    <video src="assets/paper_runs/akeeb_invasion.mp4" autoplay loop muted playsinline></video>
+    <video src="assets/paper_runs/akeeb_invasion.mp4" controls autoplay loop muted playsinline
+      aria-label="Video: red leader cells and green follower cells invade upward from a flat layer"></video>
     <figcaption><strong>Leader–follower invasion</strong><br>Akeeb, Marcus &amp; Jiang (2026)</figcaption>
   </figure>
 </div>
 ```
+
+These are our runs of the published models. The settings and deviations are on each model page:
+[cell sorting](@ref model-graner-glazier), [vasculogenesis](@ref model-merks) and
+[invasion](@ref model-akeeb).
 
 You write the energy of a tissue, the chemical fields around the cells, the ODEs inside them,
 and the rules for growth, division and death. PottsDynamics.jl derives the energy change of
@@ -33,7 +40,9 @@ every copy attempt and generates the simulation code. You run it with the
 
 ## Quickstart
 
-Install the packages in Julia 1.12 or 1.13. The first install compiles for several minutes:
+Install [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Start it in a new folder with
+`julia --project=.` ([why](@ref faq)), then add the packages. The first install compiles for several
+minutes:
 
 ```julia
 using Pkg

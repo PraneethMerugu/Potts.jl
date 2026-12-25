@@ -57,7 +57,11 @@ And in CC3DML, the XML of CompuCell3D:
 </CompuCell3D>
 ```
 
-!!! details "The same model in MorpheusML"
+!!! details "The closest MorpheusML"
+    Two known differences remain. `stepper="random"` draws a source site at a periodic edge twice as
+    often as one in the interior. And Morpheus never removes a cell's last site: for the same rule in
+    PottsDynamics.jl, add `@constraint no_extinction`.
+
     ```xml
     <Lattice class="square">
       <Size symbol="size" value="72, 72, 0"/>
@@ -91,7 +95,9 @@ And in CC3DML, the XML of CompuCell3D:
     ```
 
 The listings leave out the initial cells and the run settings. We wrote the two XML versions from the
-programs' own cell-sorting examples and the tables below, and have not run them.
+programs' own cell-sorting examples and the tables below, and have not run them. One setting is ours:
+Morpheus's shipped examples use `stepper="edgelist"`, which draws only pairs of unlike neighbors
+([copy attempts](@ref coming-from-conventions)).
 
 What changes when you port a model:
 
@@ -133,7 +139,7 @@ are not the same.
 | A cell's last site | can be lost | is never lost | can be lost: for Morpheus, add `@constraint no_extinction` |
 | Condition of an event or a division | tested at each call | fires when it turns true | `when` fires at every MCS where it holds |
 
-## Conventions
+## [Conventions](@id coming-from-conventions)
 
 | Topic | PottsDynamics.jl | CC3D | Morpheus |
 |---|---|---|---|

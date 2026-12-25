@@ -51,6 +51,17 @@ is as many copy attempts as there are sites.
 
 You write ``H``. PottsDynamics.jl derives ``\Delta H`` and generates the simulation code.
 
+## Before you start
+
+Install [Julia](https://julialang.org/downloads/) 1.12 or 1.13. Make a folder for your work, and start
+Julia in it with `julia --project=.` ([how projects work](@ref faq)). Then add the packages. This
+compiles for several minutes, once:
+
+```julia
+using Pkg
+Pkg.add(["PottsDynamics", "PottsModels", "CairoMakie"])
+```
+
 ## Step 1: write the model
 
 ```@example start

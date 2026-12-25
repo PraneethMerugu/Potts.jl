@@ -141,6 +141,7 @@ The conditions can read the kinds of the two cells (`kind[a] == leader`), cell v
 the `distance`, link variables and `mcs`. To run a rule less often, add `every`:
 `@link bond when = …, every = 10`.
 
-Daughters start without links, and a removed cell loses its links.
+Daughters start without links, and a cell that a lifecycle rule removes loses its links. A cell squeezed
+out by copies keeps its links until the next `@link` or `@unlink` rule runs. They add no energy.
 [Relationships](@ref manual-relationships) has the details, and shows several relationships in one
 model.

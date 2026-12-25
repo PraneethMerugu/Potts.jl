@@ -70,7 +70,7 @@ ens = solve(EnsembleProblem(prob), CheckerboardCPM(); backend = ROCBackend(),
 
 On ROCm, `solve` packs the replicates of a small model into one batch when it can. For 160 replicates
 on a 72 × 72 lattice, the batch was 12.6 times as fast as the same runs side by side, and 2.4 times as
-fast as all threads of the CPU ([timings](@ref performance-ensembles)).
+fast as all threads of the CPU ([timings of December 2026](@ref performance-ensembles)).
 
 !!! details "Advanced: batches, threads and AMD queues"
     **What batches by itself.** On ROCm, `solve` uses `EnsembleBatched()` when all of these hold:
@@ -83,8 +83,8 @@ fast as all threads of the CPU ([timings](@ref performance-ensembles)).
     A batch holds at most 512 replicates, and more run as consecutive batches. Every other ensemble
     runs with `EnsembleThreads()`: several runs at once, each on its own GPU queue.
 
-    **Choosing yourself.** Pass `EnsembleBatched()` ([experimental](@ref experimental-api)), `EnsembleThreads()` or `EnsembleSerial()` after
-    the algorithm. `EnsembleBatched()` also takes models with fields or lifecycle rules, but then it
+    **Choosing yourself.** Pass `EnsembleBatched()` ([experimental](@ref experimental-api)),
+    `EnsembleThreads()` or `EnsembleSerial()` after the algorithm. `EnsembleBatched()` also takes models with fields or lifecycle rules, but then it
     can be slower than `EnsembleThreads()`. If it cannot batch, it throws an error that names the
     reason. On Metal it is written but not tested. The docstring of [`EnsembleBatched`](@ref) has
     the full rules.

@@ -27,10 +27,12 @@ Time per Monte Carlo step (MCS), after compilation:
 
 The GPU time grows little with the lattice, so a large lattice gains the most: at
 1152 × 1152, the GPU is about 46 times as fast as one CPU thread. A field also moves the balance to the
-GPU, because its solver runs there too. The two algorithms do not make the same trajectory ([what differs](@ref manual-algorithms-checkerboard)).
+GPU, because its solver runs there too. The two algorithms do not make the same
+trajectory ([what differs](@ref manual-algorithms-checkerboard)).
 
-These are medians of five runs on 25 December 2026, without saving. The CPU used `Float64` and the GPU
-`Float32`. Other programs were running on the computer, so expect some spread. The slowest CPU run was
+These are medians of five runs on 25 December 2026 (commit `dd95fede3`, AMDGPU.jl 2.13.1), without
+saving. Each run is the median of seven blocks of at least 20 MCS, and the GPU was synchronized once, at
+the end of each block. The CPU used `Float64` and the GPU `Float32`. Other programs were running on the computer, so expect some spread. The slowest CPU run was
 36 % above its median. On the GPU, four runs agreed within 10 %, and the fifth was up to 70 % slower on
 the two smaller sorting lattices.
 
@@ -77,11 +79,22 @@ together, for three ways to run them:
 
 The batch was the fastest for three of these models, and the CPU for the last one. So time both.
 
-Models with fields or lifecycle rules run side by side by default. There, `GPU_MAX_HW_QUEUES=8` matters:
-with 64 replicates side by side, it raised the total by 8 to 58 % over the default of 4 queues, in five
-cases. The [GPU guide](@ref tutorial-gpu) shows how to set it.
+Models with fields or lifecycle rules run side by side by default.
 
-These are quick timings of 22 and 23 December 2026. Each is the fastest of two or three repeats.
+**For runs side by side, set `GPU_MAX_HW_QUEUES=8`** ([how](@ref tutorial-gpu)). With 64 replicates, it
+raised the total over the default of 4 queues in all five cases that we timed:
+
+| Model | Lattice | Gain |
+|:---|:---|---:|
+| Graner–Glazier cell sorting | 72 × 72 | 44 % |
+| Graner–Glazier cell sorting | 288 × 288 | 8 % |
+| compartment cells | 100 × 100 | 58 % |
+| elongated cells with `interfaces` | 150 × 150 | 42 % |
+| nucleus migration, one field (`FortunaMigration`) | 80 × 80 × 21 | 57 % |
+
+No model with lifecycle rules was timed.
+
+These are quick timings of 22 and 23 December 2026. Each is from the fastest of two or three repeats.
 
 ## [Skipping the interior](@id performance-skip-interior)
 

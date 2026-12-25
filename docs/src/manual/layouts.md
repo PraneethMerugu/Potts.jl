@@ -76,7 +76,7 @@ adding a layer never changes another layer's draws.
 | Keyword | Effect |
 |:---|:---|
 | `partial = :skip` | skip a box that sticks out of the region; `:clip` keeps the part inside; `:wrap` wraps shifted boxes around a periodic axis |
-| `jitter = 0` | move each box by a random offset of at most `j` sites per axis (`2j ≤ spacing`, so boxes never overlap); `seed` sets the draw |
+| `jitter = j` | move each box by a random offset of at most `j` sites per axis (default 0; `2j ≤ spacing`, so boxes never overlap); `seed` sets the draw |
 | `stagger = (s, 0)` | shift every second row by `s` sites along x (2D) |
 
 ### [Brick wall](@id manual-layouts-brick)

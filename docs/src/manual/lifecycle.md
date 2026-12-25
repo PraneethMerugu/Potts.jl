@@ -98,11 +98,12 @@ the principal axis across it.
 The condition, the plane and `kind =>` read the parent before the division. The `x => …` rules run
 after the split, so `volume` in a value is already the new volume.
 
-### Capacity
+### [Capacity](@id manual-lifecycle-capacity)
 
 A problem reserves `capacity` cell slots, by default twice the initial cells plus 64. For a long
 growth run, pass a larger one. When the slots run out, divisions wait, and a warning gives the capacity
-that this MCS needed. Later divisions can need more.
+that this MCS needed. That number is exact on the CPU, in a model without a `@remove … sites => ref`
+rule. Otherwise it is a lower bound, and the warning says so. Later divisions can need more.
 
 ### Clusters
 
@@ -388,9 +389,6 @@ Cells 1 and 2 are doomed at MCS 20 and gone soon after. To forbid this kind of d
 A normal is judged in the number type of the problem. With `T = Float32`, `(1e-50, 0.0)` is zero and
 skips the division, and `(1e40, 0.0)` is infinite and stops the run.
 
-**Capacity.** The number in the warning is exact for that MCS on the CPU, in a model without a
-`RemoveTo` rule. Otherwise it is a lower bound, and the warning says so.
-
 **Reads at another cell.** A transition value such as `w[partner]` reads the state before the rules of
 the MCS. These reads are errors when the model compiles, because the other cell can change them at the
 same time:
@@ -408,7 +406,9 @@ Copy the value into a variable first (`@after_mcs y_seen ~ y[partner]`), and rea
 | `@transition` | `Halve()` |
 | `@remove … sites => ref` | a `ref` read at another cell (`core[core]`) or drawn at random; two updates of one variable |
 | `@create` | the medium or a kind class as `k`; a state rule for `kind`; two rules for one variable; a model with compartment clusters |
-| `@convert_sites` | `rand()` and `randn()`; frozen kinds in `from` or `to`, which must then be `sibling(k)`; a transfer or write that reads a variable the pass changes; a pass named like a phase or another pass; a model with an `interfaces` term |
+| `@convert_sites` | `rand()` and `randn()`; a pass named like a phase or another pass; a model with an `interfaces` term |
+| `from` and `to` of `@convert_sites`, in a model with frozen kinds | anything but `sibling(k)` of a kind that is not frozen |
+| `@convert_sites`, a transfer or write | reading a variable that the pass changes |
 
 A model that reads cell-scope `pieces` or `largest_piece` cannot use `sites => ref`, `@create` or
 `@convert_sites`.
