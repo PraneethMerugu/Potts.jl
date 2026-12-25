@@ -1,48 +1,7 @@
 # [Problems, solvers and solutions](@id manual-problems)
 
-## `PottsProblem`
-
-`PottsProblem(sys, op, (t0, t1); kwargs...)` compiles the model `sys` and builds the initial
-state from the operating point `op`. Times are in MCS.
-
-The operating point is a vector of pairs:
-
-| Key | Value |
-|---|---|
-| `ownership` | integer array over the lattice: the cell number of each site (0 = medium) |
-| `kind` | kind of each cell, by name (`:dark`) or number |
-| `cluster` | compartment group of each cell (optional) |
-| a variable, `:x` | initial value: a number, an array over the lattice (site, field), a vector over cells (cell) |
-| a parameter, `:λ` | a value replacing the default |
-| a relationship, `:bond` | initial links, `[(1, 2), …]` |
-
-| Keyword | Meaning |
-|---|---|
-| `seed`, `replica`, `repeat` | the random stream (`seed` for a study, `replica` per ensemble trajectory); each is 0 by default |
-| `T` | number type of the state and code: `Float64` (default) or `Float32` (GPUs) |
-| `capacity` | cell slots reserved for divisions |
-| `field_solver`, `ode_solver`, `solvers` | integrators, see [Equations and solvers](@ref manual-equations) |
-
-!!! warning "The default seed is 0, not a random number"
-    Two problems built without a `seed` use the same random stream. A loop that builds and
-    solves the same problem again therefore repeats one run, and does not give replicates.
-    For replicates, use an `EnsembleProblem`, which gives each trajectory its own `replica`
-    (see [Tutorial 7](@ref tutorial-scans)), or change the stream yourself with
-    `remake(prob; replica = i)`.
-
-## Algorithms
-
-| Algorithm | Where | Updates |
-|---|---|---|
-| `SequentialCPM(; proposal)` | CPU | one copy attempt at a time: the classic model |
-| `SequentialCPM(; proposal, skip_interior = true)` | CPU | the same dynamics, drawing only sites at a cell boundary and skipping the others' null attempts exactly: equal in distribution, faster on mostly-medium lattices |
-| `CheckerboardCPM(; proposal)` | CPU and GPU | many copy attempts at once, in blocks far enough apart not to interact |
-
-`proposal` overrides the model's proposal neighborhood for this solve.
-
-Which one to use, and what `skip_interior = true` does exactly, is on [Choosing an algorithm](@ref manual-algorithms).
-
-## `solve`, `init` and the integrator
+A **problem** is a model with a start, a time span and the solvers of its fields and ODEs. `solve` runs
+it, and the **solution** holds the saved states:
 
 ```@example problems
 using PottsDynamics
@@ -65,6 +24,43 @@ op = layout(Tiling((5, 5); region = (6:25, 6:25), spacing = 1, kinds = [:cell]),
 prob = PottsProblem(simple, op, (0, 100); seed = 1)
 sol = solve(prob, SequentialCPM(); saveat = 25)
 ```
+
+`PottsProblem(sys, op, (t0, t1); kwargs...)` compiles the model `sys` and builds the start from the
+operating point `op`. Times are in MCS.
+
+## `PottsProblem`
+
+The operating point is a vector of pairs:
+
+| Key | Value |
+|:---|:---|
+| `ownership` | integer array over the lattice: the cell number of each site (0 = medium) |
+| `kind` | kind of each cell, by name (`:dark`) or number |
+| `cluster` | compartment group of each cell (optional) |
+| a variable, `:x` | initial value: a number, an array over the lattice (site, field), a vector over cells (cell) |
+| a parameter, `:λ` | a value replacing the default |
+| a relationship, `:bond` | initial links, `[(1, 2), …]` |
+
+| Keyword | Meaning |
+|:---|:---|
+| `seed`, `replica`, `repeat` | the random stream (`seed` for a study, `replica` per ensemble trajectory); each is 0 by default |
+| `T` | number type of the state and code: `Float64` (default) or `Float32` (GPUs) |
+| `capacity` | cell slots reserved for divisions |
+| `field_solver`, `ode_solver`, `solvers` | integrators, see [Equations and solvers](@ref manual-equations) |
+| `track = (:energy_change,)` | sum ``\Delta H`` over the accepted copies, see [The energy account](#The-energy-account) |
+
+!!! warning "The default seed is 0, not a random number"
+    Two problems built without a `seed` use the same random stream. A loop that builds and
+    solves the same problem again therefore repeats one run, and does not give replicates.
+    For replicates, use an `EnsembleProblem`, which gives each trajectory its own `replica`
+    ([Parameter scans](@ref tutorial-scans)), or change the stream yourself with
+    `remake(prob; replica = i)`.
+
+## `solve`, `init` and the integrator
+
+`solve(prob, alg)` takes `SequentialCPM()` on the CPU, or `CheckerboardCPM()` on the CPU or a GPU
+([Choosing an algorithm](@ref manual-algorithms)). The keyword `proposal` of either one replaces the
+model's proposal neighborhood for this solve.
 
 `solve` keywords: `saveat` (a number: every so many MCS; or a list of times),
 `save_start`, `save_end`, `callback`, and `backend` (GPU). The solution holds `sol.t`,
@@ -94,10 +90,11 @@ sol2.t
 `derivative_discontinuity!(integ, true)`. On a GPU backend it holds device arrays.
 `current_state(integ)` is a host copy of the current state.
 
-The setup in `init` and `solve` is not type-inferable, by design. It runs on the host behind
-a function barrier, so it compiles once per session, not once per model. The inferred
-return type of `init` is the abstract `PottsIntegrator`, and `@inferred init(prob, alg)`
-fails. The work after the barrier is specialized: a warm `step!` does not allocate.
+!!! details "Type inference of `init`"
+    The setup in `init` and `solve` is not type-inferable, by design. It runs on the host behind a
+    function barrier, so it compiles once per session, not once per model. The inferred return type of
+    `init` is the abstract `PottsIntegrator`, and `@inferred init(prob, alg)` fails. The work after the
+    barrier is specialized: a warm `step!` does not allocate.
 
 ## A saved state
 
@@ -137,31 +134,43 @@ resumed = init(prob, SequentialCPM(); checkpoint = load_checkpoint(path), save_e
 resumed.t
 ```
 
-The resumed run continues with the same random stream, so it equals the uninterrupted run.
-A checkpoint loads only into a problem built from the same model and solvers, with the same
-schedule, acceptance law and neighborhoods: the cadences of clocked components, `Every(n)`
-rules, `mcs_duration`, the `@sweep` law (`Metropolis` or `Barker`), its `offset` and
-`attempts`, and the `@neighborhoods proposal` and `@neighborhoods contact` neighborhoods (resolved on
-the lattice, with the proposal law: `UnlikeNeighbor(VonNeumann(1))` checks unlike
-`VonNeumann(1)`) are part of the check. A neighborhood that resolves to its default
-(`VonNeumann(1)` for the proposal, the lattice's `neighborhood` for contact) checks like omitting it. Named neighborhoods
-(`@neighborhoods far = EuclideanBall(2.0)`, read by `contacts(far)` or a fold `for n in far(site)`) and
-inline neighborhoods (`Moore(1)(42)`) are part of the check too, each resolved on the lattice:
-specs that resolve to the same offsets and weights (`EuclideanBall(1.5)` and `Moore(1)` on a square
-lattice) check alike, and a neighborhood nothing reads, or one read only by `@observed`
-quantities, is not checked. The algorithm's `proposal` keyword (`SequentialCPM(; proposal)`)
-is a run choice and is not checked.
+The resumed run uses the same random stream, so it equals the uninterrupted run (with
+`skip_interior = true`, it is equal in distribution).
 
-A solver holding an anonymous function or closure, such as
-`Adaptive(Rodas5P(); isoutofdomain = (u, p, t) -> any(<(0), u))`, has no name that survives
-the Julia session, so its checkpoints are session-bound: they load in the session that
-made them and are refused (an `ArgumentError`) in any other, even one running the same
-script. To resume such a run in a new session, pass a named function defined at the top
-level (`nonnegative(u, p, t) = any(<(0), u)`, then `isoutofdomain = nonnegative`) or an
-instance of a callable struct.
+Resume with the same model, solvers, schedule and neighborhoods. The checkpoint stores what it was
+made with, and refuses a problem that differs:
+
+| Checked | Details |
+|:---|:---|
+| the model and its solvers | with the keywords of an `Adaptive` solver |
+| the schedule | `Every(n)` rules, clocked components, `mcs_duration` |
+| the `@sweep` law | `Metropolis` or `Barker`, its `offset` and `attempts` |
+| the neighborhoods | proposal, contact and every other one that the model reads, compared by their offsets and weights |
+
+Two things are not checked: a neighborhood that nothing reads or that only `@observed` reads, and the
+`proposal` keyword of the algorithm.
+
+!!! note "A solver with an anonymous function"
+    A closure such as `Adaptive(Rodas5P(); isoutofdomain = (u, p, t) -> any(<(0), u))` has no name
+    that outlives the Julia session. Its checkpoints load only in the session that made them. To
+    resume in a new session, pass a named top-level function (`isoutofdomain = nonnegative`) or an
+    instance of a callable struct.
+
+## The energy account
+
+`PottsProblem(…; track = (:energy_change,))` sums the ``\Delta H`` of every accepted copy, energy plus
+drives, into `sol.stats.accepted_energy_change`. The offset of the acceptance law is left out. Without
+`track`, nothing is summed and the run costs nothing extra.
+
+Use it to check a run. If the drives are the copy differences of a state function ``G``, the sum is
+``\Phi(\text{end}) - \Phi(\text{start})`` with ``\Phi = H + G``. That holds for a run without lifecycle
+events and without copies that take a cell's last site.
+
+`remake(prob; track)` switches it on for a problem built from a model. A hand-written problem passes a
+new `f` (`CPMFunction(…; track)`).
 
 ## Changing a problem: `remake`
 
 `remake(prob; p, u0, tspan, seed, replica)` returns a new problem without regenerating code;
 `remake(prob; field_solver, ode_solver, solvers)` regenerates it. See
-[Tutorial 7](@ref tutorial-scans) for scans and ensembles.
+[Parameter scans and ensembles](@ref tutorial-scans).

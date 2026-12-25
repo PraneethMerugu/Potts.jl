@@ -1,87 +1,128 @@
-# Template: "Reproducing ⟨paper⟩" tutorials
+# Template: paper-model reproduction pages
 
-Every published model in `lib/PottsModels` ships one reproduction tutorial. The tutorials
-are meant to be shown to the original authors, so they are built around three things:
-provenance, an honest account of every deviation, and side-by-side validation. The user
-wants each one to be an invitation to reach a perfect reproduction together.
+Every published model in `lib/PottsModels` ships one reproduction page. It has two readers.
+A biology student wants to see the phenomenon, run it and change it. A referee, or an author
+of the paper, wants to check every number. The page serves the first reader in the open and
+the second in one collapsed audit. The audit loses nothing: provenance, every deviation and
+every verdict are in it.
 
-## Where the files live and how they render
+The four reference pages are `01_merks.jl`, `04_foam.jl`, `09_cell_sorting.jl` and
+`10_akeeb.jl` in `lib/PottsModels/reproductions/`. Item (k) of
+`lib/PottsModels/test/reproductions/01_merks_page_tests.jl` checks the layout below, and
+item (l) that every code block parses. Add a new page's file name to `SHOWCASE` there.
 
-- **Source.** A Literate.jl script at `lib/PottsModels/reproductions/<nn>_<model>.jl`.
-  - `<nn>` is the spec number in `docs/design/research/model-specs/` (for example
-    `09_cell_sorting.jl`).
-  - Prose lines start with `# `. Code is plain Julia.
-  - `#md`, `#nb` and `#src` line filters are allowed.
-- **Rendering.** Documenter renders each script into the **"Published models"** section of
-  the docs site (ROADMAP M5.2).
-- **Build size.** The docs build runs a reduced ensemble. Each tutorial reads its size from
-  one line: `const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"`.
-  - The full-size ensemble produces the published validation table and figures.
-  - Its outputs (CSV + PNG) are committed under
-    `lib/PottsModels/reproductions/data/<nn>/` with the git commit, date and hardware that
-    produced them.
-  - The docs build compares against these committed numbers. It never presents a reduced
-    run as the validation result.
-- **Build gate.** Every number in the prose is computed or loaded in the script. Nothing is
-  typed by hand except values quoted from the paper, and each of those carries a citation.
-- **Spec link.** The spec is the evidence base, and the tutorial is its public face. Every
-  claim about the paper cites the paper (page, equation, figure, table). Every claim about
-  released code cites `file:line` at a pinned commit.
+## The seven bands
 
-## API rules for the code cells
+| Band | Heading | What it holds |
+|---|---|---|
+| 1. Question | the page title, `# # [⟨phenomenon⟩ (⟨authors, year⟩)](@id model-⟨name⟩)` | the biological question, the paper's answer, one status line |
+| 2. Paper scale | `# ## ⟨phenomenon⟩ at paper scale` | the full-run videos, one biological sentence each |
+| 3. Quickstart | `# ## Run this in 10 seconds` | a complete block to paste, one change with `remake`, a figure |
+| 4. Model | `# ## The model at a glance` | the energy, a mechanism table, the `@potts_model` listing |
+| 5. Validation | `# ## Visual validation against ⟨the paper⟩` | figures against the paper, then "Does it match?" |
+| 6. Explore | `# ## Explore and measure` | variants, observables, the `@docs` block |
+| 7. Audit | `# ## [Verification, provenance and parameter audit](@id audit-⟨name⟩)` | everything else, in one `<details>` element to the end of the page |
 
-- **Public API only** (ROADMAP rules). The tutorial builds everything from the published
-  constructor and ordinary SciML calls:
-  - `Model(; params…)`, `model_state(...)` and `model_observables(sol)`;
-  - `PottsProblem`, `solve`, `remake`, `EnsembleProblem`.
-- The tutorial never calls internals, and the model never gets a hook named after it
-  (AUDIT P-15).
-- If a step needs a capability that does not exist yet, show the planned syntax in a block
-  tagged `# planned:` and do not execute it. Link the feature id (README §2) and say what
-  the tutorial does instead. Syntax must follow `docs/design/AUTHORING.md`.
-- **Composability.** At least one cell shows the model built by `@extend`, or changed by
-  `remake` or keyword overrides, to switch a variant on. This shows that variants are
-  ordinary model code, not flags hidden in the engine.
+These are the page's only `# ##` headings, in this order. Use `# ###` for subsections.
 
----
+### Band 1: the question
 
-## Required sections
+- Two to six sentences for a reader who does not know the paper: what the cells do, what is
+  not obvious about it, and what the paper found.
+- One status line in a quote block: "Paper reproduction" or "Paper reproduction,
+  provisional", the citation with its DOI, the shipped constructor and a link to the audit.
+- **The status line names what does not match.** A page with failed targets says so here,
+  in biological words. The audit is not a place to hide a failure.
+- No commit hashes, hardware, record paths or target ids.
 
-### 1. Paper and sources
+### Band 2: paper scale
 
-- Full citation(s) with DOI(s).
-- The exact PDFs used, by filename in `docs/references/`. Record the version (for example
-  "arXiv v1, not the version of record") and the erratum status.
-- Released code: repository URL, **commit hash**, and the local path under
-  `docs/references/codebases/`. Also the supplementary files used.
-- The spec file and its sections.
-- A **reproducibility grade** (A/B/C, README §1) with a one-line reason.
-- One paragraph: what the paper claims and which results this tutorial reproduces.
+- Videos of the committed full run, from its release assets. If there is no full-run video
+  yet, say what the video shows instead (page 04 uses short runs at the paper's lattice size).
+- One sentence per caption, about the cells. Seeds, replicate numbers and code times go in
+  the audit.
 
-### 2. The model, term by term
+### Band 3: the quickstart
 
-- Each term of H, each drive, field equation, lifecycle rule and component appears as a
-  **pair**:
-  - the source equation, quoted with its citation (for example "Eq. (2), p.2014");
-  - the `@potts_model` statement that implements it.
-- Terms taken from released code rather than the paper carry `file:line`.
-- A **parameter table** with the columns: symbol | value | units | meaning | source
-  (per-row citation) | stated / derived / code-only / calibrated.
-  - A calibrated value names its calibration target and procedure.
-  - A value from an external, not-on-disk source says so.
-- A units paragraph: lattice spacing, time per MCS, and the attempts-per-MCS convention
-  (1 MCS = N attempts; INTERNALS F8).
+- The block runs as pasted: its own `using` lines, the shipped constructor, a layout,
+  `PottsProblem`, `solve` and a `pottsplot!` figure.
+- One `remake`, keyword or `@extend` that turns the paper's mechanism off or on, shown side
+  by side with the first run.
+- "10 seconds" is a promise about the solves after compilation. Measure it, and name the
+  machine and the backend next to the time. Shorten the run if it takes longer.
 
-### 3. Deviations table
+### Band 4: the model
 
-Every failed, parked or provisional target is listed (D-154), and so is every difference
-from the paper or the released code, including those the maintainer approved (README §4).
-The table has four columns after the row label (D-154):
+- The energy and the field equations, in the paper's notation.
+- A table with three columns: biological mechanism, paper equation or page, statement in the
+  model.
+- The complete `@potts_model` listing. If the page defines the model again, the audit checks
+  that it gives the same run as the shipped constructor.
+- If the released code differs from the paper's text, say which one the model follows.
+
+### Band 5: visual validation
+
+- The paper's values against ours, on the paper's axes and units, mean ± SD.
+- **Name the biology in titles, axes and legends**, not the audit's ids: "Cell–cell
+  adhesion" with the subtitle "2008 Fig. 7", not "V-C4 · 01b Fig. 7"; "Bulk", not "P4";
+  "ours (outside band)", not "fails R1". The audit maps each name to its id.
+- Put loading and plotting code in a `<details>` element of its own, or hide it with
+  `#hide`.
+- End with `# ### Does it match?`: the number of checks that pass and fail, computed from the
+  record, and a plain sentence for each deviation that matters (D-154). Link to the audit
+  in a `# ` prose line: Documenter does not resolve an `@ref` inside `Markdown.parse`
+  output, and the link is dead without a warning.
+- A check that passes only after its definition was amended says so here, with both values.
+
+### Band 6: explore and measure
+
+- Two or three changes a reader is likely to try, and the model's observables on a run.
+- The `@docs` block of the constructors, layouts and observables.
+
+### Band 7: the audit
+
+One element, opened right after the heading:
+
+````julia
+# ```@raw html
+# <details><summary>Deviations table, every verdict, protocol, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+````
+
+It holds, in this order:
+
+1. **The record.** The record directory, its commit, machine and thread count, what was run,
+   and the map from the names in the figures to the target ids.
+2. **Deviations** (`# ### Deviations`). The table below.
+3. **Verdicts at a glance**, then the sources of the videos.
+4. **Papers and sources.**
+   - Full citations with DOIs, the version read and the erratum status.
+   - Released code: repository URL and **commit hash**, and the supplementary files used.
+   - The spec file and its sections.
+   - A **reproducibility grade** (A/B/C, README §1) with a one-line reason.
+5. **The model, term by term.** Each term of the energy, each drive, field equation and
+   lifecycle rule with its source equation (for example "Eq. (2), p.2014") and its statement.
+   Terms from released code carry `file:line`.
+6. **The parameter table:** symbol | value | units | meaning | source (per-row citation) |
+   stated / derived / code-only / calibrated. Read the values from the constructed problem.
+   A calibrated value names its target and procedure. Add the units: lattice spacing, time
+   per MCS and attempts per MCS (1 MCS = N attempts; INTERNALS F8).
+7. **Pre-registered targets, pass rules and seeds**, the ensembles and every verdict.
+8. **Open questions for the authors**, how to cite, the notice below, and the changelog
+   (date | change | reason).
+
+The notice: "This is an independent reimplementation; it has not been reviewed or endorsed by
+the authors." Change it only when the authors have reviewed the page.
+
+## The deviations table
+
+Every failed, parked or provisional target is a row (D-154), and so is every difference from
+the paper or the released code, including those the maintainer approved (README §4). The table
+has four columns after the row label:
 
 | Item | Ours | Paper | Suspected cause | Author question |
 |---|---|---|---|---|
 
-Rules:
 - **Ours** is our value or default, with the variant keyword that switches to the
   alternative. A value about our runs is computed on the page or loaded from the committed
   full-run record (`reproductions/data/<nn>/`).
@@ -92,142 +133,145 @@ Rules:
   tested and excluded.
 - **Author question** is one of: "not an author question"; "not asked (on our open question
   list, README §5)" with the item number; "asked on ⟨date⟩"; "answered → ⟨D-entry⟩". Pages
-  are public: they cite README §5 and the page's §6, never the internal PI sheet (Dr Jiang
-  sends the letters, D-155).
+  are public: they cite README §5 and the audit's open questions, never the internal PI sheet
+  (Dr Jiang sends the letters, D-155).
 - Failed targets come first. The main text of the paper names only the rows that matter.
-- Performance-over-exactness choices (D-029) are rows too, for example Float vs integer ΔH
-  or checkerboard vs sequential. Each one names the statistical test that shows it is
-  harmless.
+- Performance-over-exactness choices (D-029) are rows too, for example Float vs integer ΔH or
+  checkerboard vs sequential. Each one names the statistical test that shows it is harmless.
 - Paper-internal inconsistencies are rows, with the reading we chose.
 
-### 4. Build and run: public API only
+## Validation rules
 
-- Load, build, seed, solve. Show the variant switch (`remake`, keyword or `@extend`).
-- Show one snapshot plot (MakiePotts) next to the paper's snapshot description.
-  `pottsplot` outlines cells by default (D-396); publication output passes
-  `boundaries = false` (`plot = (; boundaries = false)` for `record_potts`) and adds no
-  `pottsboundaries` overlay. Runs are shown as videos.
-- State the cost: wall time for one replicate at paper size. Every timing names the machine
-  (CPU or GPU model) and the backend (CPU or device, solver, thread count) that produced it.
-
-### 5. Validation
-
-- **Pre-registered tolerances.**
-  - Copy the target table from the spec's validation section: target | source (figure,
-    table, CSV) | type | acceptance.
-  - Commit it **before** the first full run. The commit hash of the table is printed in
-    the tutorial.
+- **Pre-registered tolerances.** Copy the target table from the spec's validation section:
+  target | source (figure, table, CSV) | type | acceptance.
+  - Commit it **before** the first full run. The page prints the commit of the table.
   - A tolerance may be changed later only as a new row that gives the reason. The original
     row stays.
-- **Ensemble.**
-  - State n (at least the paper's replicate count), the seeds (`seed = 1:n`), the solver,
-    and the backend.
-  - Use `solve(EnsembleProblem(prob; prob_func), alg, EnsembleThreads(); trajectories = n)`.
-- **Pass/fail table:** target | paper value | our mean ± SD (n) | tolerance | PASS/FAIL.
-  FAIL rows stay visible with a short diagnosis.
-- **Side-by-side plots.**
-  - The paper's digitised curve (with a digitisation-uncertainty band) against the
-    ensemble mean ± SD, on the paper's axes and units.
-  - Digitised data files live in `reproductions/data/<nn>/paper/` with the figure, the
-    method (for example "by eye from 300 dpi render") and the uncertainty.
-- **Negative controls** (D-048): switching the paper's mechanism off must remove the
-  effect.
-- **Variant runs** for each deviation whose harmlessness is claimed in §3.
+- **Ensemble.** State n (at least the paper's replicate count), the seeds, the solver and the
+  backend. Use `solve(EnsembleProblem(prob; prob_func), alg, EnsembleThreads(); trajectories = n)`.
+- **Pass/fail table:** target | paper value | our mean ± SD (n) | tolerance | PASS/FAIL. FAIL
+  rows stay visible with a short diagnosis.
+- **Digitized curves** live in the repository with the figure, the method (for example "by eye
+  from 300 dpi render") and the uncertainty.
+- **Negative controls** (D-048): switching the paper's mechanism off must remove the effect.
+- **Variant runs** for each deviation whose harmlessness is claimed in the table.
+- **Freeze.** After the first full run, a page changes its targets, tolerances, seeds, run
+  lengths or records only with a DECISIONS entry. A layout or prose change is one too (the
+  precedent is D-185), and its reviewer checks that none of these moved.
 
-### 6. Known limitations and open questions for the authors
+## Where the files live and how they render
 
-- The model's question list from README §5, blocking questions first. Each question says
-  what changes in the tutorial once it is answered.
-- An explicit invitation: "We would welcome corrections, the original input files, or a
-  joint check of these results."
-- A contact line (maintainer) and how the authors' answers will be recorded: a new
-  deviations-table row and a dated changelog entry.
+- **Source.** A Literate.jl script at `lib/PottsModels/reproductions/<nn>_<model>.jl`, where
+  `<nn>` is the spec number in `docs/design/research/model-specs/`. Prose lines start with
+  `# `.
+- **Comments inside code start with `##`.** Literate reads an indented `# ` comment as prose
+  and splits the block there, which breaks a `begin … end` or an `if … else` (#354).
+- **Rendering.** Documenter renders each script as the paper's page in the "Paper models"
+  section (D-185).
+- **Build size.** The docs build runs a reduced ensemble, in the audit. The page reads its
+  size from one line: `const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"`.
+  - The full-size ensemble produces the published validation table and figures. Its outputs are
+    committed under `lib/PottsModels/reproductions/data/<nn>/` with the git commit, date and
+    hardware that produced them.
+  - The page compares against these committed numbers. It never presents a reduced run as the
+    validation result.
+- **Numbers.** Every number about our runs is computed or loaded in the script. Values quoted
+  from the paper are typed by hand and carry a citation.
+- **Spec link.** The spec is the evidence base, and the page is its public face. Every claim
+  about the paper cites the paper (page, equation, figure, table). Every claim about released
+  code cites `file:line` at a pinned commit.
 
-### 7. How to cite
+## API rules for the code cells
 
-- Cite the original paper(s) first, then this package (CITATION entry, version and
-  commit).
-- Say plainly that this is an independent reimplementation. Unless the authors have
-  reviewed it, it is **not** endorsed by them.
-- Changelog: date | change | reason (for example an author answer).
+- **Public API only** (ROADMAP rules). The page builds everything from the published
+  constructor and ordinary SciML calls: `Model(; params…)`, `layout`, `PottsProblem`, `solve`,
+  `remake`, `EnsembleProblem`. It never calls internals, and the engine never gets a hook
+  named after a model (AUDIT P-15).
+- If a step needs a capability that does not exist yet, show the planned syntax in a block
+  tagged `# planned:` and do not execute it. Link the feature id (README §2) and say what the
+  page does instead. Syntax must follow `docs/design/AUTHORING.md`.
+- **Plots** (D-410). `using CairoMakie` loads the recipes. `pottsplot` outlines cells by
+  default (D-396); publication figures pass `boundaries = false` and add no `pottsboundaries`
+  overlay (D-156). Show runs as videos, with `Makie.record` and `plt.index = i`.
+- **Timings** name the machine (CPU or GPU model) and the backend (solver, thread count).
 
 ---
 
-## Example skeleton: `09_cell_sorting.jl`
+## Skeleton
 
-This is a prose skeleton only. Every result is a placeholder (`⟨…⟩`). Nothing here is a
-real run. Syntax is the current public surface. `# planned:` blocks are not executed.
+Every `⟨…⟩` is a placeholder. Nothing here is a real result.
 
-```julia
-# # Reproducing Graner & Glazier (1992): cell sorting by differential adhesion
+````julia
+# # [⟨Phenomenon⟩ (⟨Authors, year⟩)](@id model-⟨name⟩)
 #
-# ## 1. Paper and sources
+# ⟨What the cells do. What is not obvious. What the paper found.⟩
 #
-# - F. Graner, J.A. Glazier, "Simulation of Biological Cell Sorting Using a Two-Dimensional
-#   Extended Potts Model", Phys. Rev. Lett. 69, 2013 (1992). doi:10.1103/PhysRevLett.69.2013.
-#   PDF: `docs/references/09a_GranerGlazier1992_PRL_cell-sorting.pdf`.
-# - Spec: `docs/design/research/model-specs/09_cell_sorting.md`. (The Osborne et al. 2017
-#   rows of the spec are retired: cell sorting is Graner–Glazier only, D-156.)
-# - Grade: B (energies stated; set-up in PRE 47, 2128 (1993)).
+# > **Paper reproduction** · ⟨citation⟩, doi:⟨link⟩ · shipped as [`⟨Model⟩`](@ref) ·
+# > ⟨what does not match, in plain words⟩ ([audit](@ref audit-⟨name⟩))
 #
-# ## 2. The model, term by term
+# ## ⟨Phenomenon⟩ at paper scale
 #
-# Graner–Glazier Eq. (2), p.2014:
-#   H = Σ J(τ,τ′)(1 − δ) + λ Σ (a − A_τ)² θ(A_τ)
-# is, in the published constructor,
+# ```@raw html
+# <figure><video src="⟨release asset⟩" controls loop muted playsinline width="480"></video>
+# <figcaption>⟨One sentence about the cells.⟩</figcaption></figure>
+# ```
+#
+# ## Run this in 10 seconds
+#
+# ⟨What the block does, and what the change shows.⟩ On ⟨CPU⟩ (one thread) the solves take
+# about ⟨t⟩ s after compilation.
 
-using Potts, PottsModels
-@named gg = GranerGlazier()        # energies: `cells(dark, light) => λ*(volume - V₀)^2`,
-                                   #           `contacts => J[kind, kind′]`
-                                   # proposal: `@relations proposal = Moore(1)` (D-049 F-1)
+using PottsDynamics, PottsModels, CairoMakie
 
-# Parameter table: J(d,d) = 2, J(d,l) = 11, J(l,l) = 14, J(·,M) = 16 (p.2015); λ = 1, T = 10
-# (p.2014); A = 40 (p.2015, "(A=40)", read as the target: spec A-GG1). One paper MCS = 16
-# of ours (p.2014).
+@named model = ⟨Model⟩()
+prob = PottsProblem(model, ⟨model_state⟩(; seed = 1), (0, ⟨mcs⟩); seed = 1)
+sol = solve(prob, SequentialCPM(); save_everystep = false)
+off = solve(remake(prob; p = [⟨:mechanism => 0.0⟩]), SequentialCPM(); save_everystep = false)
+
+fig = Figure(size = (840, 320))
+for (j, (s, title)) in enumerate(((sol, "⟨with the mechanism⟩"), (off, "⟨without it⟩")))
+    ax = Axis(fig[1, j]; title, aspect = DataAspect())
+    hidedecorations!(ax)
+    pottsplot!(ax, s; color = :kind, boundaries = false)
+end
+fig
+
+# ## The model at a glance
 #
-# ## 3. Deviations
+# ⟨Energy, mechanism table, `@potts_model` listing.⟩
+#
+# ## Visual validation against the paper
+#
+# ⟨Figures from the committed record.⟩
+#
+# ### Does it match?
+#
+# ⟨Counts from the record. One sentence for each deviation that matters.⟩
+#
+# ## Explore and measure
+#
+# ```@docs
+# ⟨Model⟩
+# ```
+#
+# ## [Verification, provenance and parameter audit](@id audit-⟨name⟩)
+#
+# ```@raw html
+# <details><summary>Deviations table, every verdict, protocol, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+#
+# ### The record
+#
+# ### Deviations
 #
 # | Item | Ours | Paper | Suspected cause | Author question |
 # |---|---|---|---|---|
-# | ⟨failed target⟩ (**FAIL**) | ⟨mean ± SE, n⟩ | ⟨value, figure⟩ | ⟨candidates tested and excluded⟩ | not asked (on our open question list, README §5 ⟨item⟩) |
-# | Initial state | PRE 1993 §II D3 recipe | "square aggregate … (A=40)", 400 MCS relax (p.2015) | — | not an author question |
-# | T = 0 annealing | measured on a copy | "two T=0 annealing steps" | none: matches PRE p.2134 (spec A-GG4) | not an author question |
-# | ⟨…⟩ | | | | |
+# | ⟨failed target⟩ (**FAIL**) | ⟨mean ± SE, n⟩ | ⟨value, figure⟩ | ⟨causes tested and excluded⟩ | not asked (on our open question list, README §5 ⟨item⟩) |
 #
-# ## 4. Build and run
-
-σ0, kinds = graner_glazier_state()
-prob = PottsProblem(gg, [ownership => σ0, kind => kinds], (0, 16 * 10_000); seed = 1)
-t = @elapsed sol = solve(prob, SequentialCPM())
-# "⟨t⟩ s on ⟨CPU model⟩, CPU backend, one thread" (every timing names machine and backend)
-record_potts("09_replicate1.mp4", sol; plot = (; boundaries = false))   # D-396
-
-# A variant is ordinary model code: symmetric contacts as the negative control.
-prob_ctrl = remake(prob; p = [:J => [0 16 16; 16 11 11; 16 11 11]])
-
-# ## 5. Validation
+# ⟨Sources, model term by term, parameters, targets, ensembles, verdicts, open questions,
+# citation, changelog.⟩
 #
-# Pre-registered targets (committed in ⟨hash⟩ before the first full run): V-GG1 … V-GG6 and
-# V-PRE1 … V-PRE17 from spec §9.
-
-n = FULL ? 10 : 2
-ens = solve(EnsembleProblem(prob), SequentialCPM(), EnsembleThreads(); trajectories = n)
-# planned: graner_glazier_observables(ens) -> boundary-length fractions after 2 T=0 steps (G12)
-
-# | Target | Paper | Ours (mean ± SD, n) | Tolerance | Result |
-# |---|---|---|---|---|
-# | V-GG1 heterotypic fraction @ 10³ paper MCS | ≈ 0.12 (Fig. 2a, digitised ± 0.03) | ⟨…⟩ | ± 0.05 | ⟨…⟩ |
-#
-# Side-by-side: Fig. 2(a) digitised (with band) vs ensemble mean ± SD, log time axis.
-#
-# ## 6. Open questions for the authors
-#
-# - (Glazier) PRE 1993 set-up: lattice size, boundary conditions, type fraction (spec
-#   A-GG5). The answer replaces the boundary-conditions and type-fraction rows of §3.
-# We would welcome corrections, the original input files, or a joint check of these results.
-#
-# ## 7. How to cite
-#
-# Cite Graner & Glazier (1992) and Glazier & Graner (1993), then PottsModels ⟨version, commit⟩.
-# This is an independent reimplementation, not reviewed by the authors.
-```
+# ```@raw html
+# </details>
+# ```
+````

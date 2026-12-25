@@ -1,36 +1,65 @@
-# # Graner & Glazier (1992): cell sorting by differential adhesion
+# # [Cell sorting by differential adhesion (Graner & Glazier 1992)](@id model-graner-glazier)
 #
 # Mix two kinds of embryonic cells and they sort out: one kind gathers into a core and the
-# other wraps around it. Graner and Glazier showed with a cellular Potts model that
-# differential adhesion alone is enough. From a random mixture of dark and light cells, the
-# heterotypic boundary shrinks roughly logarithmically in time, and the light cells end up
-# enveloping the dark ones (PRL Fig. 2; PRE Figs. 12–13).
+# other wraps around it. Do the cells need a signal to find their place? Graner and Glazier
+# showed with a cellular Potts model that differences in adhesion are enough. In a random
+# mixture of dark and light cells, the boundary between unlike cells shrinks roughly
+# logarithmically in time, and the light cells end up around the dark ones.
 #
-# - F. Graner, J.A. Glazier, *Phys. Rev. Lett.* **69**, 2013 (1992),
-#   doi:[10.1103/PhysRevLett.69.2013](https://doi.org/10.1103/PhysRevLett.69.2013).
-# - J.A. Glazier, F. Graner, *Phys. Rev. E* **47**, 2128 (1993),
-#   doi:[10.1103/PhysRevE.47.2128](https://doi.org/10.1103/PhysRevE.47.2128).
+# > **Paper reproduction, provisional** · F. Graner, J.A. Glazier, *Phys. Rev. Lett.*
+# > **69**, 2013 (1992), doi:[10.1103/PhysRevLett.69.2013](https://doi.org/10.1103/PhysRevLett.69.2013)
+# > · J.A. Glazier, F. Graner, *Phys. Rev. E* **47**, 2128 (1993),
+# > doi:[10.1103/PhysRevE.47.2128](https://doi.org/10.1103/PhysRevE.47.2128) · shipped as
+# > [`GranerGlazier`](@ref) · the sorting curves match; the last merging of the dark cells
+# > and the loss of cells at T = 80 are slower than in the paper
+# > ([audit](@ref audit-graner-glazier))
 #
-# This page builds the model, runs it, and compares runs at the papers' size (1000 cells, to
-# 2×10⁴ paper MCS) with the papers: the sorting time course (PRL Fig. 2; PRE Fig. 13), the
-# engulfment end state, the temperature regimes (PRE Fig. 15), and two contrasting runs:
-# partial sorting (PRE §III E) and symmetric contacts (no sorting). The protocol, every
-# verdict and the provenance are in the collapsed Details section at the end.
-
-using PottsDynamics, PottsModels
-using CairoMakie
-using Statistics: mean, std, var, cov, cor
-using Markdown
-using TOML: TOML
-CairoMakie.activate!(type = "png")
-
-const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
-const SEED = 1                          # base seed of every ensemble on this page
-
-# ## The model
+# ## Sorting at paper scale
 #
-# PRL Eq. (2): a contact energy ``J`` for every pair of neighboring sites in different
-# cells, and an area constraint on every cell (the medium is exempt):
+# ```@raw html
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4" controls autoplay loop muted playsinline width="480"></video>
+# <figcaption>1000 cells sort over 20 000 Monte Carlo steps: small clusters of one kind merge, light cells reach the surface, and the dark domains coarsen.</figcaption></figure>
+# ```
+#
+# ## Run this in 10 seconds
+#
+# A mixture of 64 cells sorts for 200 of the paper's Monte Carlo steps (one is 16 of ours).
+# `remake` then makes all cell–cell contacts cost the same. Without the difference in
+# adhesion the cells stay mixed. On an AMD Ryzen AI Max+ 395 (CPU, one thread) the two
+# runs take less than 1 s after compilation.
+
+using PottsDynamics, PottsModels, CairoMakie
+CairoMakie.activate!(type = "png") #hide
+
+σ_demo, k_demo = graner_glazier_state()
+u0_demo = [ownership => σ_demo, kind => k_demo]
+demo = solve(
+    PottsProblem(GranerGlazier(; name = :demo), u0_demo, (0, 16 * 200); seed = 1),
+    SequentialCPM(; proposal = Moore(1)); saveat = 16 .* [0, 10, 200]
+)
+mixed = solve(
+    PottsProblem(
+        GranerGlazier(; name = :demo),
+        [u0_demo; :J => [0 16 16; 16 11 11; 16 11 11]], (0, 16 * 200); seed = 1
+    ),
+    SequentialCPM(; proposal = Moore(1)); saveat = 16 .* [0, 10, 200]
+)
+fig_demo = Figure(size = (780, 500))
+for (i, (run, name)) in enumerate(((demo, "sorting"), (mixed, "equal adhesion"))),
+        (j, t) in enumerate((0, 10, 200))
+
+    ax_j = Axis(fig_demo[i, j]; title = "$name, $t paper MCS", aspect = DataAspect())
+    hidedecorations!(ax_j)
+    pottsplot!(ax_j, run; index = j, color = :kind, boundaries = false)
+end
+fig_demo
+
+# Dark cells are blue, light cells green and the medium dark gray.
+#
+# ## The model at a glance
+#
+# The energy (PRL Eq. 2) has a contact energy ``J`` for every pair of neighboring sites in
+# different cells, and an area constraint on every cell. The medium has no area constraint:
 #
 # ```math
 # H = \sum_{\langle i, j\rangle} J(\tau(\sigma_i), \tau(\sigma_j))
@@ -38,31 +67,39 @@ const SEED = 1                          # base seed of every ensemble on this pa
 #   + \lambda \sum_\sigma (a_\sigma - A_{\tau(\sigma)})^2\,\theta(A_{\tau(\sigma)})
 # ```
 #
-# As a `@potts_model`, with the papers' values:
+#
+# | Biological mechanism | Paper | Statement in the model |
+# |:---|:---|:---|
+# | Adhesion that depends on the two kinds, over 8 neighbors | PRL Eq. (2) | `contacts => J[kind, neighbor_kind]` |
+# | Cells keep their area; the medium is free | PRL Eq. (2), PRE p.2130 | `cells(dark, light) => λ * (volume - V₀)^2` |
+# | Cells extend into one of the 8 neighboring sites | PRE p.2130 | `@neighborhoods proposal = Moore(1)` |
+# | Membrane fluctuations at temperature T | PRE Eq. (3) | `@sweep Metropolis(; temperature = T)` |
+#
+# This is the complete model, with the papers' values:
 
 @potts_model CellSorting begin
     @structural_parameters begin
-        # sites; the papers do not state theirs
+        ## sites; the papers do not state theirs
         lattice = (72, 72)
     end
     @kinds medium dark light                          # the first kind is the medium
     @parameters begin
-        # area-constraint strength (PRL p.2014)
+        ## area-constraint strength (PRL p.2014)
         λ = 1.0
         V₀ = 40.0                                     # target area A (PRE p.2130)
         T = 10.0                                      # temperature (PRL p.2014)
         J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]  # medium, dark, light (PRL p.2015)
     end
-    # 8 contact neighbors
+    ## 8 contact neighbors
     @lattice Lattice(lattice; boundary = Periodic(), neighborhood = Moore(1))
-    # copy from one of the 8 neighbors (PRE p.2130)
+    ## copy from one of the 8 neighbors (PRE p.2130)
     @neighborhoods proposal = Moore(1)
     @energy begin
         cells(dark, light) => λ * (volume - V₀)^2     # area term; the medium is exempt
-        # contact term over unlike neighboring sites
+        ## contact term over unlike neighboring sites
         contacts => J[kind, neighbor_kind]
     end
-    # Metropolis acceptance at T (PRE Eq. (3))
+    ## Metropolis acceptance at T (PRE Eq. (3))
     @sweep Metropolis(; temperature = T)
 end
 nothing #hide
@@ -70,56 +107,281 @@ nothing #hide
 # The contact energies obey the sorting hierarchy of PRL Eq. (3),
 # ``J_{dd} < (J_{dd} + J_{ll})/2 < J_{dl} < J_{ll} < J_{dM} = J_{lM}``, so the kinds
 # separate and the light cells engulf the dark ones. PottsModels ships this model as
-# `GranerGlazier`, which the rest of the page uses. The two give the same run from the same
-# start and seed:
-
-σ_demo, k_demo = graner_glazier_state()
-function run_of(model)
-    return ownership(
-        solve(
-            PottsProblem(model, [ownership => σ_demo, kind => k_demo], (0, 160); seed = 1),
-            SequentialCPM(); saveat = 160
-        ).u[end]
-    )
-end
-run_of(CellSorting(; name = :cs)) == run_of(GranerGlazier(; name = :gg_shipped))
-
-# ## A minimal run
+# `GranerGlazier`, which the rest of the page uses.
 #
-# A start, a problem and a solve. `graner_glazier_state()` is the PRE §II D3 start: 64
-# cells on 72 × 72, the kinds mixed at random. One paper MCS is 16 of our MCS (PRL p.2014),
-# so this runs to 200 paper MCS. Cells are colored by kind and the medium is dark gray.
-
-u0_demo = [ownership => σ_demo, kind => k_demo]
-demo = solve(
-    PottsProblem(GranerGlazier(; name = :demo), u0_demo, (0, 16 * 200); seed = 1),
-    SequentialCPM(; proposal = Moore(1)); saveat = 16 .* [0, 10, 200]
-)
-fig_demo = Figure(size = (720, 260))
-for (j, t) in enumerate((0, 10, 200))
-    ax_j = Axis(fig_demo[1, j]; title = "$t paper MCS", aspect = DataAspect())
-    hidedecorations!(ax_j)
-    pottsplot!(ax_j, demo; index = j, color = :kind, boundaries = false)
-end
-fig_demo
-
-# ## Results
+# ## Visual validation against the papers
 #
-# The figures and verdicts in this section come from the committed full-size records, run
-# offline at the papers' size: 10 replicates of 1000 cells to 2×10⁴ paper MCS
-# (`data/09/full-2026-10-05/`), and 10 replicates per temperature for PRE Fig. 15
-# (`data/09/vpre7-2026-10-07/`). The docs build also runs a reduced ensemble, shown under
-# Details.
+# Color is our full run at the papers' size, 10 replicates of 1000 cells. Markers are the
+# papers' curves, read from their figures. This page reads the committed results and does
+# not rerun them. All times are in the paper's Monte Carlo steps (paper MCS).
 #
 # ```@raw html
-# <details><summary>Code: the fixture, the records and the papers' values used below</summary>
+# <details><summary>Code: load the records and draw the figures</summary>
 # ```
+
+using Statistics: mean, std, var, cov, cor
+using Markdown
+using TOML: TOML
+
+rec_dir = joinpath(pkgdir(PottsModels), "reproductions", "data", "09")
+rec_rows(file) = (l = split.(readlines(file), '\t'); [Dict(zip(l[1], r)) for r in l[2:end]])
+## the V-PRE7 full-size record (audit, "Temperature regimes")
+vpre7_dir = joinpath(rec_dir, "vpre7-2026-10-07")
+vpre7 = rec_rows(joinpath(vpre7_dir, "timeseries.tsv"))
+vnum(r, key) = parse(Float64, r[key])
+vfrac(r, key) = vnum(r, "mismatched_bonds") == 0 ? 0.0 : vnum(r, "F_" * key)
+function vgone(r)
+    return 1 - (vnum(r, "alive_dark") + vnum(r, "alive_light")) /
+        (vnum(r, "cells_dark") + vnum(r, "cells_light"))
+end
+vpre7_T = sort(unique(vnum.(vpre7, "T")))
+vpre7_t = sort(unique(Int.(vnum.(vpre7, "paper_mcs"))))
+vsel(T, t) = filter(r -> vnum(r, "T") == T && vnum(r, "paper_mcs") == t, vpre7)
+vm(f, T, t) = mean(f(r) for r in vsel(T, t))
+vse(f, T, t) = (v = [f(r) for r in vsel(T, t)]; std(v) / sqrt(length(v)))
+dl_of(r) = vfrac(r, "dl")
+vpre7_n = length(vsel(10.0, 1000))
+
+paper_t = [1, 10, 100, 1000, 10_000]
+## PRE Fig. 13(c) and PRL Fig. 2(a), 400-dpi reads (spec §8.5 V-PRE1); NaN: off-scale (>
+## 0.5)
+paper_pre = Dict(
+    :dl => [0.43, 0.36, 0.245, 0.136, 0.05], :dd => [0.28, 0.3, 0.39, 0.44, 0.485],
+    :ll => [0.23, 0.255, 0.31, 0.36, 0.4]
+)
+paper_prl = Dict(
+    :dl => [0.4, 0.333, 0.206, 0.122, 0.04], :dd => [0.33, 0.375, 0.416, 0.489, NaN],
+    :ll => [0.22, 0.238, 0.289, 0.328, 0.362]
+)
+const READ_ERR = 0.005             # 400-dpi read-off (spec §9.0)
+const ENVELOPE_MARGIN = 0.03       # spec §9.1 V-PRE1
+## spec §9.1: dd at 10⁴ widened to 0.55, the PRL value being off-scale
+const DD_OFFSCALE_HI = 0.55
+function envelope(key, j)
+    a, b = paper_pre[key][j], paper_prl[key][j]
+    isnan(b) && return (a - ENVELOPE_MARGIN, DD_OFFSCALE_HI)
+    return (min(a, b) - ENVELOPE_MARGIN, max(a, b) + ENVELOPE_MARGIN)
+end
+colors = Makie.wong_colors()
+names5 = ("heterotypic", "dark–dark", "light–light", "dark–medium", "light–medium")
+
+## the full-size record's time course (mean ± SD over its replicates) against the papers
+full_dir = joinpath(rec_dir, "full-2026-10-05")
+rec_series = rec_rows(joinpath(full_dir, "timeseries.tsv"))
+rec_t = sort(unique(parse.(Int, getindex.(rec_series, "paper_mcs"))))
+function rec_at(
+        key,
+        t
+    )
+    return [
+        parse(Float64, r["F_" * string(key)]) for r in rec_series
+            if r["paper_mcs"] == string(t)
+    ]
+end
+rec_n = length(rec_at(:dl, 1))
+fig_record = Figure(size = (820, 440))
+ax_rec = Axis(
+    fig_record[1, 1]; xscale = log10, xlabel = "time (paper MCS)",
+    ylabel = "fraction of boundary",
+    title = "1000 cells, $rec_n replicates"
+)
+for (c, key) in zip(1:5, (:dl, :dd, :ll, :dM, :lM))
+    μ, sd = [mean(rec_at(key, t)) for t in rec_t], [std(rec_at(key, t)) for t in rec_t]
+    band!(ax_rec, rec_t, μ .- sd, μ .+ sd; color = (colors[c], 0.25))
+    lines!(ax_rec, rec_t, μ; color = colors[c])
+    haskey(paper_pre, key) || continue
+    js = 2:length(paper_t)
+    rangebars!(
+        ax_rec, paper_t[js] .* 1.08, first.(envelope.(key, js)), last.(envelope.(key, js));
+        color = (:gray, 0.6), whiskerwidth = 6
+    )
+    for (vals, marker) in ((paper_pre[key], :diamond), (paper_prl[key], :utriangle))
+        ok = .!isnan.(vals)
+        errorbars!(
+            ax_rec, paper_t[ok], vals[ok], fill(READ_ERR, count(ok));
+            color = colors[c]
+        )
+        scatter!(ax_rec, paper_t[ok], vals[ok]; color = colors[c], marker)
+    end
+end
+Legend(
+    fig_record[1, 2],
+    [
+        [LineElement(; color = colors[c]) for c in 1:5]; MarkerElement(;
+            marker = :diamond,
+            color = :black
+        );
+        MarkerElement(; marker = :utriangle, color = :black); LineElement(; color = :gray)
+    ],
+    [collect("ours, " .* names5); "1993 paper"; "1992 paper"; "accepted band"];
+    framevisible = false
+)
+
+fig7 = Figure(size = (900, 400))
+ax7 = Axis(
+    fig7[1, 1]; xscale = log10, xlabel = "time (paper MCS)",
+    ylabel = "heterotypic fraction", title = "Sorting at each temperature"
+)
+ax7g = Axis(
+    fig7[1, 2]; xscale = log10, xlabel = "time (paper MCS)",
+    ylabel = "share of cells gone", title = "Cells lost at each temperature"
+)
+tcolors = Makie.resample_cmap(:viridis, length(vpre7_T))
+for (c, T) in enumerate(vpre7_T)
+    y, e = [vm(dl_of, T, t) for t in vpre7_t], [vse(dl_of, T, t) for t in vpre7_t]
+    band!(ax7, vpre7_t, y .- e, y .+ e; color = (tcolors[c], 0.25))
+    lines!(ax7, vpre7_t, y; color = tcolors[c], label = "T = $(Int(T))")
+    lines!(ax7g, vpre7_t, [vm(vgone, T, t) for t in vpre7_t]; color = tcolors[c])
+end
+rangebars!(ax7, [1000, 2000], [0.12, 0.12], [0.18, 0.18]; color = :black, whiskerwidth = 6)
+scatter!(
+    ax7, [3000, 10_000, 1000, 2000], [0.3, 0.05, 0.145, 0.16]; color = :black,
+    marker = :diamond
+)
+text!(
+    ax7, [3000, 10_000, 2000], [0.3, 0.05, 0.16]; text = ["T = 2", "T = 10, 20", "T = 40"],
+    align = (:right, :bottom), offset = (-6, 4), fontsize = 11
+)
+scatter!(ax7g, [500], [0.5]; color = :black, marker = :xcross, markersize = 12)
+axislegend(ax7; position = :lb, framevisible = false, nbanks = 2)
+
+## the verdicts of the full-size records, as written by the runs
+## escape table pipes and underscores
+pipe(s) = replace(s, r"(?<!\\)\|" => "\\|", r"(?<!\\)_" => "\\_")
+rec_verdicts = [
+    [
+        (;
+            target = r["target"], paper = r["paper"], ours = r["ours"],
+            tol = r["tolerance"],
+            class = r["class"], result = r["result"],
+        ) for r in rec_rows(joinpath(full_dir, "verdicts.tsv"))
+    ];
+    [
+        (;
+            target = "V-PRE7 " * r["criterion"], paper = "PRE Fig. 15", ours = r["ours"],
+            tol = r["rule"],
+            class = "FULL (record)", result = r["result"],
+        ) for r in rec_rows(joinpath(vpre7_dir, "verdicts.tsv"))
+    ]
+]
+rec_bind = filter(r -> r.result in ("PASS", "FAIL"), rec_verdicts)
+rec_fail = filter(r -> r.result == "FAIL", rec_bind)
+nothing #hide
+# ```@raw html
+# </details>
+# ```
+#
+# ### Unlike cells separate
+#
+# The share of the total boundary between each pair of kinds, mean ± SD. The heterotypic
+# boundary, dark against light, shrinks while like cells gather. Gray bars are the accepted
+# bands. They span the two published runs, which differ, plus 0.03 on each side. The runs
+# are Fig. 13(c) of the 1993 paper and Fig. 2(a) of the 1992 paper.
+
+fig_record #hide
+
+# ### Temperature decides whether cells sort
+#
+# With T = 0 the mixture freezes. At T = 2 and T = 5 it sorts slowly, and at T = 10 and
+# T = 20 it sorts well. At T = 80 the paper's cells disappear. Black diamonds are the
+# paper's values and black bars the accepted band for T = 40. The cross marks the accepted
+# limit for T = 80: at least half the cells gone by 500 paper MCS.
+
+fig7 #hide
+
+# ```@raw html
+# <figure><video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4" controls loop muted playsinline width="720"></video>
+# <figcaption>The same mixture of 1000 cells at the eight temperatures.</figcaption></figure>
+# ```
+#
+# ### Does it match?
+
+let rec_cluster = mean( #hide
+        parse(Float64, r["largest_dark_cluster"]) #hide
+            for r in rec_rows(joinpath(full_dir, "clusters.tsv")) #hide
+            if r["paper_mcs"] == "10000" #hide
+    ) #hide
+    passed = count(r -> r.result == "PASS", rec_verdicts) #hide
+    failed = count(r -> r.result == "FAIL", rec_verdicts) #hide
+    Markdown.parse( #hide
+        "**Yes for sorting, with $failed differences at its limits.** $passed of " * #hide
+            "$(passed + failed) checks with a verdict pass. The sorting curves, " * #hide
+            "the light layer around the dark core and the control without a difference in " * #hide
+            "adhesion all agree with the papers. Two results do not:\n\n" * #hide
+            "- **The dark cells do not always end in one cluster.** The paper " * #hide
+            "shows one run in which they do. At 10⁴ paper MCS our largest cluster holds " * #hide
+            "$(round(Int, 100 * rec_cluster)) % of the dark cells on average, below the " * #hide
+            "90 % that we ask for. The last mergers are slow and random.\n" * #hide
+            "- **At T = 80 our cells survive too long.** " * #hide
+            "$(round(Int, 100 * vm(vgone, 80.0, 500))) % are gone after 500 paper " * #hide
+            "MCS. In the paper all of them disappear by about 100." #hide
+    ) #hide
+end #hide
+
+# The [audit](@ref audit-graner-glazier) gives the suspected causes.
+#
+# ## Explore and measure
+#
+# Other regimes of the paper are changes of the contact energies and the temperature. Swap
+# the dark–light and light–light energies and lower T, and the light cells no longer cover
+# the dark ones (partial sorting, PRE §III E):
+
+partial = solve(
+    PottsProblem(
+        GranerGlazier(; name = :demo),
+        [u0_demo; :J => [0 16 16; 16 2 14; 16 14 11]; :T => 5.0], (0, 16 * 200); seed = 1
+    ),
+    SequentialCPM(; proposal = Moore(1)); saveat = 16 * 200
+)
+pottsplot(
+    partial; color = :kind, boundaries = false, figure = (; size = (300, 300)),
+    axis = (; title = "partial sorting, 200 paper MCS")
+)
+
+# `graner_glazier_aggregate(1000; seed = 1)` gives a starting state of the papers' size, and
+# `contactmap(demo)` draws the boundary length between every two kinds.
+#
+# ```@docs
+# GranerGlazier
+# graner_glazier_state
+# graner_glazier_aggregate
+# ```
+#
+# ## [Verification, provenance and parameter audit](@id audit-graner-glazier)
+#
+# ```@raw html
+# <details><summary>Deviations table, every verdict, protocol, parameter sources, seeds and provenance (click to open)</summary>
+# ```
+#
+# ### The records
+#
+# The figures and verdicts of the validation section come from the committed full-size
+# records, run offline at the papers' size: 10 replicates of 1000 cells to 2×10⁴ paper MCS
+# (`data/09/full-2026-10-05/`), and 10 replicates per temperature for PRE Fig. 15
+# (`data/09/vpre7-2026-10-07/`). The docs build also runs a reduced ensemble, shown below.
+#
+# The first figure shows the boundary fractions of the full-size record (mean ± SD over its
+# replicates), against PRE Fig. 13(c) (diamonds) and PRL Fig. 2(a) (triangles), read from
+# 400-dpi renders (± 0.005, drawn as bars). Gray bars are the V-PRE1 pass bands: the
+# envelope of the two published runs widened by 0.03.
+#
+# The second figure (V-PRE7) shows the heterotypic fraction against time at each temperature
+# (left; the black bars are the T = 40 band, [0.12, 0.18] at 10³ and 2×10³), and the share
+# of cells gone (right; the cross marks the T = 80 bar, half the cells by 500). The paper's
+# points are the values of PRE p.2144 and Fig. 15(a, b) (spec §9.1): T = 2 ≈ 0.3 at 3×10³
+# and T = 10, 20 ≈ 0.05 at 10⁴ (110 dpi); T = 40 ≈ 0.145 at 10³ and ≈ 0.16 at 2×10³, where
+# its curve ends (400 dpi). The paper's T = 80 curve reaches 0 by ≈ 100.
+
+const FULL = get(ENV, "POTTS_FULL_REPRODUCTION", "false") == "true"
+const SEED = 1                          # base seed of every ensemble on this page
+
+# ### The fixture and the values used in the deviations table
 
 n = FULL ? 10 : 4                       # replicates (spec §9.0: 4 smoke, 10 full)
 σ_state, k_state = graner_glazier_state()
 n_state, dims_state = length(k_state), join(size(σ_state), " × ")
-# medium margin of the full-run aggregates (spec §9.4: 10 let aggregates touch their
-# periodic image after ≈ 3000 paper MCS)
+## medium margin of the full-run aggregates (spec §9.4: 10 let aggregates touch their
+## periodic image after ≈ 3000 paper MCS)
 const MARGIN = 60
 starts = [
     FULL ? graner_glazier_aggregate(1000; seed = i, margin = MARGIN) : (σ_state, k_state)
@@ -146,7 +408,7 @@ function cell_areas(σ, k)                 # site count of every cell; 0 for a v
     end
     return a
 end
-# a paper-size start
+## a paper-size start
 big_start = FULL ? starts[1] : graner_glazier_aggregate(1000; seed = 1)
 voronoi_starts = FULL ? starts : [big_start]
 sd_voronoi = mean(std(cell_areas(s...)) for s in voronoi_starts)
@@ -154,7 +416,7 @@ sd_relaxed = std(cell_areas(σ_state, k_state))
 nothing #hide
 
 ## the same start embedded in a lattice twice as wide (the periodic-boundary variant run
-## under Details)
+## below)
 function padded(σ)
     P = zeros(eltype(σ), 2 .* size(σ))
     o = size(σ) .÷ 2
@@ -164,8 +426,6 @@ end
 dims_pad = join(2 .* size(σ0), " × ")
 nothing #hide
 
-rec_dir = joinpath(pkgdir(PottsModels), "reproductions", "data", "09")
-rec_rows(file) = (l = split.(readlines(file), '\t'); [Dict(zip(l[1], r)) for r in l[2:end]])
 rec_10k = [
     parse(Float64, r["largest_dark_cluster"])
         for r in rec_rows(joinpath(rec_dir, "full-2026-10-05", "clusters.tsv"))
@@ -199,27 +459,11 @@ rec_N1 = mean(
 )
 const AQ = "not asked (on our open question list: README §5, Glazier item 5; Open \
     questions under Details)"
-## the V-PRE7 full-size record (Details, "Temperature regimes")
-vpre7_dir = joinpath(rec_dir, "vpre7-2026-10-07")
-vpre7 = rec_rows(joinpath(vpre7_dir, "timeseries.tsv"))
-vnum(r, key) = parse(Float64, r[key])
-vfrac(r, key) = vnum(r, "mismatched_bonds") == 0 ? 0.0 : vnum(r, "F_" * key)
-function vgone(r)
-    return 1 - (vnum(r, "alive_dark") + vnum(r, "alive_light")) /
-        (vnum(r, "cells_dark") + vnum(r, "cells_light"))
-end
-vpre7_T = sort(unique(vnum.(vpre7, "T")))
-vpre7_t = sort(unique(Int.(vnum.(vpre7, "paper_mcs"))))
-vsel(T, t) = filter(r -> vnum(r, "T") == T && vnum(r, "paper_mcs") == t, vpre7)
-vm(f, T, t) = mean(f(r) for r in vsel(T, t))
-vse(f, T, t) = (v = [f(r) for r in vsel(T, t)]; std(v) / sqrt(length(v)))
-dl_of(r) = vfrac(r, "dl")
-vpre7_n = length(vsel(10.0, 1000))
 ## the four criteria (spec §9.1 V-PRE7, verbatim)
 v7_d0 = abs(vm(dl_of, 0.0, 2000) - vm(dl_of, 0.0, 100))
 v7_o = vm.(dl_of, (2.0, 5.0, 10.0), 1000)
 v7_f40 = vm.(dl_of, 40.0, (1000, 2000))                         # T = 40 band
-# T = 40 above T = 10 at 2×10³
+## T = 40 above T = 10 at 2×10³
 v7_gap = vm(dl_of, 40.0, 2000) - vm(dl_of, 10.0, 2000)
 v7_g80 = vm(vgone, 80.0, 500)
 v7_guard = all(r -> r["isolated"] == "true", vpre7)
@@ -278,130 +522,21 @@ relaxed start agree at 1, 10 and 100 paper MCS, and so does the V-PRE4 boundary 
 """
 nothing #hide
 
-paper_t = [1, 10, 100, 1000, 10_000]
-## PRE Fig. 13(c) and PRL Fig. 2(a), 400-dpi reads (spec §8.5 V-PRE1); NaN: off-scale (>
-## 0.5)
-paper_pre = Dict(
-    :dl => [0.43, 0.36, 0.245, 0.136, 0.05], :dd => [0.28, 0.3, 0.39, 0.44, 0.485],
-    :ll => [0.23, 0.255, 0.31, 0.36, 0.4]
-)
-paper_prl = Dict(
-    :dl => [0.4, 0.333, 0.206, 0.122, 0.04], :dd => [0.33, 0.375, 0.416, 0.489, NaN],
-    :ll => [0.22, 0.238, 0.289, 0.328, 0.362]
-)
-const READ_ERR = 0.005             # 400-dpi read-off (spec §9.0)
-const ENVELOPE_MARGIN = 0.03       # spec §9.1 V-PRE1
-# spec §9.1: dd at 10⁴ widened to 0.55, the PRL value being off-scale
-const DD_OFFSCALE_HI = 0.55
-function envelope(key, j)
-    a, b = paper_pre[key][j], paper_prl[key][j]
-    isnan(b) && return (a - ENVELOPE_MARGIN, DD_OFFSCALE_HI)
-    return (min(a, b) - ENVELOPE_MARGIN, max(a, b) + ENVELOPE_MARGIN)
-end
-colors = Makie.wong_colors()
-names5 = ("heterotypic", "dark–dark", "light–light", "dark–medium", "light–medium")
+# ### Deviations
+#
+# One row per failed, parked or provisional target and per difference from the papers.
+# The columns are our value, the paper's value, the suspected cause and the status
+# of the question to the authors: "not an author question", "not asked" (the question is on
+# our open question list, model-specs README §5, and Open questions in this audit), "asked
+# on ⟨date⟩" or "answered → ⟨D-entry⟩". There is no released code for either paper. Our
+# values for the late-coarsening row are read from the committed full-run records: the
+# second full run (`data/09/full-2026-10-05/`) and the late-coarsening pass
+# (`data/09/p6-1g-2026-10-06/`).
 
-## the full-size record's time course (mean ± SD over its replicates) against the papers
-full_dir = joinpath(rec_dir, "full-2026-10-05")
-rec_series = rec_rows(joinpath(full_dir, "timeseries.tsv"))
-rec_t = sort(unique(parse.(Int, getindex.(rec_series, "paper_mcs"))))
-function rec_at(
-        key,
-        t
-    )
-    return [
-        parse(Float64, r["F_" * string(key)]) for r in rec_series
-            if r["paper_mcs"] == string(t)
-    ]
-end
-rec_n = length(rec_at(:dl, 1))
-fig_record = Figure(size = (820, 440))
-ax_rec = Axis(
-    fig_record[1, 1]; xscale = log10, xlabel = "time (paper MCS)",
-    ylabel = "fraction of boundary",
-    title = "1000 cells, n = $rec_n (full-size record)"
-)
-for (c, key) in zip(1:5, (:dl, :dd, :ll, :dM, :lM))
-    μ, sd = [mean(rec_at(key, t)) for t in rec_t], [std(rec_at(key, t)) for t in rec_t]
-    band!(ax_rec, rec_t, μ .- sd, μ .+ sd; color = (colors[c], 0.25))
-    lines!(ax_rec, rec_t, μ; color = colors[c])
-    haskey(paper_pre, key) || continue
-    js = 2:length(paper_t)
-    rangebars!(
-        ax_rec, paper_t[js] .* 1.08, first.(envelope.(key, js)), last.(envelope.(key, js));
-        color = (:gray, 0.6), whiskerwidth = 6
-    )
-    for (vals, marker) in ((paper_pre[key], :diamond), (paper_prl[key], :utriangle))
-        ok = .!isnan.(vals)
-        errorbars!(
-            ax_rec, paper_t[ok], vals[ok], fill(READ_ERR, count(ok));
-            color = colors[c]
-        )
-        scatter!(ax_rec, paper_t[ok], vals[ok]; color = colors[c], marker)
-    end
-end
-Legend(
-    fig_record[1, 2],
-    [
-        [LineElement(; color = colors[c]) for c in 1:5]; MarkerElement(;
-            marker = :diamond,
-            color = :black
-        );
-        MarkerElement(; marker = :utriangle, color = :black); LineElement(; color = :gray)
-    ],
-    [collect("ours, " .* names5); "PRE Fig. 13(c)"; "PRL Fig. 2(a)"; "V-PRE1 pass band"];
-    framevisible = false
-)
+Markdown.parse(deviations_md) #hide
 
-fig7 = Figure(size = (900, 400))
-ax7 = Axis(
-    fig7[1, 1]; xscale = log10, xlabel = "time (paper MCS)",
-    ylabel = "heterotypic fraction"
-)
-ax7g = Axis(
-    fig7[1, 2]; xscale = log10, xlabel = "time (paper MCS)",
-    ylabel = "share of cells gone"
-)
-tcolors = Makie.resample_cmap(:viridis, length(vpre7_T))
-for (c, T) in enumerate(vpre7_T)
-    y, e = [vm(dl_of, T, t) for t in vpre7_t], [vse(dl_of, T, t) for t in vpre7_t]
-    band!(ax7, vpre7_t, y .- e, y .+ e; color = (tcolors[c], 0.25))
-    lines!(ax7, vpre7_t, y; color = tcolors[c], label = "T = $(Int(T))")
-    lines!(ax7g, vpre7_t, [vm(vgone, T, t) for t in vpre7_t]; color = tcolors[c])
-end
-rangebars!(ax7, [1000, 2000], [0.12, 0.12], [0.18, 0.18]; color = :black, whiskerwidth = 6)
-scatter!(
-    ax7, [3000, 10_000, 1000, 2000], [0.3, 0.05, 0.145, 0.16]; color = :black,
-    marker = :diamond
-)
-text!(
-    ax7, [3000, 10_000, 2000], [0.3, 0.05, 0.16]; text = ["T = 2", "T = 10, 20", "T = 40"],
-    align = (:right, :bottom), offset = (-6, 4), fontsize = 11
-)
-scatter!(ax7g, [500], [0.5]; color = :black, marker = :xcross, markersize = 12)
-axislegend(ax7; position = :lb, framevisible = false, nbanks = 2)
+# ### Verdicts at a glance
 
-## the verdicts of the full-size records, as written by the runs
-# escape table pipes and underscores
-pipe(s) = replace(s, r"(?<!\\)\|" => "\\|", r"(?<!\\)_" => "\\_")
-rec_verdicts = [
-    [
-        (;
-            target = r["target"], paper = r["paper"], ours = r["ours"],
-            tol = r["tolerance"],
-            class = r["class"], result = r["result"],
-        ) for r in rec_rows(joinpath(full_dir, "verdicts.tsv"))
-    ];
-    [
-        (;
-            target = "V-PRE7 " * r["criterion"], paper = "PRE Fig. 15", ours = r["ours"],
-            tol = r["rule"],
-            class = "FULL (record)", result = r["result"],
-        ) for r in rec_rows(joinpath(vpre7_dir, "verdicts.tsv"))
-    ]
-]
-rec_bind = filter(r -> r.result in ("PASS", "FAIL"), rec_verdicts)
-rec_fail = filter(r -> r.result == "FAIL", rec_bind)
 headline = (
     "V-PRE1 heterotypic @ 10000", "V-PRE1 log law, 5–4000",
     "V-PRE2 dark–dark crosses heterotypic",
@@ -417,7 +552,7 @@ summary_md = """
     pass; $(length(rec_fail)) fail:**
     $(join([r.target for r in rec_fail], "; ")). \
     $(length(rec_verdicts) - length(rec_bind)) more rows are reported
-    without a verdict. Headline rows and every failure (all rows are under Details):
+    without a verdict. Headline rows and every failure (all rows are listed below):
 
     | Target | Paper | Ours (full-size record) | Rule | Result |
     |---|---|---|---|---|
@@ -430,27 +565,7 @@ summary_md = """
 )
 nothing #hide
 
-# ```@raw html
-# </details>
-# ```
-#
-# ### Sorting against the papers
-#
-# Boundary fractions of the full-size record (mean ± SD over its replicates), against PRE
-# Fig. 13(c) (diamonds) and PRL Fig. 2(a) (triangles), read from 400-dpi renders (± 0.005,
-# drawn as bars). Gray bars are the V-PRE1 pass bands: the envelope of the two published
-# runs widened by 0.03.
-
-fig_record #hide
-
-# Heterotypic fraction against time at each temperature (left; the black bars are the T = 40
-# band, [0.12, 0.18] at 10³ and 2×10³), and the share of cells gone (right; the cross marks
-# the T = 80 bar, half the cells by 500). The paper's points are the values of PRE p.2144
-# and Fig. 15(a, b) (spec §9.1): T = 2 ≈ 0.3 at 3×10³ and T = 10, 20 ≈ 0.05 at 10⁴ (110
-# dpi); T = 40 ≈ 0.145 at 10³ and ≈ 0.16 at 2×10³, where its curve ends (400 dpi). The
-# paper's T = 80 curve reaches 0 by ≈ 100.
-
-fig7 #hide
+Markdown.parse(summary_md) #hide
 
 # ### The full run as a video
 #
@@ -459,37 +574,10 @@ fig7 #hide
 # clusters, merging clusters by 100, light cells at the surface, and coarsening dark
 # domains.
 #
-# ```@raw html
-# <video src="https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4" controls autoplay loop muted playsinline width="480"></video>
-# ```
-#
 # Release assets:
 # [the full run's replicate 1](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07/09_cell_sorting_full-2026-10-05_replicate1.mp4)
 # and
 # [the eight temperatures of PRE Fig. 15](https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/reproductions-2026-10-07-vpre7/09_cell_sorting_vpre7-2026-10-07_temperatures.mp4).
-#
-# ### Verdicts
-
-Markdown.parse(summary_md) #hide
-
-# ### Deviations
-#
-# One row per failed, parked or provisional target and per difference from the papers.
-# The columns are our value, the paper's value, the suspected cause and the status
-# of the question to the authors: "not an author question", "not asked" (the question is on
-# our open question list, model-specs README §5, and Open questions under Details), "asked
-# on ⟨date⟩" or "answered → ⟨D-entry⟩". There is no released code for either paper. Our
-# values for the late-coarsening row are read from the committed full-run records: the
-# second full run (`data/09/full-2026-10-05/`) and the late-coarsening pass
-# (`data/09/p6-1g-2026-10-06/`).
-
-Markdown.parse(deviations_md) #hide
-
-# ## Details
-#
-# ```@raw html
-# <details><summary>Protocol, full verdict lists and provenance</summary>
-# ```
 #
 # ### Sources
 #
@@ -553,7 +641,7 @@ Markdown.parse(deviations_md) #hide
 # The starts: the reduced build shares the 64-cell `graner_glazier_state` between its
 # replicates; the full build gives replicate i its own paper-size aggregate
 # `graner_glazier_aggregate(1000; seed = i, margin = MARGIN)`, so the kind assignments are
-# independent (spec §9.0). The fixture code is under Results.
+# independent (spec §9.0). The fixture code is above.
 
 Markdown.parse(
     """
@@ -576,6 +664,19 @@ Markdown.parse(
 # one paper MCS is 16 of ours. All times on this page are paper MCS. The full build runs
 # to 2×10⁴ paper MCS (spec §9.0).
 
+# The listing in the model section and the shipped `GranerGlazier` give the same run from
+# the same start and seed:
+
+function run_of(model)
+    return ownership(
+        solve(
+            PottsProblem(model, [ownership => σ_demo, kind => k_demo], (0, 160); seed = 1),
+            SequentialCPM(); saveat = 160
+        ).u[end]
+    )
+end
+run_of(CellSorting(; name = :cs)) == run_of(GranerGlazier(; name = :gg_shipped))
+
 # ### Build and run
 #
 # One replicate to 10³ paper MCS, sequential CPU solver, timed after a warm-up solve. Every
@@ -585,7 +686,7 @@ alg = SequentialCPM(; proposal = Moore(1))
 const MACHINE =
     "$(strip(Sys.cpu_info()[1].model)) ($(Sys.MACHINE)), CPU backend, one thread"
 prob = remake(prob0; tspan = (0, PAPER_MCS * 1000))
-# warm-up (compilation)
+## warm-up (compilation)
 solve(remake(prob; tspan = (0, PAPER_MCS)), alg; save_everystep = false)
 t_one = @elapsed solve(prob, alg; save_everystep = false)
 Markdown.parse(
@@ -611,7 +712,7 @@ else
         GranerGlazier(; name = :gg1000, lattice = size(big_start[1])),
         [ownership => big_start[1], kind => big_start[2]], (0, PAPER_MCS); seed = 1
     )
-    # warm-up (compilation)
+    ## warm-up (compilation)
     solve(prob_big, alg; save_everystep = false)
     (
         @elapsed solve(
@@ -786,7 +887,7 @@ Markdown.parse(
 
 # #### Ensemble
 
-## replicate i starts from `starts[i]` (fixture code under Results); the reduced run's
+## replicate i starts from `starts[i]` (fixture code above); the reduced run's
 ## starts are all the same state
 kinds_of(i) = starts[i][2]
 function from_start(q, ctx)
@@ -812,14 +913,14 @@ ens = solve(
 )
 state_at(sol, t) = ownership(sol.u[findfirst(==(PAPER_MCS * t), sol.t)])
 keys5 = (:dl, :dd, :ll, :dM, :lM)
-# bond counts on the annealed copy
+## bond counts on the annealed copy
 Cb = Dict(key => zeros(n, length(ts)) for key in keys5)
-# total length: all mismatched bonds
+## total length: all mismatched bonds
 Nmm = zeros(n, length(ts))
 cluster_t = filter(t -> t in (10, 100, 1000, 10_000), ts)
 ncluster, largest = zeros(n, length(cluster_t)), zeros(n, length(cluster_t))
-# isolation guard (spec §9.0): the raw state has at least one all-medium row and one
-# all-medium column, so the aggregate cannot touch its periodic image
+## isolation guard (spec §9.0): the raw state has at least one all-medium row and one
+## all-medium column, so the aggregate cannot touch its periodic image
 function isolated(σ)
     return any(x -> all(==(0), view(σ, x, :)), axes(σ, 1)) &&
         any(y -> all(==(0), view(σ, :, y)), axes(σ, 2))
@@ -1125,7 +1226,7 @@ Markdown.parse(
         """
 )
 
-# The figure of these temperature regimes is under Results.
+# The figure of these temperature regimes is in the validation section.
 
 # Replicate 1 of the record at the eight temperatures (1000 cells, 100 log-spaced frames to
 # 10⁴ paper MCS; no cell outlines) is the release asset
@@ -1202,7 +1303,7 @@ function at(key, τ)
     return (1 - w) * m(key)[j] + w * m(key)[j + 1]
 end
 medium(t) = at(:dM, t) + at(:lM, t)                  # our medium share of all boundary
-# PRE Fig. 13(b) at t = 1, 400 dpi (spec §8.5 V-PRE3)
+## PRE Fig. 13(b) at t = 1, 400 dpi (spec §8.5 V-PRE3)
 const PAPER_MEDIUM = 0.0268 + 0.0367
 ## caveat: the paper's t = 1 value; its medium share stays 0.063–0.064 at every time (spec
 ## §8.5)
@@ -1353,7 +1454,7 @@ addrow!(
 )
 ## size-free form (ruling of 2026-09-30, spec §9.1), reported only: it did not reach its
 ## calibration bar (20 seeds by the 500 save), so it binds neither build
-# PRE Fig. 13(b) at 200 and at 1, 400 dpi (spec §8.5)
+## PRE Fig. 13(b) at 200 and at 1, 400 dpi (spec §8.5)
 paper_rel = 0.0026 / 0.0268
 rel_dM = m(:dM) ./ m(:dM)[1]
 c_rel = (j = findfirst(<(0.1), rel_dM); j === nothing ? nothing : ts[j])
@@ -1444,7 +1545,7 @@ else
     )
 end
 
-## V-PRE7: temperature regimes, read from the committed full-size record (Details,
+## V-PRE7: temperature regimes, read from the committed full-size record (the audit,
 ## "Temperature regimes"), so these rows carry their verdict in both builds
 v7class = "FULL (record)"
 function addrecord!(target, paper, ours, tol, ok)
@@ -1493,7 +1594,7 @@ addrow!(
     fmt(mpart(:dM, 3)), "> 0.01",
     "SMOKE+FULL", mpart(:dM, 3) > 0.01
 )
-# PRE Fig. 23(a), 300 dpi (spec §9.1)
+## PRE Fig. 23(a), 300 dpi (spec §9.1)
 for (j, (t, v)) in enumerate(zip(t_partial, (0.325, 0.245, 0.17)))
     addrow!(
         "V-PRE13 (b) partial sorting: heterotypic @ $t", "≈ $v (PRE Fig. 23(a))",
@@ -1712,7 +1813,7 @@ Markdown.parse( #hide
 # #### Full-size records: every verdict
 #
 # The rows of the committed records as the runs wrote them: the second full run for every
-# row but V-PRE7, and the V-PRE7 record. The summary under Results is read from these. The
+# row but V-PRE7, and the V-PRE7 record. The summary above is read from these. The
 # V-PRE7 T = 40 row was re-derived from the record's time series when its rule was
 # re-targeted on 2026-10-13 (it had been written under an earlier "> 0.07 over [10³, 10⁴]"
 # bar).
@@ -1800,6 +1901,7 @@ Markdown.parse(
 # | 2026-10-08 | Page reordered: intro, the model as a `@potts_model`, a minimal run, results from the full-size records (figures against the papers, the full-run video, a verdict summary, the deviations table), and a collapsed Details section with the protocol, every verdict and the provenance. The contact sentence of the open questions is dropped. No target, tolerance, rule or verdict changed | one layout for every paper-model page |
 # | 2026-10-09 | Deviations rows reworded from the read of the sources: V-PRE5's suspected cause is stochastic late coalescence (paper n = 1; light:dark share unstated), with the count of the 22 earlier replicates single at 10⁴ read from the late-coarsening record; the boundary-length row reads the paper's total as Moore bonds counted twice on smoother boundaries. No target, tolerance or verdict changed | deviations as a table per model |
 # | 2026-10-13 | V-PRE7's T = 40 row re-targeted: mean heterotypic fraction in [0.12, 0.18] at 10³ and at 2×10³, and at least 0.01 above T = 10 at 2×10³ (was "> 0.07 at every save in [10³, 10⁴]"). The record passes (0.162, 0.135; 0.024 above T = 10), re-derived from its time series with no new runs. The "T = 40 keeps falling" deviation is withdrawn | paper audit: PRE Fig. 15(a) at 400 dpi reads T = 40 at ≈ 0.145 at 10³ and ≈ 0.16 at 2×10³, where the curve ends; the "plateau ≈ 0.1" was a misread of a 110-dpi render |
+# | 2026-12-25 | Layout and prose only: the biology, the video, a quickstart and the model come first; the figures use the papers' names instead of target ids; the deviations table, every verdict and the provenance are in this audit. Code comments that split the `@potts_model` listing and the timing code are repaired. No target, tolerance, seed, run length, record or verdict changed | one showcase layout for every paper-model page |
 
 # ```@raw html
 # </details>

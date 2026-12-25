@@ -15,6 +15,13 @@ to do about it, and the issue that tracks the fix.
   exact. On the CPU with 4 threads, the relative error on the 256² tiling was about 2e-12.
 - **Cause.** Copies about one cell apart run at the same time. Each one reads the shape of
   neighboring cells while the other one changes it.
-- **Workaround.** Solve with `CheckerboardCPM(; region = 3)`. The energy change is then
-  exact to `Float32` rounding. On the 256² tiling this takes about 10 times the GPU time.
+- **Workaround.** For cells of about 18 sites, solve with `CheckerboardCPM(; region = 3)`.
+  The energy change is then exact to `Float32` rounding. On the 256² tiling this takes
+  about 10 times the GPU time.
+- **Warning.** `init` and `solve` warn once per session about such a run. An explicit
+  `region` silences the warning. For the exact energy change of cells of about 18 sites,
+  pass `region = 3` with the default `parts`. For larger or elongated cells, choose
+  `region` so that `(parts - 1) * region` covers about two cell lengths. To keep the
+  default spacing, pass the value that the warning prints (1 for most 2D models).
+  `verbose = false` silences the warning too.
 - **Issue.** [#242](https://github.com/PraneethMerugu/PottsDynamics.jl/issues/242).

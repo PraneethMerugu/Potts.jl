@@ -42,15 +42,17 @@
 #     `https://github.com/PraneethMerugu/PottsDynamics.jl/releases/download/<tag>/<file>`, and every
 #     `01_merks_full` video URL on the page is one of them.
 #
-# The page (D-185 layout): an intro before `# ## 1.`; §1 the model code, §2 a minimal run,
-# §3 the results (key figures, the FULL videos, a verdict summary and, as the subsection
-# headed `# ### … Deviations`, the deviations table); §4 a collapsed "Details" section
-# (`<details>` … `</details>`) to the end of the page, with the protocol, every verdict and
-# the provenance. "The deviations section" below runs from its `# ###` heading to the next
-# `# ##`/`# ###` heading; "the Details section" from `# ## 4.` to the end.
+# The page (seven-band layout, model-specs/TUTORIAL_TEMPLATE.md): the biological question
+# before the first `# ##` heading; the runs at paper scale (the FULL videos); "Run this in
+# 10 seconds"; "The model at a glance"; "Visual validation" (key figures and a short
+# summary); "Explore and measure"; and "Verification, provenance and parameter audit", one
+# collapsed `<details>` … `</details>` element to the end of the page, with the record, the
+# deviations table (the subsection headed `# ### … Deviations`), the protocol, every
+# verdict and the provenance. "The deviations section" below runs from its `# ###` heading
+# to the next `# ##`/`# ###` heading; "the audit" is the text inside that element.
 #
 # (f) FULL record chunk. Exactly one code chunk delimited by the lines
-#     `BEGIN` and `END` (below), before the
+#     `BEGIN` and `END` (below), before the audit and so before the
 #     deviations section. It names
 #     the record directory and runs no simulation (no `solve(`, `PottsProblem`, `run06`,
 #     `run08`, `walk(`). Evaluated alone in a fresh module (with PottsModels, TOML, Markdown
@@ -63,12 +65,12 @@
 #       (D-154): for every FAIL check, a row whose first cell names the row id and "FAIL"
 #       (for a failing V-C3 low plateau: "V-C3 low plateau" and "FAIL") and whose Ours cell
 #       contains the check's `ours`, with a non-empty cause.
-#     Outside the chunk, `full_verdicts_md` is shown in the Details section and
+#     Outside the chunk, `full_verdicts_md` is shown in the audit and
 #     `full_deviation_rows` is spliced into the deviations section's table. The page names
 #     `points.tsv` (the N + 100 reading).
-# (g) Deviations table (D-154, D-155, D-161). The deviations section's table header has
-#     Ours, Paper, cause and Author question. Its static rows keep D-161's items: 2006
-#     target length L (provisional, 50 and 60 px), V-E5/V-E6 classification time
+# (g) Deviations table (D-154, D-155, D-161). The deviations section lies inside the audit.
+#     Its table header has Ours, Paper, cause and Author question. Its static rows keep
+#     D-161's items: 2006 target length L (provisional, 50 and 60 px), V-E5/V-E6 classification time
 #     (provisional, 48 h), 2006 connectivity E₀, 2006 seeding, 2008 time origin, 01b Fig. 2
 #     set-up, Field scheme, ΔH arithmetic, χ(c,c), Parameter sets, 2008 seeding, Border,
 #     Copy proposal, Compactness; and PARKED rows covering V-E2, V-E3, V-E4, V-E7, V-E8,
@@ -77,9 +79,10 @@
 #     author question", "not asked" or the page's `$(aq(` helper, whose text starts "not
 #     asked" and names "open question list". The rows of `full_deviation_rows` end with "not
 #     an author question" or "not asked".
-# (h) Banner and text (D-161 kept). Before §1 the page names the record directory, the first
-#     8 characters of its commit and its machine (the cpu up to " w/", or the hostname;
-#     case-insensitive). Nowhere does it say the full run is pending or not yet made. Units
+# (h) Provenance and text (D-161 kept). The audit names, before its deviations section, the
+#     record directory, the first 8 characters of its commit and its machine (the cpu up to
+#     " w/", or the hostname; case-insensitive). The page's opening links to the audit.
+#     Nowhere does it say the full run is pending or not yet made. Units
 #     still give 39 204 attempts and TST's (sizex − 2)(sizey − 2); clocks still say
 #     "MCS after relaxation" and "code MCS". No private question sheet ("sheet", "PI_SHEET",
 #     "author-questions") and no local reference path ("docs/references"; D-183: sources by
@@ -92,11 +95,17 @@
 # (j) Docs. The page parses; `docs/make.jl` renders every reproductions script. Opt-in
 #     (`POTTS_DOCS_BUILD=true`): the docs build succeeds and the built page has every
 #     check's ours and result and every video URL.
-# (k) Layout (D-185). The headings `# ## 1.` to `# ## 4.` appear once each, in order, the
-#     fourth naming "Details"; the deviations section lies inside §3; the Details section
-#     opens a `<details>` element and closes it; every `01_merks_full` video URL first
-#     appears before the Details section; the page has no contact wording ("Contact:",
-#     "contact us", "e-mail").
+# (k) Layout (seven bands). `layout_problems` finds nothing: the six `# ##` headings of
+#     `BANDS` are the page's only ones, once each and in order; the audit is one `<details>`
+#     element that opens right after its heading and closes at the end of the page; the
+#     deviations section lies inside it. Every `01_merks_full` video URL is in the second
+#     band (paper scale); no figure title before the audit is a check id (V-C3, V-E5, …);
+#     the page has no contact wording ("Contact:", "contact us", "e-mail"). The other
+#     reproduction pages with this layout (`SHOWCASE`) pass `layout_problems` too. "Does it
+#     match?" links to the page's audit in a prose line, and no code line has an `@ref` link
+#     (Documenter leaves those dead, without a warning).
+# (l) Literate (#354). In every reproduction script, each code chunk between Literate's
+#     markdown lines parses: an indented `# ` comment would split an expression.
 #
 # Amended under D-200 (2026-10-09). Item 1: the reproduction test's V-C12 now measures
 # displacement from MCS 0 (01b Fig. 6E), not MCS 100. The record gains `vc12_mcs0.tsv` (one
@@ -124,6 +133,10 @@
 # check rejects a missing and a duplicated seed; the snapshot oracle rejects an edited
 # value; V-C12 fails when read on the old MCS-100 axis; an edited `displacement_sites_100`
 # is caught; the reproduction's observables are checked on a hand-built square (C = 100/81).
+# `layout_problems` rejects a page with its deviations section moved out of the audit, one
+# with an unclosed audit, one with two bands swapped and one with the audit link of "Does it
+# match?" moved into a code line; the Literate check rejects an indented `# ` comment inside
+# a block.
 
 @testsetup module MerksPageSetup
 include(joinpath(@__DIR__, "..", "shared", "common.jl"))
@@ -593,12 +606,19 @@ end
 const SRC = page_read(PAGE)
 const LINES = split(SRC, '\n')
 heading_line(re) = findfirst(l -> occursin(re, l), LINES)
-const PAGE_H1 = heading_line(r"^# ## 1\.")
-const PAGE_H2 = heading_line(r"^# ## 2\.")
-const PAGE_H3 = heading_line(r"^# ## 3\.")
-const PAGE_H4 = heading_line(r"^# ## 4\.")
-# D-185 layout: the deviations section (a `# ###` subsection of §3, to the next heading) and
-# the Details section (§4, to the end of the page)
+# the bands after the opening one, by their `# ##` headings
+const BANDS = (
+    paper_scale = r"^# ## .*\bpaper scale$",
+    run = r"^# ## Run this in 10 seconds$",
+    model = r"^# ## The model at a glance$",
+    validation = r"^# ## Visual validation\b",
+    explore = r"^# ## Explore and measure$",
+    audit = r"^# ## \[Verification, provenance and parameter audit\]\(@id audit-[a-z-]+\)$",
+)
+const H_PAPER = heading_line(BANDS.paper_scale)
+const H_RUN = heading_line(BANDS.run)
+const H_AUDIT = heading_line(BANDS.audit)
+# the deviations section (a `# ###` subsection of the audit, to the next heading)
 const HDEV = heading_line(r"^# ### .*[Dd]eviations")
 const HDEV_END = if HDEV === nothing
     nothing
@@ -609,7 +629,77 @@ else
 end
 page_lines(a, b) = (a === nothing || b === nothing) ? "" : join(LINES[a:(b - 1)], '\n')
 const DEV = page_lines(HDEV, HDEV_END)
-const DETAILS = page_lines(PAGE_H4, length(LINES) + 1)
+# the audit: from its `<details>` line to the last `</details>` line
+function audit_element(lines)
+    h = findfirst(l -> occursin(BANDS.audit, l), lines)
+    h === nothing && return nothing
+    o = findnext(l -> startswith(l, "# <details>"), lines, h)
+    c = findlast(==("# </details>"), lines)
+    return (o === nothing || c === nothing || c < o) ? nothing : (o, c)
+end
+const AUDIT = audit_element(LINES)
+const DETAILS = AUDIT === nothing ? "" : page_lines(AUDIT...)
+"""
+Problems with a page's seven-band layout (empty when it is right).
+"""
+function layout_problems(lines)
+    probs = String[]
+    level2 = findall(l -> startswith(l, "# ## "), lines)
+    at = [findall(l -> occursin(re, l), lines) for re in BANDS]
+    for (name, k) in zip(keys(BANDS), at)
+        length(k) == 1 || push!(probs, "$(length(k)) headings for band $name, want 1")
+    end
+    all(k -> length(k) == 1, at) || return probs
+    level2 == only.(at) || push!(probs, "bands out of order, or another `# ##` heading")
+    first_heading = findfirst(l -> startswith(l, "# # "), lines)
+    first_heading == 1 || push!(probs, "the page does not start with its title")
+    el = audit_element(lines)
+    el === nothing && return push!(probs, "the audit is not a closed <details> element")
+    o, c = el
+    all(l -> l in ("#", "# ```@raw html"), lines[(last(level2) + 1):(o - 1)]) ||
+        push!(probs, "text between the audit's heading and its <details>")
+    all(l -> l in ("", "# ```"), lines[(c + 1):end]) ||
+        push!(probs, "text after the audit's </details>")
+    count(l -> occursin("<details>", l), lines[o:c]) == 1 &&
+        count(l -> occursin("</details>", l), lines[o:c]) == 1 ||
+        push!(probs, "a <details> element nested in the audit, or closed early")
+    dev = findall(l -> occursin(r"^# ### .*[Dd]eviations$", l), lines)
+    length(dev) == 1 && o < only(dev) < c ||
+        push!(probs, "the deviations section is not in the audit, once")
+    # Documenter resolves `@ref` in prose only: in the output of a code block it stays a
+    # literal, dead `href="@ref …"`, with no warning
+    any(l -> !startswith(l, "#") && occursin("](@ref", l), lines) &&
+        push!(probs, "an @ref link in a code line")
+    id = match(r"\(@id (audit-[a-z-]+)\)", lines[only(at[end])])[1]
+    d = findall(==("# ### Does it match?"), lines)
+    explore = only(at[end - 1])
+    length(d) == 1 && only(d) < explore &&
+        any(
+        l -> startswith(l, "# ") && occursin("[audit](@ref $id)", l),
+        lines[only(d):explore]
+    ) || push!(probs, "no prose link to the audit under \"Does it match?\"")
+    return probs
+end
+const REPRODUCTIONS = dirname(PAGE)
+const SHOWCASE = ("01_merks.jl", "04_foam.jl", "09_cell_sorting.jl", "10_akeeb.jl")
+"""
+The code chunks of a Literate script that do not parse (empty when all do). Literate reads a
+line as markdown when it is a `#` alone or a `# ` comment, at any indentation.
+"""
+function broken_chunks(src)
+    broken, chunk = String[], String[]
+    isbad(ex) = ex isa Expr && (ex.head in (:error, :incomplete) || any(isbad, ex.args))
+    function close!()
+        code = join(chunk, '\n')
+        isbad(Meta.parseall(code)) && push!(broken, code)
+        return empty!(chunk)
+    end
+    for l in split(src, '\n')
+        occursin(r"^\h*#(-.*|\+.*| .*)?$", rstrip(l)) ? close!() : push!(chunk, l)
+    end
+    close!()
+    return broken
+end
 const BEGINS = findall(l -> strip(l) == BEGIN, LINES)
 const ENDS = findall(l -> strip(l) == END, LINES)
 const CHUNK = if length(BEGINS) == 1 && length(ENDS) == 1 && BEGINS[1] < ENDS[1]
@@ -1033,6 +1123,7 @@ end
     @testset "01 merks page (f) the page renders the record (its FULL record chunk)" begin
         @test length(BEGINS) == 1 && length(ENDS) == 1 && !isempty(CHUNK)
         @test HDEV !== nothing && !isempty(BEGINS) && BEGINS[1] < HDEV
+        @test H_AUDIT !== nothing && !isempty(ENDS) && ENDS[1] < H_AUDIT
         @test occursin(RECNAME, CHUNK)
         @test !occursin(r"\bsolve\(|PottsProblem|\brun0[68]\(|\bwalk\(", CHUNK)
         @test CHUNK_OUT !== nothing
@@ -1100,6 +1191,8 @@ end
 ] begin
     @testset "01 merks page (g) deviations table: rows, provisional defaults, parked \
         targets" begin
+        @test AUDIT !== nothing && HDEV !== nothing && AUDIT[1] < HDEV &&
+            HDEV_END <= AUDIT[2]
         rows = md_rows(DEV)
         @test !isempty(rows)
         isempty(rows) && (rows = [String[""]])
@@ -1168,11 +1261,12 @@ end
     end
 end
 
-@testitem "01 merks page (h) banner and text" setup = [MerksPageSetup] tags = [
+@testitem "01 merks page (h) provenance and text" setup = [MerksPageSetup] tags = [
     :pottsmodels, :reproductions,
 ] begin
-    @testset "01 merks page (h) banner and text" begin
-        head = PAGE_H1 === nothing ? "" : join(LINES[1:(PAGE_H1 - 1)], '\n')
+    @testset "01 merks page (h) provenance and text" begin
+        @test H_PAPER !== nothing && occursin("(@ref audit-merks)", page_lines(1, H_PAPER))
+        head = AUDIT === nothing ? "" : page_lines(AUDIT[1], HDEV)
         commit = string(get(PROV, "commit", ""))
         @test occursin(RECNAME, head)
         @test length(commit) >= 8 && occursin(commit[1:8], head)
@@ -1280,33 +1374,69 @@ end
     end
 end
 
-@testitem "01 merks page (k) layout: intro, model, minimal run, results, collapsed \
-    Details" setup = [MerksPageSetup] tags = [
+@testitem "01 merks page (k) layout: seven bands, the audit collapsed" setup = [
+    MerksPageSetup,
+] tags = [
     :pottsmodels, :reproductions,
 ] begin
-    @testset "01 merks page (k) layout: intro, model, minimal run, results, collapsed \
-        Details" begin
-        hs = [PAGE_H1, PAGE_H2, PAGE_H3, PAGE_H4]
-        @test all(!isnothing, hs)
-        all(!isnothing, hs) && @test issorted(hs) && allunique(hs)
-        for k in 1:4
-            @test count(l -> startswith(l, "# ## $(k)."), LINES) == 1
+    @testset "01 merks page (k) layout: seven bands, the audit collapsed" begin
+        for f in SHOWCASE
+            probs = layout_problems(split(page_read(joinpath(REPRODUCTIONS, f)), '\n'))
+            isempty(probs) || @info "$f: $(join(probs, "; "))"
+            @test isempty(probs)
         end
-        @test PAGE_H4 !== nothing && occursin("Details", LINES[PAGE_H4])
-        @test HDEV !== nothing && PAGE_H3 !== nothing && PAGE_H4 !== nothing &&
-            PAGE_H3 < HDEV && HDEV_END <= PAGE_H4
-        @test occursin("<details>", DETAILS) && occursin("</details>", DETAILS)
-        o, c = findfirst("<details>", DETAILS), findlast("</details>", DETAILS)
-        @test o !== nothing && c !== nothing && first(o) < first(c)
-        before = PAGE_H4 === nothing ? "" : page_lines(1, PAGE_H4)
+        # the FULL videos open the page
+        band = page_lines(H_PAPER, H_RUN)
         for v in VIDEOS
             @test occursin(
                 RELEASES * string(get(v, "tag", "")) * "/" *
-                    string(get(v, "file", "")), before
+                    string(get(v, "file", "")), band
             )
         end
+        # figures before the audit name mechanisms, not check ids
+        @test !occursin(r"title = \"V-[EC]\d", page_lines(1, H_AUDIT))
         for re in (r"\bContact:"i, r"contact us"i, r"\be-?mail\b"i)
             @test !occursin(re, SRC)
         end
+        # negative controls: each broken layout is caught
+        if isempty(layout_problems(LINES))
+            moved = [LINES[1:(H_RUN - 1)]; LINES[HDEV:(HDEV_END - 1)]]
+            append!(moved, [LINES[H_RUN:(HDEV - 1)]; LINES[HDEV_END:end]])
+            @test "the deviations section is not in the audit, once" in
+                layout_problems(moved)
+            @test "the audit is not a closed <details> element" in
+                layout_problems(filter(!=("# </details>"), LINES))
+            swapped = copy(LINES)
+            swapped[H_PAPER], swapped[H_RUN] = swapped[H_RUN], swapped[H_PAPER]
+            @test "bands out of order, or another `# ##` heading" in
+                layout_problems(swapped)
+            # the audit link under "Does it match?" moved from prose into a code line
+            linked = copy(LINES)
+            d = findfirst(==("# ### Does it match?"), LINES)
+            k = findnext(l -> occursin("[audit](@ref audit-merks)", l), LINES, d)
+            linked[k] = "    \"[audit](@ref audit-merks)\" #hide"
+            @test layout_problems(linked) == [
+                "an @ref link in a code line",
+                "no prose link to the audit under \"Does it match?\"",
+            ]
+        end
+    end
+end
+
+@testitem "01 merks page (l) Literate: no comment splits a code block (#354)" setup = [
+    MerksPageSetup,
+] tags = [
+    :pottsmodels, :reproductions,
+] begin
+    @testset "01 merks page (l) Literate: no comment splits a code block (#354)" begin
+        for f in filter(endswith(".jl"), readdir(REPRODUCTIONS))
+            broken = broken_chunks(page_read(joinpath(REPRODUCTIONS, f)))
+            isempty(broken) ||
+                @info "$f: $(length(broken)) chunks do not parse" first(broken)
+            @test isempty(broken)
+        end
+        # negative control: an indented `# ` comment splits the block, `## ` does not
+        @test length(broken_chunks("f = begin\n    # a comment\n    1\nend")) == 2
+        @test isempty(broken_chunks("f = begin\n    ## a comment\n    1\nend"))
     end
 end

@@ -1,14 +1,11 @@
-# [Tutorial 6: links between cells](@id tutorial-links)
+# [Links between cells](@id tutorial-links)
 
-PottsDynamics.jl ties cells together with **links** of a named **relationship**. Such ties
-include junctions in an epithelium, tethers between a leader and its followers, and springs
-in a mechanical model. You will learn:
+Tie cells together with springs. Links can stand for junctions in an epithelium, tethers between a
+leader and its followers, or the bonds of a chain. Here motile cells link when they touch:
 
-- how to declare a relationship and give its links an energy;
-- how to start with links, and how to make and break links with `@link` and `@unlink`;
-- how to read the links of a saved state.
-
-The models on this page are generic teaching models.
+```@raw html
+<video src="../links_sticky.mp4" controls autoplay loop muted playsinline width="420"></video>
+```
 
 ```@example links
 using PottsDynamics, CairoMakie
@@ -42,12 +39,8 @@ end
 nothing # hide
 ```
 
-- `@relationship bond(cell, cell) capacity = 2` declares a set of links between cells.
-  Each cell has at most 2 links.
-- `rest(bond)` is a **link variable**: one value per link of `bond`.
-- `links(bond) => …` is an energy term summed over every link. Inside it, `a` and `b` are
-  the two linked cells, in either order (a term that reads them unevenly is the mean of
-  its two orders). `distance` is the distance between their centroids.
+In `links(bond) => …`, `distance` is the distance between the centroids of the two linked cells. The
+cells themselves are `a` and `b`, in either order.
 
 The initial links go into the operating point under the relationship's name, as pairs of
 cell numbers:
@@ -72,12 +65,11 @@ nothing # hide
 
 ## Reading the links
 
-The links live in the per-cell state. Three functions read them:
+Three functions read the links of a saved state:
 
 - `CorePotts.link_store(u.cell, :bond)` returns the link table of a saved state.
 - `CorePotts.linked(store, a, b)` asks whether two cells are linked.
 - `CorePotts.link_count(store, c)` counts the links of cell `c`.
-
 
 ```@example links
 using PottsDynamics: CorePotts
@@ -98,14 +90,9 @@ fig
 
 ## Making and breaking links
 
-Links can also form and break during a run:
-
-- `@link bond when = condition` checks every pair of cells that touch and are not yet
-  linked (`new_contact(a, b)`). It links each pair for which the condition holds.
-- `@unlink bond when = condition` checks every existing link.
-
-Here motile cells stick together when they meet. A link breaks when it stretches beyond
-`ℓmax`:
+Links can also form and break during a run. `@link` checks every pair of touching cells that is not
+yet linked, and `@unlink` checks every existing link. Here cells link on contact, and a link breaks
+when it stretches beyond `ℓmax`:
 
 ```@example links
 @potts_model Sticky begin
@@ -139,10 +126,6 @@ end
 nothing # hide
 ```
 
-```@raw html
-<video src="../links_sticky.mp4" controls autoplay loop muted playsinline width="420"></video>
-```
-
 Without the links these cells would not stick. Their contact energy with each other (14)
 is higher than with the medium (10). The links hold the clusters together:
 
@@ -154,28 +137,11 @@ lines!(ax, sol.t, nlinks.(sol.u))
 fig
 ```
 
-The conditions can use:
+The conditions can read the kinds of the two cells (`kind[a] == leader`), cell variables (`x[a]`),
+the `distance`, link variables and `mcs`. To run a rule less often, add `every`:
+`@link bond when = …, every = 10`.
 
-- the kinds of the two cells (`kind[a] == leader`);
-- cell variables (`x[a]`);
-- the `distance`;
-- link variables;
-- `mcs`.
-
-To run a rule less often, add `every`: `@link bond when = …, every = 10`.
-
-A model can declare several relationships. Each has its own capacity, link variables,
-energy and rules.
-
-Cells removed by the lifecycle lose their links. A cell squeezed out by copies keeps its
-links until the next link rule. Daughters start unlinked. See
-[Relationships](@ref manual-relationships).
-
-## What you learned
-
-- `@relationship name(cell, cell) capacity = k` declares links. `links(name) => …` gives
-  them an energy with `a`, `b` and `distance`.
-- Initial links go in the operating point as `:name => [(1, 2), …]`.
-- `@link` and `@unlink` make and break links during a run.
-
-Next, [Tutorial 7](@ref tutorial-scans) scans parameters with ensembles.
+Daughters start without links, and a cell that a lifecycle rule removes loses its links. A cell squeezed
+out by copies keeps its links until the next `@link` or `@unlink` rule runs. They add no energy.
+[Relationships](@ref manual-relationships) has the details, and shows several relationships in one
+model.

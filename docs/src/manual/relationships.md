@@ -18,7 +18,7 @@ In link terms and link rules, `a` and `b` are the two cells, `distance` the dist
 their centroids, and cell quantities are read as `kind[a]`, `volume[b]`, `x[a]`. In a link
 term, the energy change of a copy is exact: a link of `old` or `new` is evaluated again with
 the cells' `volume`, `surface` and moment descriptors (`eccentricity[a]`) after the copy,
-and the other end's values as stored, which the copy does not change (D-398). A link term
+and the other end's values as stored, which the copy does not change. A link term
 reads these values only of `a` and `b`, and no cell variable that an `@on_copy` update
 writes. A link has no first cell, so a link term that is not symmetric in `a` and `b`
 (`y[a] * distance`) is the mean of its two orders, as a contact term is. An `@unlink`
@@ -153,7 +153,7 @@ end
 
 The energy change of a copy is exact: the copy moves the centroids of `old` and `new`, and
 every triple that contains either is evaluated again with both shifts and with the
-`volume`, `surface` and moment descriptors of `old` and `new` after the copy (D-398). An
+`volume`, `surface` and moment descriptors of `old` and `new` after the copy. An
 angle term reads parameters, the cell variables of its three cells that no `@on_copy`
 update writes (`stiffness[pivot]`), and their `volume`, `surface` and moment descriptors
 (`eccentricity[pivot]`), but no link variable and no references.

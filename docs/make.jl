@@ -1,6 +1,7 @@
 # Build the documentation offline: `julia --project=docs docs/make.jl`.
 #
-# The "Paper models" section (D-185) has one page per paper, after the status page:
+# The "Paper models" section (D-185) opens with the gallery, `models/index.md`, and has one
+# page per paper:
 #
 # - Default build: the model pages rendered from the Literate scripts in `docs/models/` (see
 #   `docs/models/render.jl`), at `models/<name>/`.
@@ -57,10 +58,10 @@ const PAPER_PAGES = [
     ("10_akeeb", "akeeb", "Leader–follower invasion (Akeeb, Marcus & Jiang 2026)"),
     ("14_fortuna", "fortuna", "Nucleus migration (Fortuna et al. 2020)"),
 ]
-# model pages that are not reproductions of a paper's results
+# model pages that are not reproductions of a paper's results (the status page says so)
 const NOT_REPRODUCTIONS = [
-    ("openvt", "Growing monolayer (OpenVT benchmark; not a reproduction)"),
-    ("wortel_act", "Actin-driven migration (not a reproduction)"),
+    ("openvt", "Growing monolayer (OpenVT benchmark)"),
+    ("wortel_act", "Actin-driven migration (Act model)"),
 ]
 
 _model_id(name) = "model-" * replace(name, "_" => "-")
@@ -281,43 +282,58 @@ function paper_run(stem::AbstractString, prefix::AbstractString = "")
     )
 end
 
+# The navigation follows Diátaxis: tutorials to read in order, guides to look up one task,
+# the manual as reference, and the pages on how far to trust the package. The files of the
+# guides stay in `tutorials/`, so their addresses do not change.
 tutorials = [
     "tutorials/energies.md",
     "tutorials/chemotaxis.md",
     "tutorials/growth.md",
+    "tutorials/tumor_3d.md",
+]
+
+guides = Any[
     "tutorials/layouts.md",
     "tutorials/cell_odes.md",
     "tutorials/links.md",
     "tutorials/scans.md",
     "tutorials/gpu.md",
-    "tutorials/tumor_3d.md",
+    "Coming from CompuCell3D or Morpheus" => "coming_from.md",
 ]
 
 manual = [
-    "manual/models.md",
-    "manual/kinds.md",
-    "manual/parameters.md",
-    "manual/variables.md",
-    "manual/references.md",
-    "manual/lattice.md",
-    "manual/energy.md",
-    "manual/drive.md",
-    "manual/constraint.md",
-    "manual/connectivity.md",
-    "manual/updates.md",
-    "manual/equations.md",
-    "manual/lifecycle.md",
-    "manual/relationships.md",
-    "manual/sweep.md",
-    "manual/problems.md",
-    "manual/derivatives.md",
-    "manual/algorithms.md",
-    "manual/indexing.md",
-    "manual/observables.md",
-    "manual/analysis.md",
-    "manual/callbacks.md",
-    "manual/layouts.md",
-    "manual/plotting.md",
+    "Model language" => [
+        "manual/models.md",
+        "manual/kinds.md",
+        "manual/parameters.md",
+        "manual/variables.md",
+        "manual/references.md",
+        "manual/lattice.md",
+    ],
+    "Physics and biology" => [
+        "manual/energy.md",
+        "manual/drive.md",
+        "manual/constraint.md",
+        "manual/connectivity.md",
+        "manual/updates.md",
+        "manual/equations.md",
+        "manual/lifecycle.md",
+        "manual/relationships.md",
+    ],
+    "Solvers and analysis" => [
+        "manual/sweep.md",
+        "manual/problems.md",
+        "manual/algorithms.md",
+        "manual/callbacks.md",
+        "manual/indexing.md",
+        "manual/observables.md",
+        "manual/analysis.md",
+        "manual/derivatives.md",
+    ],
+    "Layouts and plotting" => [
+        "manual/layouts.md",
+        "manual/plotting.md",
+    ],
 ]
 
 # The fields section: LatticePDE on its own, in the order of a SciML package's docs
@@ -336,28 +352,27 @@ fields = [
     "Developer reference" => "fields/developer.md",
 ]
 
-# `models/index.md` and `published/index.md` (the old section index pages) are built at
-# their old URLs but are not in the navigation.
+# `published/index.md` (the old section index page) is built at its old URL, but is not in
+# the navigation.
 pages = Any[
     "Home" => "index.md",
     "Getting started" => "getting_started.md",
-    "Tutorials" => tutorials,
-    "Paper models" => Any["Paper models: status" => STATUS_PAGE; paper_pages],
+    "Core tutorials" => tutorials,
+    "How-to guides" => guides,
+    "Paper models" => Any["Model gallery" => "models/index.md"; paper_pages],
     "Workshop" => "workshop.md",
     "Manual" => manual,
     "Fields (LatticePDE)" => fields,
-]
-append!(
-    pages, Any[
-        "Coming from CompuCell3D or Morpheus" => "coming_from.md",
+    "API" => Any["API" => "api.md", "Experimental API" => "experimental.md"],
+    "Verification and project" => Any[
+        "Paper models: status" => STATUS_PAGE,
+        "Performance" => "performance.md",
+        "Relation to ModelingToolkit" => "modelingtoolkit.md",
         "FAQ and common errors" => "faq.md",
         "Known issues" => "known_issues.md",
-        "Relation to ModelingToolkit" => "modelingtoolkit.md",
-        "API" => "api.md",
-        "Experimental API" => "experimental.md",
         "Roadmap" => "roadmap.md",
-    ]
-)
+    ],
+]
 
 makedocs(;
     sitename = "PottsDynamics.jl",
@@ -368,7 +383,7 @@ makedocs(;
     remotes = nothing,
     format = Documenter.HTML(;
         prettyurls = true, edit_link = nothing, repolink = nothing,
-        canonical = "$SITE/stable/",
+        canonical = "$SITE/stable/", assets = ["assets/custom.css"],
         size_threshold = nothing, size_threshold_warn = nothing
     ),
     checkdocs = :exports,
