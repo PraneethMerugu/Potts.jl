@@ -1,37 +1,7 @@
 # [Models: `@potts_model`](@id manual-models)
 
-A model is written with `@potts_model Name begin … end`. The block holds **sections**, each
-a macro call such as `@kinds` or `@energy`. The macro defines a constructor function
-`Name(; name, kwargs...)` that builds the model, a `PottsSystem`, in the same way that
-ModelingToolkit's `@mtkmodel` defines a constructor for a system.
-
-## The sections
-
-| Section | Purpose | Page |
-|---|---|---|
-| `@structural_parameters` | values fixed when the model is built (lattice size, switches) | this page |
-| `@kinds` | cell kinds; the first is the medium; `[frozen]` marks obstacles | [Kinds](@ref manual-kinds) |
-| `@parameters` | numbers of the model, scalars or kind-indexed tables | [Parameters](@ref manual-parameters) |
-| `@variables` | state with a scope: `x(site)`, `x(cell)`, `x(model)`, `e(rel)` | [Variables and scopes](@ref manual-variables) |
-| `@lattice`, `@neighborhoods` | the grid and the neighborhoods | [Lattices and neighborhoods](@ref manual-lattice) |
-| `@energy` | the terms of the Hamiltonian | [Energy](@ref manual-energy) |
-| `@drive` | non-energetic biases of copy attempts | [Drives](@ref manual-drive) |
-| `@constraint` | hard rules on copy attempts | [Constraints](@ref manual-constraint) |
-| `@before_mcs`, `@after_mcs`, `@on_copy` | discrete updates | [Updates](@ref manual-updates) |
-| `@fields` | the fields: a ModelingToolkit `PDESystem`, its inputs bound to site expressions | [Equations and solvers](@ref manual-equations) |
-| `@equations` | ODEs for cells and the model, algebraic equations, component couplings | [Equations and solvers](@ref manual-equations) |
-| `@components` | ModelingToolkit systems in every cell or once in the model | [Equations and solvers](@ref manual-equations) |
-| `@divide` | cell and cluster division | [Lifecycle](@ref manual-lifecycle) |
-| `@relationship`, `@link`, `@unlink` | links between cells | [Relationships](@ref manual-relationships) |
-| `@observed` | derived quantities | [Observables](@ref manual-observables) |
-| `@sweep` | acceptance rule, temperature, MCS duration | [Sweep](@ref manual-sweep) |
-| `@extend` | build on another model | this page |
-| `@description`, `@metadata` | a description and metadata of the model, as in `@mtkmodel` | this page |
-
-`@lattice` and `@sweep` are required (an extension may inherit them). Other lines in the
-block are ordinary Julia, evaluated when the model is built; use them for helper functions.
-
-## Building a model
+`@potts_model Name begin … end` defines a model. Each line in the block is a **section** that starts with
+`@`:
 
 ```@example models
 using PottsDynamics
@@ -56,6 +26,37 @@ end
 
 @named blobs = Blobs()
 ```
+
+The macro defines a function `Name(; name, kwargs...)`. Calling it builds the model, a `PottsSystem`, as
+ModelingToolkit's `@mtkmodel` does for a system.
+
+## The sections
+
+| Section | Purpose | Page |
+|:---|:---|:---|
+| `@structural_parameters` | values fixed when the model is built (lattice size, switches) | this page |
+| `@kinds` | cell kinds; the first is the medium; `[frozen]` marks obstacles | [Kinds](@ref manual-kinds) |
+| `@parameters` | numbers of the model, scalars or kind-indexed tables | [Parameters](@ref manual-parameters) |
+| `@variables` | state with a scope: `x(site)`, `x(cell)`, `x(model)`, `e(rel)` | [Variables and scopes](@ref manual-variables) |
+| `@lattice`, `@neighborhoods` | the grid and the neighborhoods | [Lattices and neighborhoods](@ref manual-lattice) |
+| `@energy` | the terms of the Hamiltonian | [Energy](@ref manual-energy) |
+| `@drive` | non-energetic biases of copy attempts | [Drives](@ref manual-drive) |
+| `@constraint` | hard rules on copy attempts | [Constraints](@ref manual-constraint) |
+| `@before_mcs`, `@after_mcs`, `@on_copy` | discrete updates | [Updates](@ref manual-updates) |
+| `@fields` | the fields: a ModelingToolkit `PDESystem`, its inputs bound to site expressions | [Equations and solvers](@ref manual-equations) |
+| `@equations` | ODEs for cells and the model, algebraic equations, component couplings | [Equations and solvers](@ref manual-equations) |
+| `@components` | ModelingToolkit systems in every cell or once in the model | [Equations and solvers](@ref manual-equations) |
+| `@divide` | cell and cluster division | [Lifecycle](@ref manual-lifecycle) |
+| `@relationship`, `@link`, `@unlink` | links between cells | [Relationships](@ref manual-relationships) |
+| `@observed` | derived quantities | [Observables](@ref manual-observables) |
+| `@sweep` | acceptance rule, temperature, MCS duration | [Sweep](@ref manual-sweep) |
+| `@extend` | build on another model | this page |
+| `@description`, `@metadata` | a description and metadata of the model, as in `@mtkmodel` | this page |
+
+`@lattice` and `@sweep` are required (an extension may inherit them). Other lines in the
+block are ordinary Julia, evaluated when the model is built; use them for helper functions.
+
+## Building a model
 
 `@named x = Name(...)` passes `name = :x`; `Name(; name = :x)` is the same. Keyword
 arguments change structural parameters and parameter defaults:
@@ -118,12 +119,9 @@ end
   the same variable replaces the base's.
 - An extension without `@lattice`, `@sweep` or `@kinds` inherits the base's. An extension
   that adds kinds lists the base's first: `@kinds medium blob wall[frozen]`.
-- Redeclaring a base name in its own category overrides it: `@parameters λ = 3.0` gives the
-  base's `λ` a new default, `@variables x(cell) = 1.0` replaces the base's variable `x`. A
-  base name cannot change category (a base parameter `x` and an extension variable `x(cell)`):
-  that is an error that names both (see [Names](#Names)). A name bound by `@extend` and
-  redeclared takes the extension's default (or the extension's keyword), and every
-  expression that reads it uses that one value.
+- Redeclaring a base name overrides it: `@parameters λ = 3.0` gives the base's `λ` a new default, and
+  `@variables x(cell) = 1.0` replaces the base's variable `x`. Every expression that reads the name uses
+  the new value. A parameter stays a parameter, and a variable a variable (see [Names](#Names)).
 
 `extend(sys, base)` is the functional form.
 
@@ -165,29 +163,25 @@ MTK = PottsDynamics.ModelingToolkitBase
 (MTK.description(described), MTK.getmetadata(described, Source, nothing))
 ```
 
-A key that is not a type is an `ArgumentError` when the model is built. The compiled model
-keeps the description of the model it was compiled from.
+The compiled model keeps the description of the model it was compiled from.
 
 ## Names
 
-Some names are built in (`volume`, `surface`, `kind`, `neighbor_kind`, `owner`, `source`,
-`target`, `new`, `old`, `mcs`, `position`, `distance`, `id`, …) and cannot be declared. `a`
-and `b` are reserved for the two cells of a link. `t` and `D` are the time variable and
-derivative of ModelingToolkit, and `Pre(x)` is the value of `x` before the update. The
-names of the functions and constructors a model body uses (`lag`, `window_mean`, `cells`,
-`Halve`, `Aspherity`, …) are reserved too. Declaring any of these is an error that names the
-clash.
+A model has one namespace. A name is one thing only: a kind, a parameter, a variable, an observed
+quantity, a neighborhood, a relationship or a component. This includes the names inherited through
+`@extend`. Using a name twice is an error that names both uses.
 
-A model has one namespace: a name is a kind, a parameter, a variable, an observed quantity,
-a neighborhood, a relationship or a component, never two of these. This holds for the names a
-model inherits through `@extend` (or `extend`), for the components of a vector and for a
-component's quantities. A vector `w[1:2]` also names its components `w_1` and `w_2`, so no
-other quantity may be called `w_1`, not even a scalar parameter (an extension overrides a
-vector as a whole, and the new vector may be longer than the base's but not shorter:
-`@parameters w[1:3] = …` over `w[1:2]`). The unknown `y` of the component `clk` is
-`clk₊y`, and no parameter or variable may take that name. A name in two categories is an
-error that names both.
+| Reserved | Examples |
+|:---|:---|
+| built-in quantities | `volume`, `surface`, `kind`, `neighbor_kind`, `owner`, `source`, `target`, `new`, `old`, `mcs`, `position`, `distance`, `id` |
+| the two cells of a link | `a`, `b` |
+| ModelingToolkit's names | `t`, `D`, `Pre` |
+| functions of the model language | `lag`, `window_mean`, `cells`, `Halve`, `Aspherity` |
+| the components of a vector `w[1:2]` | `w_1`, `w_2` |
+| the unknown `y` of a component `clk` | `clk₊y` |
 
-A model constructor is a Julia function in your module, so avoid names that clash with
-functions you load (for example `Toggle`, `Axis` or `Label` from Makie): Julia warns about
-such a clash, and the plotting function stops working.
+- An extension overrides a vector as a whole. The new vector may be longer than the base's, but not
+  shorter.
+- A model constructor is a Julia function in your module. Avoid names of functions that you load, such as
+  `Toggle`, `Axis` or `Label` from Makie. Julia warns about such a clash, and the plotting function stops
+  working.

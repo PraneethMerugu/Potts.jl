@@ -1,30 +1,8 @@
 # [Parameters: `@parameters`](@id manual-parameters)
 
-`@parameters` declares the numbers of a model with their defaults. Parameters can be
-changed per problem (`remake(prob; p = [...])`), per run (`integ.ps[:T] = 5.0` in a
-callback) and per trajectory of an ensemble, without regenerating code.
-
-| Form | Meaning |
-|---|---|
-| `λ = 1.0` | a scalar |
-| `V₀ = 2A₀` | a default computed from other parameters |
-| `J[kind, kind] = [0 16; 16 2]` | a table indexed by two kinds (medium first) |
-| `V₀[kind] = [0.0, 40.0, 25.0]` | a table indexed by one kind |
-| `J[kind, kind] = [0 Jx; Jx 2]` | a table whose entries are computed from other parameters |
-| `J[medium, cell] = 16` | one entry of a table, by kind name (below) |
-| `J[kind, kind] = 0.0` | the value of every entry not listed by name |
-| `μ[kind, kind] = 0.0, [symmetric = false]` | a two-kind table whose (k₁, k₂) and (k₂, k₁) entries differ |
-| `d[1:2] = [1.0, 0.5]` | a vector; its components are `d_1`, `d_2` |
-| `λ = 1.0, [unit = u"J"]` | a parameter with a unit (see below) |
-| `T = 1.0, [tunable = false, bounds = (0, 10), description = "…"]` | a parameter with ModelingToolkit's other metadata (see below) |
-
-Every parameter is a ModelingToolkit parameter (`ModelingToolkitBase.isparameter` is true). A
-kind table is an array parameter, `J[1:n, 1:n]` for `n` kinds with the medium. A model reads a
-table entry `J[kind, neighbor_kind]` as LatticePDE's registered read
-`value_at(J, kind, neighbor_kind)` (`value_at(J, kind)` for a one-kind table). It never uses
-ModelingToolkit's own indexing, because a compiled cell template cannot take an input as an
-index. A field equation reads a pair table the same way, with two integer inputs as the
-indices.
+`@parameters` declares the numbers of a model with their defaults: scalars, tables per kind, and values
+computed from other parameters. You can change them for one problem, during a run or per trajectory of an
+ensemble, and the model does not compile again.
 
 ```@example params
 using PottsDynamics
@@ -54,19 +32,42 @@ prob = PottsProblem(params, op, (0, 10))
 prob.p
 ```
 
-`prob.p` holds the values. Read one with `getp(prob, :λ)(prob)`; change them with `remake`,
-by name or by symbol:
+`prob.p` holds the values. Read one with `getp(prob, :λ)(prob)`. Change them with `remake`:
 
 ```@example params
 prob2 = remake(prob; p = [:λ => 5.0, :J => [0 16 16; 16 2 14; 16 14 14]])
 getp(prob2, :λ)(prob2), getp(prob2, :J)(prob2)[2, 3]
 ```
 
-`p` can be a NamedTuple (`remake(prob; p = (λ = 5.0,))`), a vector of pairs or a `Dict`;
-all three mean the same change. A name that is not a parameter, or a value that is none of
-these nor a whole parameter object (below), is an `ArgumentError`. A NamedTuple also works
-for `u0`, as for the operating point. As in SciML, `p = missing` (or `nothing`) keeps the
-problem's parameters, and `u0 = missing` (or `nothing`) keeps its state.
+In a callback, write `integ.ps[:T] = 5.0`.
+
+## Forms
+
+| Form | Meaning |
+|:---|:---|
+| `λ = 1.0` | a scalar |
+| `V₀ = 2A₀` | a default computed from other parameters |
+| `J[kind, kind] = [0 16; 16 2]` | a table indexed by two kinds (medium first) |
+| `V₀[kind] = [0.0, 40.0, 25.0]` | a table indexed by one kind |
+| `J[kind, kind] = [0 Jx; Jx 2]` | a table whose entries are computed from other parameters |
+| `J[medium, cell] = 16` | one entry of a table, by kind name (below) |
+| `J[kind, kind] = 0.0` | the value of every entry not listed by name |
+| `μ[kind, kind] = 0.0, [symmetric = false]` | a two-kind table whose (k₁, k₂) and (k₂, k₁) entries differ |
+| `d[1:2] = [1.0, 0.5]` | a vector; its components are `d_1`, `d_2` |
+| `λ = 1.0, [unit = u"J"]` | a parameter with a unit (see below) |
+| `T = 1.0, [tunable = false, bounds = (0, 10), description = "…"]` | a parameter with ModelingToolkit's other metadata (see below) |
+
+## Changing values
+
+`p` can be a vector of pairs, a `Dict` or a NamedTuple (`remake(prob; p = (λ = 5.0,))`), and all three
+mean the same change. `u0` takes the same forms. As in SciML, `p = missing` (or `nothing`) keeps the
+problem's parameters, and `u0 = missing` keeps its state. An unknown name is an `ArgumentError`.
+
+Values are converted to the problem's number type (`Float64`, or `Float32` for GPU problems), so a
+`remake` never changes the compiled code. A variable's default that reads a parameter reads the converted
+value (see [Variables](@ref manual-variables)).
+
+## Computed parameters
 
 A computed default such as `V_big = 2A₀` follows its inputs: `remake` with a new `A₀` also
 changes `V_big`. The entries of a kind table can be computed the same way
@@ -78,40 +79,26 @@ prob3 = remake(prob; p = [:A₀ => 30.0])
 getp(prob3, :V_big)(prob3), getp(prob3, :V₀)(prob3)
 ```
 
-A computed parameter is read-only, as in ModelingToolkit. It is evaluated when the problem is
-built, from the operating point and the other defaults, and evaluated again from the base
-parameters after every change: `remake`, a setter (`integ.ps[:A₀] = 25.0`), `setp` or
-`SciMLStructures.replace`. Chains follow their inputs: with `β = 2α` and `γ = β + 1`, a new
-`α` moves `β` and `γ`. Reads work everywhere (`getp(prob, :V_big)`, `integ.ps[:V_big]`,
-`sol.ps[:V_big]`). A write of a computed parameter, in the operating point, `remake`, `setp`,
-`integ.ps[x] = v` or `setsym`, is an `ArgumentError` that names its expression and its
-inputs, and nothing is set; a list that names one is refused whole. For a fixed value,
-declare the parameter with a number through the constructor keyword: `Params(; V_big = 50.0)`
-makes `V_big` a base parameter (a new parameter type, so the model compiles once more).
-A parameter object given whole (`remake(prob; p = checkpoint.p)`) gives its base values, and
-the computed ones are evaluated again, so a checkpoint restores exactly. One with other
-parameter names is an `ArgumentError`. Computed parameters are evaluated through one compiled
-function, the same in a LatticePDE problem.
+- **Read-only.** A computed parameter can be read everywhere (`getp`, `integ.ps[:V_big]`,
+  `sol.ps[:V_big]`), but not written. A write is an `ArgumentError` that names its inputs, and nothing is
+  changed. Change the inputs instead.
+- **Always current.** It is evaluated again after every change of an input: `remake`, `setp`,
+  `integ.ps[:A₀] = 25.0`. Chains follow too: with `β = 2α` and `γ = β + 1`, a new `α` moves both.
+- **Fixed on request.** `Params(; V_big = 50.0)` makes `V_big` an ordinary parameter with that value. The
+  model then compiles once more.
+- **What a default may use.** Earlier parameters, entries of a kind table (`V₀[light]`), Julia's functions
+  (`sqrt`, `exp`, `min`, `floor`, `div`, …), comparisons with `ifelse`, `c ? a : b` and `&&`, constants
+  such as `π`, and functions registered with `@register_symbolic`.
+- **What it may not use.** Variables, built-ins such as `volume`, and `rand()`. Each is an `ArgumentError`
+  that names the parameter, as is a function that fails on the values. A call on literal numbers only,
+  such as `sqrt(-1.0)`, fails with Julia's own error in the model constructor.
 
-A computed default, scalar or table entry, is evaluated as a number. It may use Julia's
-functions (`sqrt`, `exp`, `log`, `min`, `max`, `floor`, `mod`, `div` or `÷`, and so on),
-comparisons with `ifelse`, `c ? a : b` and `&&`, constants such as `π`, and functions
-registered with `@register_symbolic`. It may also read an entry of a kind table. A kind is
-indexed by its number as everywhere in a model: the medium is 0, then the kinds follow in
-`@kinds` order, and a kind's name stands for its number. With `@kinds medium dark light`,
-`u = V₀[2] + 1` and `u = V₀[light] + 1` are the same. A default cannot read a variable or a
-built-in such as `volume`, cannot draw `rand()`, and cannot read a kind outside the table.
-Each of these is an `ArgumentError` that names the parameter. So is a function that fails on
-the values, such as `sqrt` of a negative number. A call on literal numbers only, such as
-`sqrt(-1.0)`, is evaluated by Julia when the model is built, so its error (here a
-`DomainError`) comes from the model constructor. A model may not define its own `div` or
-`÷`, since in a model these are integer division.
+In a table index, a kind's name stands for its number. The medium is 0, and the other kinds follow in
+`@kinds` order. So with `@kinds medium dark light`, `V₀[2]` and `V₀[light]` are the same. A model may not
+define its own `div` or `÷`.
 
-The inputs of a computed default must be declared before it in `@parameters`.
-
-Values are converted to the problem's number type (`Float64`, or `Float32` for GPU
-problems), so a `remake` never changes the compiled code. A variable's default that reads a
-parameter reads the converted value (see [Variables](@ref manual-variables)).
+A whole parameter object, `remake(prob; p = checkpoint.p)`, gives its base values, and the computed ones
+are evaluated again.
 
 ## Tables by kind name
 
@@ -202,41 +189,39 @@ number, not as a matrix index.
 A table with an entry computed from parameters (`J[dark, light] = Jx`) is a computed
 parameter: change its inputs (`remake(prob; p = [:Jx => 14.0])`) instead.
 
-### Errors
+### Limits
 
-Each of the following is an `ArgumentError` when the model is defined or built. The message
-names the table and the entry, and suggests the fix:
+Each of these is an `ArgumentError` that names the table and the entry, and suggests the fix:
 
-- a matrix of the wrong size. A matrix one row and one column short usually lacks the
-  medium's row and column, and the message says so;
-- named entries without a value for the medium, or for any other kind, when the table has
-  no `J[kind, kind] = v` line;
-- a name in an entry that is not a kind of `@kinds`, such as a misspelling, a parameter or
-  a kind class. The message lists the kinds. Declare `@kinds` before `@parameters`; in a
-  model that extends another, bind the base's kinds in the `@extend` line;
-- an entry given twice;
-- in a symmetric table, `J[k₁, k₂]` and `J[k₂, k₁]` both listed. Two different values
-  conflict; two equal values repeat. List one.
+| Mistake | Fix |
+|:---|:---|
+| a matrix of the wrong size | include the medium's row and column |
+| a kind without a value | list it, or add a line `J[kind, kind] = v` |
+| an entry with a name that is not a kind | check the spelling, and declare `@kinds` before `@parameters`; in an extension, bind the base's kinds in the `@extend` line |
+| an entry given twice, or `J[k₁, k₂]` and `J[k₂, k₁]` in a symmetric table | list one |
 
-## Units
-
-A parameter takes ModelingToolkit's metadata `tunable`, `bounds` and `description` too, and
-`ModelingToolkitBase.istunable`, `getbounds` and `getdescription` read it:
-
-- `tunable = false` moves the parameter from `SciMLStructures.Tunable` to `Constants`.
-- `bounds = (lo, hi)` holds at every value the parameter takes: a value outside it, at
-  build, in `remake`, in a setter or in `SciMLStructures.replace`, is an `ArgumentError` that
-  names the bound, and nothing changes. A LatticePDE problem checks the bounds of a
-  `PDESystem`'s parameters the same way.
-- `description` is a string that `show` prints with the model's parameters.
-
-A component's parameters keep their metadata. A component's ModelingToolkit binding of
-parameters, `k2 = 2k`, is the computed parameter `comp₊k2` (see below), and an initial value
-of parameters, `y(t) = 2k` or `initial_conditions = [y => 2k]`, is the cell variable's
-default. An initial value that reads an unknown is an error that names the component.
+## Units and metadata
 
 Parameters, variables and fields can carry units as ModelingToolkit metadata,
 `λ = 1.0, [unit = u"J"]`. When the package DynamicQuantities is loaded, compiling the model
 checks that every energy term, update and equation is dimensionally consistent. Built-in
 quantities (`volume`, `surface`, distances) are in lattice units. Without DynamicQuantities
 the units are ignored.
+
+A parameter also takes ModelingToolkit's metadata `tunable`, `bounds` and `description`:
+
+- `tunable = false` moves the parameter from `SciMLStructures.Tunable` to `Constants`.
+- `bounds = (lo, hi)` holds at every value the parameter takes. A value outside it is an `ArgumentError`
+  that names the bound, and nothing changes.
+- `description` is a string that `show` prints with the model's parameters.
+
+!!! details "Parameters as ModelingToolkit objects"
+    - Every parameter is a ModelingToolkit parameter (`ModelingToolkitBase.isparameter` is true). A kind
+      table is an array parameter, `J[1:n, 1:n]` for `n` kinds with the medium.
+    - A model reads a table entry as LatticePDE's registered read `value_at(J, kind, neighbor_kind)`, or
+      `value_at(J, kind)` for a one-kind table. A field equation does the same, with two integer inputs.
+    - `ModelingToolkitBase.istunable`, `getbounds` and `getdescription` read the metadata. The parameters
+      of a component keep theirs.
+    - In a component, a binding of parameters, `k2 = 2k`, is the computed parameter `comp₊k2`. An initial
+      value of parameters, `y(t) = 2k` or `initial_conditions = [y => 2k]`, is the default of the cell
+      variable. An initial value that reads an unknown is an error that names the component.

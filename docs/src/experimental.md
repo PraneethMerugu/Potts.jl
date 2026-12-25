@@ -1,6 +1,6 @@
 # [Experimental API](@id experimental-api)
 
-The names on this page are experimental (D-397): each can change or be removed in any 0.x
+The names on this page are experimental: each can change or be removed in any 0.x
 release, without deprecation. A name on the [API](@ref api) page that is not listed here
 is not experimental.
 
@@ -28,7 +28,7 @@ it belongs to, as experimental.
 | `created` | In a `@convert_sites` write, true for the conversion that made `to`. |
 | `neighbors` | The fold domain of the cells that touch a cell. |
 | `interfaces` | The energy domain of every pair of touching cells of two kinds. |
-| `interface_links` | Reserved: every use is refused at build time (D-386). |
+| `interface_links` | Reserved: every use is refused at build time. |
 | `axis_distance` | In an `interfaces` term, the distance of a point from a cell's major axis. |
 | `common_surface_area` | The shared interface of two cells. |
 | `angles` | The energy domain of each chain member with both neighbors. |

@@ -1,14 +1,15 @@
 # [Equations and solvers: `@fields`, `@equations`, `@components`](@id manual-equations)
 
-A model holds two kinds of equations:
+A model can hold fields on the lattice, ODEs in every cell, and ODEs for the whole model:
 
-- **Fields** are reaction–diffusion PDEs on the lattice. Each comes from a ModelingToolkit
-  `PDESystem`, which `@fields` couples into the model (`PottsDynamics.couple` outside the macro).
-- **Cell and model equations** are ODEs, algebraic equations and couplings in `@equations`,
-  in ModelingToolkit syntax. `D` is the time derivative.
+- **Fields** are reaction–diffusion PDEs. Write a ModelingToolkit `PDESystem`, and couple it with
+  `@fields` ([below](#Fields:-@fields)).
+- **Cell and model equations** go into `@equations`, in ModelingToolkit syntax with `D` as the time
+  derivative ([below](#Cell-and-model-ODEs-are-ModelingToolkit-systems)).
+- **Existing ModelingToolkit systems** plug in with `@components` ([below](#Components)).
 
 | Equation | Where | Meaning | Integrated by |
-|---|---|---|---|
+|:---|:---|:---|:---|
 | `Dt(c) ~ Dc * laplacian(c) + s * src - δ * c` | a `PDESystem` | a reaction–diffusion PDE on the lattice | `field_solver` |
 | `Shift(t, 1)(m) ~ g * m + q` | a `PDESystem` | a map: one application per MCS | `field_solver` (`ExplicitMap()`) |
 | `K ~ K₀ * (1 + 0.05 * u)` | a `PDESystem` | an aux field: its value from the others at every substep | — |
@@ -112,30 +113,16 @@ actin = PDESystem([Dt(F(t, x, y)) ~ D_F * laplacian(F(t, x, y)) - k_decay * F(t,
 ```
 
 and `count(true for n in VonNeumann(1)(site) if kind[n] == substrate) > 0` is the same test.
-The predicate reads σ as the field phase sees it, which no substep changes (fields run
-between sweeps); a neighbor beyond a closed edge is skipped and a periodic edge wraps, as
+The predicate reads the cells once per MCS, before the field steps. A neighbor beyond a closed edge is skipped and a periodic edge wraps, as
 in every neighbor fold. Only the source is gated: diffusion and decay act everywhere, so
-the field spreads beyond the source sites. With one explicit substep the update is
-`F + D_F·ΔF − k_decay·F + k_source·[predicate]`, so a persistent source settles at
-`k_source/k_decay`. The same rate runs in the device field kernel.
+the field spreads beyond the source sites.
 
 !!! warning "Write a kind set as `ismember`, not with `∈`"
-    In a `PDESystem` equation, write a kind set as `ismember(k, (1, 2))`. Two spellings
-    with `∈` build without an error, but they do not test membership:
-
-    - `k ∈ Set([1, 2])` is `false` before any symbolic term exists. So
-      `3k * (k ∈ Set([1, 2]))` is `0`: the term is deleted from the equation, and no
-      check can see it after that. This is reported to Symbolics as
-      [Symbolics.jl#2126](https://github.com/JuliaSymbolics/Symbolics.jl/issues/2126).
-    - `k ∈ (1, 2)` is a domain pairing (`VarDomainPairing`): it says that `k` lies in the
-      interval from 1 to 2. In an expression it is an error from Symbolics
-      (`MethodError: no method matching +(::Num, ::VarDomainPairing)`); alone as a side,
-      LatticePDE refuses it.
-
-    These facts hold on Symbolics 7.45.0 and 7.48.0.
-
-    `k ∈ [1, 2]` stays a symbolic `in` term, which LatticePDE also refuses. A binding
-    (`inner => kind == A`) keeps most kind tests out of the `PDESystem`.
+    In a `PDESystem` equation, write `ismember(k, (1, 2))`. `k ∈ Set([1, 2])` is `false` before any
+    symbolic term exists, so the term silently disappears from the equation
+    ([Symbolics.jl#2126](https://github.com/JuliaSymbolics/Symbolics.jl/issues/2126)). The spellings
+    `k ∈ (1, 2)` and `k ∈ [1, 2]` are errors. A binding (`inner => kind == A`) keeps most kind tests out
+    of the `PDESystem`.
 
 **The operators of a PDESystem.** A field equation takes every operator of LatticePDE
 (`using PottsDynamics.Fields` brings `DivKGrad`, `Advect` and `Upwind1`):
@@ -161,8 +148,7 @@ so the first sweep reads `expr`, not the declared value. Such a model takes no
 `field_solver`. `Shift(t, 1)(m) ~ rhs` is a map: one application per MCS, stepped by
 `ExplicitMap()` (the default for a map). Under `repeat(R, sweep(…), fields)`, a map steps in
 the first pass only, so it reads the CPM state after the first part of the sweep. A model
-has rate equations or maps, not both: split stepping is planned. The error gives the route,
-a site update `@after_mcs m ~ rhs` on a site variable.
+has rate equations or maps, not both ([Limits](#Limits)).
 
 ## Cell and model ODEs are ModelingToolkit systems
 
@@ -184,21 +170,10 @@ An algebraic equation `y ~ expr` defines a cell or model variable `y` by an expr
 - `y` is not stored. Wherever the model reads it (ODEs, updates, energies, division
   conditions, observed quantities), it reads its definition on the current state.
 - `sol[:y]` and `getu` evaluate it on saved states, one value per cell for a cell variable.
-- It has no value of its own: a declared value other than zero (`y(cell) = 2.0`) is an
-  error. An operating-point entry `y => v` is the initial condition `y ~ v`: the variables of
-  its definition that have no value are solved for (see
-  [Initialization equations](@ref manual-variables)), and one whose definition reads only
-  fixed variables is an "overdetermined" error.
-- `y` is read bare only. Every indexed read is an error: `y[j]`, `y[new]`, `y[owner]` and
-  `sum(y[c] for c in cells)`. Write a fold over cells bare: `sum(y for c in cells)`.
-- A definition is a function of the current state: `rand()` and `Pre` in it are errors. A
-  model definition folds cell quantities (`sum(x for c in cells)`), and a cell definition
-  reads site quantities through `integral(c)` or at a site (`c[…]`).
-- Definitions must be explicit and acyclic: an implicit equation (`y + x ~ 1`), a
-  definition that reads itself, two definitions that read each other, and two definitions of
-  one variable are errors. So are a variable with both `D(y)` and `y ~ …`, and an update or
-  division rule that writes `y`, or reads it as a previous value (`Pre(y)`). Site and field
-  variables have no algebraic equations.
+- It has no value of its own. An operating-point entry `y => v` is the initial condition `y ~ v`: the
+  variables of its definition that have no value are solved for
+  ([Initialization equations](@ref manual-variables)).
+- Read `y` without an index. Write a fold over cells as `sum(y for c in cells)`.
 
 ```julia
 @equations begin
@@ -206,6 +181,8 @@ An algebraic equation `y ~ expr` defines a cell or model variable `y` by an expr
     excess ~ x - volume / V₀
 end
 ```
+
+[Limits](#Limits) lists what a definition cannot do.
 
 ## Solvers are part of the problem
 
@@ -245,11 +222,21 @@ sol = solve(prob, SequentialCPM(); save_everystep = false)
 sol[:q][end], sol[:g][end]
 ```
 
-| Keyword | Values | Default |
-|---|---|---|
-| `field_solver` | `ExplicitEuler(; substeps, lower_bound)`: `substeps` explicit steps per MCS, values clipped at `lower_bound`; `BackwardEuler(; substeps, nlsolve, lower_bound, linsolve, solver_type)`: implicit steps, each a linear solve with `linsolve`; `CrankNicolson(…)`, `BDF2(…)`: second-order implicit steps, the same keywords; `QuasiSteady(; nlsolve, linsolve, solver_type)`: the steady state in each MCS; each takes `init = :steady` (a steady start) and `compute_type` (`Float32` or `Float64`: the number type its kernels compute in; default the problem's `T`) | `ExplicitEuler()`: the automatic count, no clip |
+| Keyword | Takes | Default |
+|:---|:---|:---|
+| `field_solver` | one field solver for every field (below) | `ExplicitEuler()` |
 | `ode_solver` | `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; substeps)`, `Adaptive(alg; kwargs...)` | `ExplicitEuler()`, one step per MCS |
 | `solvers` | `[x => solver, …]`, per variable or component | — |
+
+| Field solver | Steps |
+|:---|:---|
+| `ExplicitEuler(; substeps, lower_bound)` | explicit; without `substeps` the count is automatic; values below `lower_bound` are clipped |
+| `BackwardEuler(; substeps, nlsolve, lower_bound, linsolve, solver_type)` | implicit; each step is a linear solve with `linsolve` |
+| `CrankNicolson(…)`, `BDF2(…)` | second-order implicit; the same keywords |
+| `QuasiSteady(; nlsolve, linsolve, solver_type)` | the steady state in each MCS |
+
+Each field solver also takes `init = :steady` (a steady start) and `compute_type`, the number type of
+its kernels (`Float32` or `Float64`; default: the problem's `T`).
 
 [Solvers](@ref fields-solvers) gives the linear solvers, the implicit steppers, the
 Newton modes and the rules for substep counts and groups. In a Potts model the window of
@@ -293,8 +280,8 @@ those rules is one MCS times `mcs_duration`. These rules hold only in a Potts mo
   a change of the cells' kinds are not checked again. In LatticePDE every parameter write
   is.
 - `field_report` takes a `PottsProblem`, a `PottsIntegrator` or a `PottsSolution`.
-- On Merks' model, `BackwardEuler(; lower_bound = 0.0)` costs more per MCS than
-  `ExplicitEuler(; substeps = 15)`. Time both on your machine before you choose.
+- An implicit solver can cost more per MCS than `ExplicitEuler` with enough substeps. Time both on your
+  model before you choose.
 
 ```@example equations
 prob2 = remake(prob; ode_solver = Adaptive(Tsit5(); reltol = 1e-8), solvers = [:g => PottsDynamics.RK4(substeps = 4)])
@@ -370,8 +357,8 @@ additions:
 - **The conditions are part of the model's identity** (the fingerprint): a checkpoint
   does not cross them.
 
-`laplacian` is a field operator: it appears in `PDESystem` equations, where it reads the faces. In
-a model line (site updates, energies, drives, `@observed`) it is an error.
+`laplacian` is a field operator: it appears in `PDESystem` equations, where it reads the faces. It
+does not work in a model line (site updates, energies, drives, `@observed`).
 `PottsDynamics.fields(model)` holds the conditions, so `discretize` runs them as written.
 
 ## Components
@@ -390,7 +377,7 @@ expression of the cell; the other parameters become model parameters `name₊p`,
 
 Discrete-time systems with a `ShiftIndex` clock (Boolean or discrete networks) tick once
 per MCS, or every `n` MCS with `ShiftIndex(Clock(n))`; continuous and discrete components
-can be coupled. [Tutorial 5](@ref tutorial-cell-odes) shows both kinds.
+can be coupled. [The guide to ODEs in cells](@ref tutorial-cell-odes) shows both kinds.
 
 ```@example equations
 using PottsDynamics.ModelingToolkitBase: System, @variables, @parameters
@@ -431,7 +418,6 @@ with the problem's `field_solver`, or by name in `FieldGroups(:drug₊c => Backw
   its own name), as an unbound input of `@fields` is: `"kind"` is the kind of each site (0
   for the medium), and the name of a field or site variable of the model reads that
   variable.
-- A kind table of the `PDESystem` is an error: declare the table in the model.
 
 ```@example equations
 @parameters Dk = 0.5 kk = 0.1
@@ -508,3 +494,21 @@ The difference is the time error of the owned run's 400 explicit substeps.
 
 [SciML interop](@ref fields-sciml) shows a field system on its own: inputs that change in
 time, sparse Jacobians and the integrator.
+
+## Limits
+
+These are errors when the model is built or compiled:
+
+| Where | Not allowed |
+|:---|:---|
+| `@fields` | a name that the model already has; a domain that is not the lattice's; a `Bool` input that would be filled with numbers |
+| a model with fields | rate equations and maps together: write the map as a site update, `@after_mcs m ~ rhs` on a site variable |
+| `laplacian` | anywhere but in a `PDESystem` equation |
+| an algebraic variable `y ~ …` | a declared value other than zero (`y(cell) = 2.0`); an indexed read (`y[j]`, `y[new]`, `y[owner]`, `sum(y[c] for c in cells)`); a site or field variable as `y` |
+| the definition of `y` | `rand()` and `Pre`; an implicit form (`y + x ~ 1`); a cycle; two definitions of one variable; `D(y)` beside `y ~ …` |
+| an update or division rule | writing an algebraic `y`, or reading `Pre(y)` |
+| an operating-point entry `y => v` | a `y` whose definition reads only fixed variables ("overdetermined") |
+| a component made from a `PDESystem` | a kind table: declare it in the model |
+
+A model definition folds cell quantities (`sum(x for c in cells)`). A cell definition reads site
+quantities through `integral(c)` or at a site (`c[…]`).

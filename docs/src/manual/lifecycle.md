@@ -1,64 +1,21 @@
 # [Lifecycle: division, transition, removal, creation, conversion](@id manual-lifecycle)
 
+These rules change which cells exist, at the end of an MCS:
+
+| Rule | Does |
+|:---|:---|
+| [`@divide`](#Division:-@divide) | cuts a cell in two |
+| [`@transition`](#Transition:-@transition) | changes the kind of a cell |
+| [`@remove`](#Removal:-@remove) | takes a cell out of the model |
+| [`@create`](#Creation:-@create) (experimental) | makes a cell from the sites of a ball |
+| [`@convert_sites`](#Site-conversion:-@convert_sites) (experimental) | moves single sites from one cell to another |
+
+A cell can also [die by shrinking](#Death-by-shrinking), without a rule.
+
 ## Division: `@divide`
 
-A division rule reads `@divide cells(k₁, k₂, …) [Every(n)] when = condition, along = plane,
-side = s, x => rule, …`, or `normal = v` in place of `along = plane`:
-
-| Part | Meaning |
-|---|---|
-| `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
-| `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
-| `when` | a cell-scope condition: `volume`, cell variables, component variables, `mcs`, `rand()` |
-| `along` | a named plane: `minor_axis()` (the default: the plane contains the minor axis and cuts across the long axis), `major_axis()` (the plane contains the major axis and cuts along the long axis), or `RandomPlane()` (the plane through the centroid whose normal is a uniformly random unit vector, drawn for each division) |
-| `normal` | in place of `along`: the normal vector of the plane, one component per lattice axis: fixed `normal = (1.0, 0.0)` (the plane cuts across the x axis), a cell vector `normal = o` (for `@variables o(cell)[1:2]`) or `normal = centroid() .- c₀`, an expression of the cell `normal = (cos(θ), sin(θ))`, or drawn from a set `normal = rand(((1, 0), (0, 1)))`; only the direction counts, so the vector needs no `normalize` |
-| `side` | which side of the plane the daughter takes (experimental): `RandomSide()` (a fair coin for each division, the default, as in CompuCell3D) or `CanonicalSide()` (the side the normal points to: the `normal` vector, or for a named plane the principal axis across it, the major axis for `minor_axis()` and the minor axis for `major_axis()`, or the drawn normal for `RandomPlane()`; a drawn normal points either way with equal probability, so with `RandomPlane()` both sides give the same distribution of divisions, but `RandomSide()` adds a coin, so for one seed the divisions differ) |
-| `x => value` | set `x` in both daughters (an expression of the parent's state); a value that draws (`rand()`, `rand(set)`, `randn()`, `randn(μ, σ; lower_bound)`) is drawn separately for each daughter; a value that reads `daughter` is evaluated for each daughter with its own state (`daughter` is 1 for the cell that keeps the number, 2 for the new cell) |
-| `x => Halve()` | halve the parent's `x` between the daughters |
-| `kind => k` | the daughter's kind: a kind or an expression of the parent's state, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's kind); the parent keeps its kind |
-
-`along` and `normal` describe a plane in two ways. `minor_axis()` and `major_axis()` name
-an axis that lies in the plane, `RandomPlane()` draws the plane, and a vector given to
-`normal` is perpendicular to the plane. So `along = major_axis()` cuts along the long axis
-of the cell, and `normal = (1.0, 0.0)` cuts across the x axis. A rule gives `along` or
-`normal`, not both. A vector given to `along` is refused when the model is built, with a
-message that names `normal`. With neither, the plane is `minor_axis()`.
-
-Rules run at the end of the MCS. The daughter takes a new cell number and its sites are
-on one side of the plane through the centroid; state without a rule is copied. Sites on
-the plane stay with the parent. A plane expression reads the cell's variables, built-ins,
-parameters, `mcs`, `centroid` and `rand()`; it cannot read folds, integrals, histories or
-references.
-
-If a plane's normal is the zero vector at run time (every component exactly zero), the
-division is skipped. It takes no cell slot, its state rules do not run, and it does not
-count in `stats.lifecycle.divisions` or `empty_daughters`. The skip is counted in
-`stats.lifecycle.zero_normal_skips`, and the first skip of a solve gives a warning. The
-cell can divide in a later MCS, and a transition in the same MCS still runs. Only the
-direction of a normal counts, so a very small normal such as `(1e-20, 0.0)` divides as
-`(1.0, 0.0)` does. A normal with a NaN or ±Inf component stops the run: the solver throws
-a `CorePotts.DivisionNormalError` at its next host read point. A division whose daughter
-gets no site (for example, a cell of one site) still counts in `empty_daughters`.
-
-The normal is judged in the float type of the state (`T` of `PottsProblem`; `Float32` on
-a device), in which its components are computed. A component too small for that type
-becomes zero, and a component above its largest finite value becomes Inf. So with
-`T = Float32`, a normal such as `(1e-50, 0.0)` is the zero vector and skips the division,
-and a normal such as `(1e40, 0.0)` stops the run.
-
-The rule `clock => ifelse(daughter == 1, 0.0, rand())` sets the parent's clock to 0 and
-draws the new cell's. The `when` condition, the plane and `kind =>` read the parent
-before the division. The `x => …` rules run after the split, when the volume, moments and
-contacts of the parent and the daughter are already their own: `volume` in a rule's
-value is the parent's new volume (the new cell's in a rule that reads `daughter`).
-Several rules are tried in order and the first that fires for a cell wins. Each rule
-divides on its own plane and side, also when several rules share a kind. A problem
-reserves `capacity` cell slots (by default twice the initial cells plus 64); pass a larger
-`capacity` for long growth runs. When the slots run out, divisions wait and a warning gives
-a `capacity` to raise it to. On the CPU, when the model has no `RemoveTo` rule, that number
-is exact for the MCS that deferred: the slots in use plus the daughters it requested. On a
-GPU, or when the model has a `RemoveTo` rule (even if nothing is removed), it is a lower
-bound, and the warning says so. Later divisions can need more slots in both cases.
+Here a cell grows with its clock. After 50 MCS it divides across its long axis. The clock restarts in
+both daughters, and the mass is shared between them:
 
 ```@example lifecycle
 using PottsDynamics
@@ -77,50 +34,88 @@ using PottsDynamics.Layouts
         contacts => 8.0 * (kind != neighbor_kind)
     end
     @after_mcs clock += 1
-    @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5), along = minor_axis(),
-        clock => 0.0, mass => Halve()
+    @divide cells(cell) Every(5) when = (clock >= 50) && (rand() < 0.5),
+        along = minor_axis(), clock => 0.0, mass => Halve()
     @sweep Metropolis(; temperature = 8.0)
 end
 
 @named divider = Divider()
 op = layout(Tiling((5, 5); region = (16:25, 16:25), kinds = [:cell]), divider)
-sol = solve(PottsProblem(divider, op, (0, 200); seed = 1, capacity = 64), SequentialCPM(); save_everystep = false)
+prob = PottsProblem(divider, op, (0, 200); seed = 1, capacity = 64)
+sol = solve(prob, SequentialCPM(); save_everystep = false)
 alive = sol[:volume][end] .> 0
-(cells = count(alive), divisions = sol.stats.lifecycle.divisions, total_mass = sum(sol[:mass][end][alive]))
+(; cells = count(alive), sol.stats.lifecycle.divisions, total_mass = sum(sol[:mass][end][alive]))
 ```
 
 The total mass stays 4: `Halve()` conserves it.
 
-A rule whose value draws gives each daughter its own draw: with
-`@divide cells(cell) when = volume >= X * A₀, along = RandomPlane(), X => randn(2.0, 0.4; lower_bound = 0.0)`
-both daughters of a division draw a new size threshold `X` from a normal distribution
-truncated at 0 (the parent's draw is keyed by its cell number, the daughter's by hers). A
-rule without a draw sets the same value in both.
+A division rule reads `@divide cells(k₁, k₂, …) [Every(n)] when = condition, along = plane, x => rule, …`:
 
-## Clusters
+| Part | Meaning |
+|:---|:---|
+| `cells(k…)` | the kinds that divide by this rule (`cells`: every kind) |
+| `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
+| `when` | a condition on the cell: `volume`, cell variables, component variables, `mcs`, `rand()` |
+| `along` | a named plane (below); the default is `minor_axis()` |
+| `normal` | in place of `along`: a vector perpendicular to the plane (below) |
+| `side` | which side the daughter takes (experimental, below) |
+| `x => rule` | the state of the daughters (below); without a rule, `x` is copied to both |
+| `kind => k` | the daughter's kind, such as `ifelse(rand() < q, stem, progenitor)` (default: the parent's); the parent keeps its kind |
 
-With compartments (see [Energy](@ref manual-energy)), `@divide clusters(k) when = …` divides
-a whole cluster when its root (lowest live member, of kind `k`) meets the condition; every
-member is split by the same plane, and the daughters form a new cluster. The plane reads
-what a cell division's plane reads: the root's variables, the cluster's volume and
-centroid, model-scope and site variables, and parameters. A kind divides either by
-`cells(…)` or by `clusters(…)` rules, not both. If the plane's normal of a cluster
-division is the zero vector, the division is skipped and counted once, at the root. No
-member of that cluster divides in that MCS: neither with the cluster nor by its own
-`cells(…)` rule.
+The parent keeps its cell number, and the daughter takes a new one. If several rules fire for one
+cell, the first one wins.
+
+### The division plane
+
+The plane goes through the centroid. Name it with `along`, or give its normal. Use one, not both:
+
+| Plane | Cuts |
+|:---|:---|
+| `along = minor_axis()` | across the long axis (the plane contains the minor axis) |
+| `along = major_axis()` | along the long axis (the plane contains the major axis) |
+| `along = RandomPlane()` | in a uniformly random direction, drawn for each division |
+| `normal = (1.0, 0.0)` | across the x axis |
+| `normal = o` | across a cell vector, `@variables o(cell)[1:2]` |
+| `normal = centroid() .- c₀`, `normal = (cos(θ), sin(θ))` | across an expression of the cell |
+| `normal = rand(((1, 0), (0, 1)))` | across one vector of a set, drawn at random |
+
+Only the direction of a normal counts, so it needs no `normalize`. Sites on the plane stay with the
+parent.
+
+`side = RandomSide()`, the default, gives the daughter one side by a fair coin, as in CompuCell3D.
+`side = CanonicalSide()` gives it the side that the normal points to. For a named plane, the normal is
+the principal axis across it.
+
+### The state of the daughters
+
+| Rule | Sets |
+|:---|:---|
+| `x => value` | both daughters, from the parent's state |
+| `x => Halve()` | half of the parent's `x` in each |
+| `x => rand()`, `x => randn(μ, σ; lower_bound = 0.0)` | a separate draw in each |
+| `x => ifelse(daughter == 1, 0.0, rand())` | each on its own: `daughter` is 1 for the cell that keeps the number, and 2 for the new cell |
+
+The condition, the plane and `kind =>` read the parent before the division. The `x => …` rules run
+after the split, so `volume` in a value is already the new volume.
+
+### Capacity
+
+A problem reserves `capacity` cell slots, by default twice the initial cells plus 64. For a long
+growth run, pass a larger one. When the slots run out, divisions wait, and a warning gives the capacity
+that this MCS needed. Later divisions can need more.
+
+### Clusters
+
+With compartments (see [Energy](@ref manual-energy)), `@divide clusters(k) when = …` divides a whole
+cluster. The root, the lowest live member, must be of kind `k` and meet the condition. One plane splits
+every member, and the daughters form a new cluster. The plane reads the root's variables, the
+cluster's volume and centroid, model and site variables, and parameters. A kind divides either by
+`cells(…)` or by `clusters(…)` rules, not both.
 
 ## Transition: `@transition`
 
-A transition rule changes the kind of a cell. The cell keeps its cell number, its sites and
-its state. The rule reads `@transition cells(k₁, k₂, …) => target [Every(n)] when =
-condition, x => value, …`:
-
-| Part | Meaning |
-|---|---|
-| `cells(k…) => target` | the kinds that change, and the one kind that they change to |
-| `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
-| `when` | a cell-scope condition, as for `@divide` |
-| `x => value` | set the cell variable or component variable `x` at the transition |
+A transition changes the kind of a cell. The cell keeps its cell number, its sites and its state. Here
+young cells mature at random after 20 MCS:
 
 ```@example lifecycle
 @potts_model Maturation begin
@@ -144,36 +139,26 @@ sol = solve(PottsProblem(maturation, op, (0, 60); seed = 1), SequentialCPM(); sa
 
 The list gives the number of `mature` cells, of 4, at times 0, 20, 40 and 60.
 
-The rules run at the end of the MCS, with the division rules. Each condition reads the
-state before any rule of that MCS applies. The rules apply in this order:
+The rule reads `@transition cells(k₁, k₂, …) => target [Every(n)] when = condition, x => value, …`:
+
+| Part | Meaning |
+|:---|:---|
+| `cells(k…) => target` | the kinds that change, and the one kind that they change to |
+| `Every(n)` or `every = n` | check the rule only at MCS where `mcs % n == 0` (default: every MCS) |
+| `when` | a cell-scope condition, as for `@divide` |
+| `x => value` | set the cell variable or component variable `x` at the transition |
+
+In one MCS, each condition reads the state before any rule applies. Then the rules apply in this order:
 
 1. A cell that meets a `@remove` condition is removed, and no other rule applies to it.
-2. The first `@transition` whose kinds and condition hold changes the cell's kind. A cell
-   that is already of the target kind does not transition.
-3. The `@divide` rules then apply as usual. They select a rule by the kind before the
-   transition. Both daughters are of the new kind and carry the transition's values.
+2. The first `@transition` whose kinds and condition hold changes the cell's kind. A cell that is
+   already of the target kind does not transition.
+3. The `@divide` rules apply, selected by the kind before the transition. Both daughters are of the new
+   kind and carry the transition's values.
 
-A transition computes all of its values before it writes any of them, so `y => x + 1.0,
-x => 5.0` reads the old `x`. In a value, `kind` is the new kind. The target must be one
-kind of the model, not the medium (use `@remove`) and not a kind class. `Halve()` is a
-division rule and is refused in a transition. `sol.stats.lifecycle.transitions` counts the
-transitions of a run.
-
-A value reads the state of its own cell. At another cell, such as `w[partner]`, it reads
-the state before the rules of that MCS: the kind, and the variables that no transition
-sets, such as those that only a division sets. Other cells apply their own rules at the
-same time, in no fixed order. Thus these reads at another cell are refused when the model
-compiles:
-
-- a variable that a transition sets, because that cell's transition may set it at the
-  same time;
-- a cell reference, such as `partner[partner]`, because references to removed cells are
-  reset at the same time;
-- a tracker, such as `volume[partner]`, a contact count or another built-in quantity,
-  because the removals and divisions of the MCS update them at the same time.
-
-To use such a value, copy it into a variable of the cell with an update, such as
-`@after_mcs y_seen ~ y[partner]`, and read that variable in the transition.
+The values of a transition are computed before any of them is written, so `y => x + 1.0, x => 5.0`
+reads the old `x`. In a value, `kind` is the new kind. The target is one kind, not the medium (use
+`@remove`) and not a kind class. `sol.stats.lifecycle.transitions` counts the transitions of a run.
 
 A component scoped to kinds (`@components cells(k) c = …`) runs only while the cell is of
 one of those kinds. While the cell is of another kind, the component's variables keep
@@ -182,9 +167,8 @@ transition value such as `c.x => 0.0` replaces them.
 
 ## Removal: `@remove`
 
-A removal rule takes a cell out of the model at the end of the MCS. Its sites become
-medium, and its volume and moments become 0. The rule reads `@remove cells(k…) [Every(n)]
-when = condition`. The option `sites => medium` states the default.
+A removal takes a cell out of the model. Its sites become medium. The rule reads
+`@remove cells(k…) [Every(n)] when = condition`:
 
 ```@example lifecycle
 @potts_model Clearance begin
@@ -209,10 +193,9 @@ states at times 0, 20 and 40 hold 4, 4 and 2 cells.
 
 ### Removal into a cell: `sites => ref`
 
-With `sites => ref`, the sites of a removed cell join the cell that the reference `ref`
-names, such as a `CellRef` variable of the removed cell. The receiving cell keeps its
-kind, and its volume, moments and other trackers gain the sites. A rule can also add
-values to cell variables of the receiving cell, written `x[ref] += value` (or `-=`):
+By default the sites go to the medium (`sites => medium`). With `sites => ref`, they join the cell that
+the reference `ref` names, such as a `CellRef` variable of the removed cell. The receiving cell keeps
+its kind. The rule can also add values to its variables, with `x[ref] += value` (or `-=`):
 
 ```julia
 @variables begin
@@ -222,33 +205,22 @@ end
 @remove cells(viable) when = dying, sites => core, V_target[core] += volume
 ```
 
-These rules apply:
-
-- A `ref` that is 0, names a dead cell or names the removed cell itself sends the sites to
-  the medium. Then the updates do not apply.
-- If `ref` is also removed in the same MCS, the sites go on to the destination of `ref`.
-  A chain is followed over at most 16 links. The sites of a cell left in a cycle or a
-  longer chain go to the medium, and `sol.stats.lifecycle.remove_unresolved` counts these
-  cells. The result does not depend on cell numbers.
-- A value is read from the removed cell's state before the rules of the MCS. The updates
-  of all cells that join one cell are added in increasing number of the removed cell, so a
-  float sum gives the same result in every run, on every algorithm and backend.
-- If the receiving cell divides or transitions in the same MCS, it does so after the sites
-  join it and the updates apply. Its division plane uses the joined sites, and its
-  transition values read the joined state.
-- `ref` must be a reference of the removed cell read at that cell. A read at another cell
-  (`core[core]`) and a random draw are refused. Each update names `ref` itself, and a rule
-  updates each variable once.
-- A model that reads cell-scope `pieces` or `largest_piece` cannot use `sites => ref`.
+- **No live receiver.** If `ref` is 0, a dead cell or the removed cell itself, the sites go to the
+  medium and the updates do not apply.
+- **Chains.** If `ref` is also removed in the same MCS, the sites go on to its own destination, over at
+  most 16 links. The sites of a cell in a cycle or a longer chain go to the medium, and
+  `sol.stats.lifecycle.remove_unresolved` counts these cells.
+- **Values** are read from the removed cell before the rules of the MCS. They are added in the order of
+  the removed cells' numbers, so the sum is the same in every run.
+- **Order.** If the receiving cell divides or transitions in the same MCS, it does so after the sites
+  join it.
 
 ## Creation: `@create`
 
 `@create` is experimental: it can change in a 0.x release (see [Experimental
 API](@ref experimental-api)).
 
-A creation rule makes a new cell of kind `k` from the sites of a ball. The rule reads
-`@create k [Every(n)] when = condition, at = Sphere(center, r), frozen = :skip`, followed
-by state rules `x => value`:
+A creation makes a new cell of one kind from the sites of a ball:
 
 ```julia
 @parameters r0 = 3.0
@@ -256,72 +228,32 @@ by state rules `x => value`:
 @create B when = mcs == 100, at = Sphere((20.0, 20.0), r0), V_target => volume
 ```
 
-These rules apply:
+The rule reads `@create k [Every(n)] when = condition, at = Sphere(center, r), frozen = :skip`, followed
+by state rules `x => value`.
 
-- `when`, `center` and `r` are model-scope expressions. They read the state before the
-  lifecycle of the MCS. `center` has one coordinate per lattice axis, in the coordinates
-  of a site's `position` (the lattice spacing included). `Circle` and `HyperSphere` are
-  the same as `Sphere`.
-- The ball holds the sites within `r` of `center`. On a periodic axis the ball wraps. A
-  ball wider than the period covers one period.
-- The creations come after the removals, transitions and divisions of the MCS, in rule
-  order.
-- The new cell takes the sites of the medium and of the cells that are not in an event of
-  the MCS. A cell that divides, transitions or is removed in the MCS, and a daughter, keep
-  their sites; a cell that only receives the sites of removed cells (`sites => ref`) is not
-  held, so a creation can take its sites in the same MCS.
-  `sol.stats.lifecycle.create_skipped` counts the kept sites.
-- `frozen` sets what happens to the frozen sites in the ball, the sites of `[frozen]`
-  kinds. With `frozen = :skip` (the default), they keep
-  their owner and `create_skipped` counts them. With `frozen = :overwrite`, the new cell
-  takes them too, for example to paint a cell over a matrix.
-- A cell that gives sites loses volume and keeps its target and its other variables. Its
-  trackers (volume, surface, moments, contact counts) stay exact.
-- The new cell takes the lowest free cell number that no event of the MCS used. Its
-  variables start at their defaults for kind `k`. Then the state rules apply. They read
-  the new cell after it took its sites, so `V_target => volume` puts it at rest.
-- `@on_copy` rules do not run for the sites that a creation takes.
-- A creation that takes no site makes no cell (`create_empty`), and its cell number keeps
-  its kind and generation. A creation that finds no
-  free cell number waits (`create_deferred`): raise `capacity`. `creations` counts the
-  new cells.
-- `k` is one cell kind, not the medium or a kind class. A state rule sets a cell variable
-  once and cannot set `kind`.
-- A model that reads cell-scope `pieces` or `largest_piece`, or that has compartment
-  clusters, cannot use `@create`.
+- **The ball** holds the sites within `r` of `center`, in the coordinates of `position`. It wraps on a
+  periodic axis. `Circle` and `HyperSphere` are the same as `Sphere`. `when`, `center` and `r` are
+  expressions of the model scope.
+- **What it takes.** The new cell takes sites from the medium and from other cells, which lose volume
+  and keep their targets. It does not take sites from a cell that divides, transitions or is removed in
+  the same MCS. (A cell that only receives the sites of a removed cell can give sites.)
+  `sol.stats.lifecycle.create_skipped` counts the sites it had to leave.
+- **Frozen sites** keep their owner with `frozen = :skip` (the default). With `frozen = :overwrite`, the
+  new cell takes them too, for example to paint a cell over a matrix.
+- **State.** Variables start at their defaults for kind `k`. Then the state rules apply. They read the
+  new cell with its sites, so `V_target => volume` puts it at rest. `@on_copy` rules do not run.
+- **Order.** Creations come after the removals, transitions and divisions of the MCS, in rule order.
+- **Counts.** `creations` counts the new cells. `create_empty` counts creations that took no site and
+  made no cell. `create_deferred` counts creations that found no free cell number: raise `capacity`.
 
 ## Site conversion: `@convert_sites`
 
 `@convert_sites`, `transfer` and `created` are experimental: they can change in a 0.x
 release (see [Experimental API](@ref experimental-api)).
 
-A site conversion pass moves single sites from one cell to another. Each candidate site
-converts independently, with a probability. Use it when part of a cell changes, for
-example the sites of a cytoplasm that touch a substrate become its lamellipodium
-(`PottsModels.FortunaMigration`). To change the kind of a whole cell, use `@transition`. A
-pass reads:
-
-```julia
-@convert_sites name domain begin
-    from = …            # optional
-    to = …
-    at = …              # optional
-    p = …               # optional
-    transfer(x, from => to, per_site = a)
-    x[to] += e          # or `m += e` for a model variable m
-end
-```
-
-| Part | Meaning |
-|---|---|
-| `name` | the name of the pass, a phase of the MCS (see below) |
-| `domain` | `clusters(k…)`: one entity per cluster whose root is of kind `k`; `cells(k…)`: one entity per alive cell of kind `k`; not the medium |
-| `from` | the cell that gives sites, a reference such as `sibling(k)` (default: `sibling(k)` of the domain kind, which needs a domain of one kind) |
-| `to` | the cell that takes the sites, a reference such as `sibling(k)` |
-| `at` | a site condition: only the sites of `from` where it holds are candidates (default: `true`) |
-| `p` | the probability that a candidate converts, clamped to [0, 1] (default: 1) |
-| `transfer(x, from => to, per_site = a)` | move `a · n` of the cell variable `x` from `from` to `to`, with `n` the number of sites the entity converted |
-| `x[to] += e`, `m += e` | add `e` once per converted site, to a cell variable at a reference or to a model variable |
+A site conversion pass moves single sites from one cell to another, each with a probability. Use it when
+part of a cell changes. In `PottsModels.FortunaMigration`, for example, sites of a cytoplasm that touch
+the substrate become its lamellipodium. To change the kind of a whole cell, use `@transition`.
 
 ```@example lifecycle
 @potts_model Protrusion begin
@@ -360,47 +292,52 @@ The cytoplasm has no lamellipodium, so the first conversion makes one (cell 2). 
 gives its target volume to cell 2, one unit per converted site, so the sum of the targets
 stays 64.
 
-These rules apply:
+A pass reads:
 
-- `p` and `at` are site expressions. They read the state at the start of the pass, with
-  `from` and `to` bound to the entity's two cells. They can read references (`sibling`,
-  `members`, `centroid(c, k)`), cell variables at a reference and site variables.
-- A candidate converts if `u < clamp(p, 0, 1)`. `u` is a uniform number drawn for the
-  MCS and the site from the stream `"Potts.convert.<name>"`. So the decisions do not
-  depend on the algorithm, the threads or the backend. A `p` that is NaN converts nothing.
-- `rand()` and `randn()` are refused in a pass: the draw of each site is the pass's own.
-- When the entity has no alive `to`, `to = sibling(k)` makes a new cell of kind `k` on
-  its first conversion; `to = sibling(k) | Fresh(k)` is the same. The new cell takes a
-  free cell number. Its variables start at their defaults for kind `k`, also defaults that
-  are expressions of `kind`. In a write, `created` is
-  true for the conversion that made `to` and false for the others.
-- `transfer` runs once per entity and pass, so the sum of `x` over `from` and `to` stays
-  the same. It does nothing when the entity converted no site.
-- A compound write adds `e` once per converted site. The adds of a pass are summed
-  exactly per target, so the result does not depend on their order. A transfer or write
-  cannot read a variable that the pass transfers or writes: that is refused when the
-  model is compiled.
-- A site that converts changes its owner as a copy does, but no `@on_copy` rule runs.
-  A site variable with `clear_on_ownership_change` is reset there. The trackers of both
-  cells (volume, surface, moments, contact counts) stay exact.
-- Each pass is a named phase of the MCS. By default the passes run in declaration order,
-  right before `lifecycle`. `@schedule` can place a pass by its name, also inside a
-  `repeat`. The name cannot be a phase name (`sweep`, `lifecycle`, …), and two passes
-  cannot share a name. A pass of an `@extend` model replaces the base's pass of the same
-  name.
-- An entity that needs a new cell when no cell number is free waits, and converts nothing
-  in that MCS. `sol.stats.lifecycle.conversions_deferred` counts these, and a warning at
-  the end of the solve gives a lower bound on the `capacity` the run needs. A candidate
-  beyond the site walk's bound for one round also waits (`conversions_waited`).
-- With `[frozen]` kinds, `from` and `to` must be `sibling(k)` of kinds that are not
-  frozen.
-- A model that reads cell-scope `pieces` or `largest_piece`, or that has an
-  `interfaces` term, cannot have a pass.
+```julia
+@convert_sites name domain begin
+    from = …            # optional
+    to = …
+    at = …              # optional
+    p = …               # optional
+    transfer(x, from => to, per_site = a)
+    x[to] += e          # or `m += e` for a model variable m
+end
+```
+
+| Part | Meaning |
+|:---|:---|
+| `name` | the name of the pass, a phase of the MCS (see below) |
+| `domain` | `clusters(k…)`: one entity per cluster whose root is of kind `k`; `cells(k…)`: one entity per alive cell of kind `k`; not the medium |
+| `from` | the cell that gives sites, a reference such as `sibling(k)` (default: `sibling(k)` of the domain kind, which needs a domain of one kind) |
+| `to` | the cell that takes the sites, a reference such as `sibling(k)` |
+| `at` | a site condition: only the sites of `from` where it holds are candidates (default: `true`) |
+| `p` | the probability that a candidate converts, clamped to [0, 1] (default: 1) |
+| `transfer(x, from => to, per_site = a)` | move `a · n` of the cell variable `x` from `from` to `to`, with `n` the number of sites the entity converted |
+| `x[to] += e`, `m += e` | add `e` once per converted site, to a cell variable at a reference or to a model variable |
+
+- **What it reads.** `p` and `at` are site expressions. They read the state at the start of the pass:
+  references (`sibling`, `members`, `centroid(c, k)`), cell variables at a reference and site variables.
+- **The draw** of each site depends only on the seed, the MCS, the site and the pass's name, not on the
+  algorithm, the threads or the backend. A `p` that is NaN converts nothing.
+- **A missing receiver.** If the entity has no live `to`, its first conversion makes a new cell of that
+  kind, with the defaults of its variables. `created` is true for that one conversion.
+  `to = sibling(k) | Fresh(k)` says the same in full.
+- **Transfers and adds.** `transfer` runs once per entity and pass, and keeps the sum of `x` over `from`
+  and `to`. A compound write adds `e` once per converted site. The result does not depend on the order.
+- **Side effects.** The trackers of both cells stay exact. No `@on_copy` rule runs. A site variable with
+  `clear_on_ownership_change` is reset at a converted site.
+- **When it runs.** Each pass is a named phase of the MCS. By default the passes run in declaration order
+  right before `lifecycle`. `@schedule` can place a pass by its name, also inside a `repeat`. In an
+  `@extend`ed model, a pass replaces the base's pass of the same name.
+- **Waiting.** An entity that needs a new cell when no cell number is free converts nothing in that MCS.
+  `sol.stats.lifecycle.conversions_deferred` counts these, and a warning suggests a `capacity`.
+  `conversions_waited` counts candidates that wait because one round of the pass has a size limit.
 
 ## Death by shrinking
 
-A cell also dies when it loses its last site. To model a gradual death, set its target
-volume to zero:
+A cell also dies when it loses its last site. To model a gradual death, let its target volume fall to
+zero:
 
 ```@example lifecycle
 @potts_model Apoptosis begin
@@ -427,9 +364,51 @@ sol = solve(PottsProblem(apoptosis, op, (0, 100); seed = 1), SequentialCPM(); sa
 [count(>(0), v) for v in sol[:volume]]
 ```
 
-Cells 1 and 2 are doomed at MCS 20 and gone soon after. A dead cell has volume 0 and drops out of
-energies, folds and plots. Its slot keeps volume 0 until a division or a new cell (`@create`,
-`@convert_sites`) reuses it. A daughter in a reused slot starts from the parent's state. So
-count deaths when they happen, for example with a `model` variable updated in `@after_mcs`
-(see [Tutorial 3](@ref tutorial-growth)), not by counting empty cells in a saved state. `@constraint no_extinction` forbids
-the copies that would empty a cell, for models in which cells must not die.
+Cells 1 and 2 are doomed at MCS 20 and gone soon after. To forbid this kind of death, add
+`@constraint no_extinction`, which refuses the copies that would empty a cell.
+
+!!! note "A dead cell keeps its slot"
+    A dead cell has volume 0 and drops out of energies, folds and plots. Its slot stays until a division
+    or a new cell reuses it. So count deaths when they happen, with a `model` variable updated in
+    `@after_mcs` ([Tutorial 3](@ref tutorial-growth)), not from the empty slots of a saved state.
+
+## Limits
+
+**Division planes**
+
+| Case | What happens |
+|:---|:---|
+| a vector given to `along` | an error when the model is built, which names `normal` |
+| a fold, `integral`, history or reference in the plane | an error: the plane reads the cell's variables, built-ins, parameters, `mcs`, `centroid` and `rand()` |
+| a normal of exactly zero | the division is skipped and takes no slot; `stats.lifecycle.zero_normal_skips` counts it, with one warning per solve. The cell can divide later |
+| the same for a cluster | the skip counts once, at the root, and no member divides in that MCS |
+| a normal with a NaN or ±Inf component | the run stops with a `CorePotts.DivisionNormalError` |
+| a daughter without a site, such as from a one-site cell | counted in `empty_daughters` |
+
+A normal is judged in the number type of the problem. With `T = Float32`, `(1e-50, 0.0)` is zero and
+skips the division, and `(1e40, 0.0)` is infinite and stops the run.
+
+**Capacity.** The number in the warning is exact for that MCS on the CPU, in a model without a
+`RemoveTo` rule. Otherwise it is a lower bound, and the warning says so.
+
+**Reads at another cell.** A transition value such as `w[partner]` reads the state before the rules of
+the MCS. These reads are errors when the model compiles, because the other cell can change them at the
+same time:
+
+- a variable that a transition sets;
+- a cell reference, such as `partner[partner]`;
+- a tracker, such as `volume[partner]` or a contact count.
+
+Copy the value into a variable first (`@after_mcs y_seen ~ y[partner]`), and read that one.
+
+**Not allowed**
+
+| Rule | Not allowed |
+|:---|:---|
+| `@transition` | `Halve()` |
+| `@remove … sites => ref` | a `ref` read at another cell (`core[core]`) or drawn at random; two updates of one variable |
+| `@create` | the medium or a kind class as `k`; a state rule for `kind`; two rules for one variable; a model with compartment clusters |
+| `@convert_sites` | `rand()` and `randn()`; frozen kinds in `from` or `to`, which must then be `sibling(k)`; a transfer or write that reads a variable the pass changes; a pass named like a phase or another pass; a model with an `interfaces` term |
+
+A model that reads cell-scope `pieces` or `largest_piece` cannot use `sites => ref`, `@create` or
+`@convert_sites`.

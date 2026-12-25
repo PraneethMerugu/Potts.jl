@@ -4,6 +4,104 @@ This page translates the parts of a CompuCell3D (CC3D) or Morpheus model into
 PottsDynamics.jl, and grades how close each translation is. Most parts have a one-line
 counterpart. Features that are not available yet are on the [Roadmap](@ref roadmap).
 
+## The same model, side by side
+
+This is the cell-sorting model of Graner and Glazier (1992) in PottsDynamics.jl:
+
+```julia
+@potts_model CellSorting begin
+    @kinds medium dark light
+    @parameters begin
+        λ = 1.0; V₀ = 40.0; T = 10.0
+        J[kind, kind] = [0 16 16; 16 2 11; 16 11 14]
+    end
+    @lattice Lattice((72, 72); boundary = Periodic(), neighborhood = Moore(1))
+    @neighborhoods proposal = Moore(1)
+    @energy begin
+        cells(dark, light) => λ * (volume - V₀)^2
+        contacts => J[kind, neighbor_kind]
+    end
+    @sweep Metropolis(; temperature = T)
+end
+```
+
+And in CC3DML, the XML of CompuCell3D:
+
+```xml
+<CompuCell3D>
+  <Potts>
+    <Dimensions x="72" y="72" z="1"/>
+    <Boundary_x>Periodic</Boundary_x>
+    <Boundary_y>Periodic</Boundary_y>
+    <Temperature>10</Temperature>
+    <NeighborOrder>2</NeighborOrder>
+  </Potts>
+  <Plugin Name="CellType">
+    <CellType TypeName="Medium" TypeId="0"/>
+    <CellType TypeName="Dark" TypeId="1"/>
+    <CellType TypeName="Light" TypeId="2"/>
+  </Plugin>
+  <Plugin Name="Volume">
+    <TargetVolume>40</TargetVolume>
+    <LambdaVolume>1</LambdaVolume>
+  </Plugin>
+  <Plugin Name="Contact">
+    <Energy Type1="Medium" Type2="Medium">0</Energy>
+    <Energy Type1="Medium" Type2="Dark">16</Energy>
+    <Energy Type1="Medium" Type2="Light">16</Energy>
+    <Energy Type1="Dark" Type2="Dark">2</Energy>
+    <Energy Type1="Dark" Type2="Light">11</Energy>
+    <Energy Type1="Light" Type2="Light">14</Energy>
+    <NeighborOrder>2</NeighborOrder>
+  </Plugin>
+</CompuCell3D>
+```
+
+!!! details "The same model in MorpheusML"
+    ```xml
+    <Lattice class="square">
+      <Size symbol="size" value="72, 72, 0"/>
+      <BoundaryConditions>
+        <Condition type="periodic" boundary="x"/>
+        <Condition type="periodic" boundary="y"/>
+      </BoundaryConditions>
+    </Lattice>
+    <CellTypes>
+      <CellType class="medium" name="medium"/>
+      <CellType class="biological" name="dark"><VolumeConstraint target="40" strength="1"/></CellType>
+      <CellType class="biological" name="light"><VolumeConstraint target="40" strength="1"/></CellType>
+    </CellTypes>
+    <CPM>
+      <Interaction default="0.0">
+        <Contact type1="dark" type2="medium" value="16"/>
+        <Contact type1="light" type2="medium" value="16"/>
+        <Contact type1="dark" type2="dark" value="2"/>
+        <Contact type1="dark" type2="light" value="11"/>
+        <Contact type1="light" type2="light" value="14"/>
+      </Interaction>
+      <MonteCarloSampler stepper="random">
+        <MCSDuration value="1"/>
+        <Neighborhood><Order>2</Order></Neighborhood>
+        <MetropolisKinetics temperature="10"/>
+      </MonteCarloSampler>
+      <ShapeSurface scaling="none">
+        <Neighborhood><Order>2</Order></Neighborhood>
+      </ShapeSurface>
+    </CPM>
+    ```
+
+The listings leave out the initial cells and the run settings. We wrote the two XML versions from the
+programs' own cell-sorting examples and the tables below, and have not run them.
+
+What changes when you port a model:
+
+- **A plugin becomes a term.** You write the energy as a formula and edit it there. A new term needs no
+  plugin, because PottsDynamics.jl derives ``\Delta H`` from the formula.
+- **A steppable becomes a rule.** Growth, division and death are lines of the model, such as
+  `@divide cells(dark) when = volume >= 80`.
+- **A run is a Julia value.** `remake` changes a parameter, `EnsembleProblem` runs replicates, and
+  [the same model runs on a GPU](@ref tutorial-gpu).
+
 ## How to read the grades
 
 Two readers compared the source code of CC3D 4.10.0 (commit `9720568`) and Morpheus 2.4.1

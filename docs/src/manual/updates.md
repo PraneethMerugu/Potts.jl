@@ -334,4 +334,4 @@ sol = solve(PottsProblem(clocks, op, (0, 20); seed = 1), SequentialCPM(); saveat
   the size of the neighborhood. `SequentialCPM` runs the writes exactly. `CheckerboardCPM`
   widens its spacing by the neighborhood's radius, so no two work items read or write each
   other's sites (exact per copy); on a minimal multi-seed case its kinetics match
-  `SequentialCPM` within 20 % of the effect of the write (D-332 tier 2).
+  `SequentialCPM` within 20 % of the effect of the write.
