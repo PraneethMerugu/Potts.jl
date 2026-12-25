@@ -17,4 +17,7 @@ to do about it, and the issue that tracks the fix.
   neighboring cells while the other one changes it.
 - **Workaround.** Solve with `CheckerboardCPM(; region = 3)`. The energy change is then
   exact to `Float32` rounding. On the 256² tiling this takes about 10 times the GPU time.
+- **Warning.** `init` and `solve` warn once per session about such a run. An explicit
+  `region` silences the warning: pass `region = 3` for the exact energy change, or
+  `region = 1` to keep the default spacing. `verbose = false` silences it too.
 - **Issue.** [#242](https://github.com/PraneethMerugu/PottsDynamics.jl/issues/242).

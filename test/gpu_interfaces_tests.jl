@@ -30,6 +30,17 @@
         end
         @sweep Metropolis(; temperature = 6.0)
     end
+    # the same cells without the `interfaces` term: no contact store
+    @potts_model DevicePlain begin
+        @kinds medium cell
+        @parameters J[kind, kind] = [0 8; 8 4]
+        @lattice Lattice((36, 30); boundary = Periodic(), neighborhood = Moore(1))
+        @energy begin
+            cells(cell) => 2.0 * (volume - 18.0)^2
+            contacts => J[kind, neighbor_kind]
+        end
+        @sweep Metropolis(; temperature = 6.0)
+    end
     # 6 × 3 bricks in rows offset by half a brick (the tiling of
     # symbolic_interfaces_tests.jl)
     function tiling(dims)
@@ -61,6 +72,36 @@
                 ]
             ) for c in axes(P, 2)
         ]
+    end
+    @testset "init warns about the default region (#242)" begin
+        # the warnings of `f()` about the contact store (a lattice this small also warns
+        # about its few blocks)
+        function store_warnings(f)
+            logs, _ = Test.collect_test_logs(f; min_level = Base.CoreLogging.Warn)
+            return count(l -> occursin("per-pair contact store", l.message), logs)
+        end
+        start(p, alg; kw...) = store_warnings() do
+            init(p, alg; save_everystep = false, kw...)
+        end
+        @test start(dev, CheckerboardCPM(); backend) == 1
+        @test start(dev, CheckerboardCPM(; region = 1); backend) == 0
+        @test start(dev, CheckerboardCPM(; region = 3); backend) == 0
+        @test start(dev, CheckerboardCPM(); backend, verbose = false) == 0
+        @test start(cpu, CheckerboardCPM()) == 0
+        # a model without an `interfaces` term
+        plain = PottsProblem(DevicePlain(; name = :p), op, (0, 20); T = Float32)
+        @test start(plain, CheckerboardCPM(); backend) == 0
+        # one warning for an ensemble, batched (the default on ROCm) and threaded
+        short = remake(dev; tspan = (0, 1))
+        for ensemble in ((), (EnsembleThreads(),))
+            n = store_warnings() do
+                solve(
+                    EnsembleProblem(short), CheckerboardCPM(), ensemble...; backend,
+                    trajectories = 8, save_everystep = false
+                )
+            end
+            @test n == 1
+        end
     end
     @testset "the store against a rebuild from σ at each save" begin
         ens = solve(

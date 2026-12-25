@@ -2397,7 +2397,9 @@ apart read the moments of neighboring cells while those cells change, so the ene
 is relatively exact only to about 10 % of the term's own energy change (about 1 % of the
 total on a 256² tiling of 18-site cells). `CheckerboardCPM(; region = 3)` keeps the work
 items 21 sites apart (default `parts`) and makes it exact to Float32 rounding, at about 10
-times the device time on that lattice.
+times the device time on that lattice. `init` warns once per session about a device run
+at the default `region`; an explicit `region` (3, or 1 to keep the default spacing)
+silences the warning.
 
 # Arguments
 - `k1`, `k2`: kinds or kind classes; the medium (kind 0) is not allowed.
