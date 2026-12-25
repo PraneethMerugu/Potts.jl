@@ -7859,7 +7859,7 @@ Amended by D-412 (2026-12-24): records the export of `EnsembleBatched` as an exc
 
 ## D-413 No Hub automation: CPU schedules run on GitHub-hosted runners, and the nightly A/B is a workflow on `rocm-pc` (2026-12-24; retires the Hub part of D-374 and the `stats:review` workflow of D-371; amends D-382 (Hub flow), D-390 (the nightly batch) and AUTONOMY §7)
 
-- **Status.** Proposed in the PR that makes the change. Its merge by the maintainer approves it.
+- **Status.** Active (maintainer-approved 2026-12-24 in PR #361).
 - **Removed.** `.paseo/triggers/`, the Hub prompts `implementer.md` and `reviewer.md`, `ci-notify.yml` (Discord alerts), `pr-cpu-review.yml` and `issue-unblock.yml`. With the triggers goes the `stats:review` workflow `github-pr-stats` (D-371); the code stats comment stays. No label or comment starts an agent. A coordinator session dispatches the work, the targeted ROCm checks and the A/Bs.
 - **Auto-merge stays.** `pr-auto-merge.yml` still needs `ready-to-merge`, an approving review on the head and the required checks. Only `needs-human`, `manual-merge` and `blocked` stop it. The stage labels of the Hub (`needs-gate`, `needs-gpu-gate`, `needs-review`, `bench:ab`, `bench:ab-rocm`) no longer do.
 - **Hosted schedules.** `compat-1.12.yml` and `check-bounds-weekly.yml` run in shards on `ubuntu-latest`. The 1.12 lane starts from the shared lock of D-272 instead of its own Manifest on the PC.
