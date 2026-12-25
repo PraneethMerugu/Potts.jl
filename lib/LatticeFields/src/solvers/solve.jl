@@ -27,7 +27,8 @@ See also [`LatticeMultigrid`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct VCycle
     nu1::Int
@@ -214,8 +215,8 @@ end
 
 # Keyword display (no module path; only the keywords that differ from their defaults), so a
 # message that quotes a solver reads as the user wrote it, and the text runs where the
-# solvers are bound (`using PottsDynamics` or `using LatticePDE`: a cycle prints as the pair `(ν₁,
-# ν₂)`). `canonical` is the hashed text.
+# solvers are bound (`using PottsDynamics` or `using LatticePDE`: a cycle prints as the pair
+# `(ν₁, ν₂)`). `canonical` is the hashed text.
 Base.show(io::IO, v::VCycle) = print(io, "VCycle(", v.nu1, ", ", v.nu2, ")")
 function _show_kw(io::IO, name, kws)
     print(io, name, "(")

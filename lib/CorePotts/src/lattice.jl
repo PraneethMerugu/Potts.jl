@@ -166,7 +166,8 @@ See also [`Lattice`](@ref), [`Weighted`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct OnIndices{F}
     f::F
@@ -230,7 +231,8 @@ See also [`embed_covariance`](@ref), [`centroid_position`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 @inline embed(::Lattice{N, M, Square}, v) where {N, M} = v
 @inline function embed(::Lattice{2, M, Hexagonal}, v) where {M}
@@ -358,7 +360,8 @@ julia> nsites(Lattice((10, 20)))
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 nsites(l::Lattice) = prod(l.dims)
 Base.size(l::Lattice) = l.dims
@@ -865,7 +868,8 @@ See also [`relation`](@ref), [`weight`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Weighted{S <: AbstractRelationSpec, F} <: AbstractRelationSpec
     spec::S
@@ -898,7 +902,8 @@ See also [`relation`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct Stencil <: AbstractRelationSpec
     offsets::Vector{Vector{Int}}
@@ -1018,7 +1023,8 @@ See also [`Moore`](@ref), [`VonNeumann`](@ref), [`weight`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function relation(spec::AbstractRelationSpec, l::Lattice{N}) where {N}
     offs = _offsets(spec, l)

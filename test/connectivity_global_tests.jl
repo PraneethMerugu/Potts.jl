@@ -112,13 +112,17 @@ end
                 PottsDynamics.CorePotts.Periodic(),
             )
         )
-        @test_throws ArgumentError PottsDynamics.CorePotts.check_shell_lattice(lat, "Global")
+        @test_throws ArgumentError PottsDynamics.CorePotts.check_shell_lattice(
+            lat, "Global"
+        )
         @test_throws ArgumentError PottsDynamics.CorePotts.recompute_euler(
             cg_sigma((5, 5, 1)), lat,
             Val(:face), 1
         )
         @test PottsDynamics.CorePotts.check_shell_lattice(
-            PottsDynamics.CorePotts.Lattice((5, 5, 1); boundary = PottsDynamics.CorePotts.Closed()),
+            PottsDynamics.CorePotts.Lattice(
+                (5, 5, 1); boundary = PottsDynamics.CorePotts.Closed()
+            ),
             "Global"
         ) === nothing
     end

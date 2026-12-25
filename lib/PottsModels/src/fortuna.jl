@@ -3,8 +3,8 @@
 # the `@fields` line binds to the site predicate of Eq 6: a lamellipodium site with a face
 # neighbor in the substrate. The parameters keep the names and defaults of the model.
 module FortunaField
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
-        t_nounits as t
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters, t_nounits as t
     using PottsDynamics.LatticePDE: laplacian, lattice_domain
     const Dt = Differential(t)
     @parameters x y z

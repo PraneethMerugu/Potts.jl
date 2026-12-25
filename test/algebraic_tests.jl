@@ -1,8 +1,8 @@
-# Algebraic equations in `@equations` and the ODE templates (`PottsDynamics.ode_system`), beside
-# the acceptance file lib/PottsModels/test/acceptance/ode_mtkcompile_tests.jl: reads across
-# scopes, components beside algebraic variables, `@observed` over them, and the rejections
-# the acceptance file leaves to the implementer (indexed and lagged reads, `rand()`,
-# division rules, couplings).
+# Algebraic equations in `@equations` and the ODE templates (`PottsDynamics.ode_system`),
+# beside the acceptance file lib/PottsModels/test/acceptance/ode_mtkcompile_tests.jl: reads
+# across scopes, components beside algebraic variables, `@observed` over them, and the
+# rejections the acceptance file leaves to the implementer (indexed and lagged reads,
+# `rand()`, division rules, couplings).
 
 @testsetup module AlgebraicSetup
 using PottsDynamics, Test
@@ -74,7 +74,9 @@ using PottsDynamics.ModelingToolkitBase: System as AlgSystem
 let t = PottsDynamics.t
     ALG_M.@variables drug(t) = 0.0
     ALG_M.@parameters dose = 0.0 clearance = 0.2
-    global ALG_PK = AlgSystem([PottsDynamics.D(drug) ~ dose - clearance * drug], t; name = :pk)
+    global ALG_PK = AlgSystem(
+        [PottsDynamics.D(drug) ~ dose - clearance * drug], t; name = :pk
+    )
 end
 
 @potts_model AlgComponent begin

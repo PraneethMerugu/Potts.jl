@@ -145,8 +145,8 @@ module ScratchLayouts
     # every qualified access above, as ExplicitImports'
     # `check_all_qualified_accesses_are_public` sees them
     const QUALIFIED = (
-        (PottsDynamics, :paint!), (PottsDynamics, :LayoutState), (PottsDynamics, :core_lattice),
-        (PottsDynamics, :new_cell!),
+        (PottsDynamics, :paint!), (PottsDynamics, :LayoutState),
+        (PottsDynamics, :core_lattice), (PottsDynamics, :new_cell!),
         (PottsDynamics, :assign!), (PottsDynamics, :record!), (CorePotts, :shift),
     )
 end

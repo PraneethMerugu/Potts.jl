@@ -926,11 +926,15 @@ PottsDynamics.ModelingToolkitBase.@variables k2X(_tc)::Bool = false k2Y(_tc)::Bo
 # D-107: textually equal folds over different bound variables in one statement keep
 # a canonical slot numbering (their key carries the variables' names), and integrals of
 # such folds stay distinct and are not hoisted apart from their trackers. A salted
-# `Base.hash` of the PottsDynamics operators stands for another package build (inert at salt 0).
+# `Base.hash` of the PottsDynamics operators stands for another package build (inert at salt
+# 0).
 
 const HASH_SALT = Ref{UInt}(0)
 
-for f in (PottsDynamics.population, PottsDynamics.gather, PottsDynamics.value_at, PottsDynamics.cell_integral)
+for f in (
+        PottsDynamics.population, PottsDynamics.gather, PottsDynamics.value_at,
+        PottsDynamics.cell_integral,
+    )
     @eval function Base.hash(g::typeof($f), h::UInt)
         HASH_SALT[] == 0 && return invoke(hash, Tuple{Function, UInt}, g, h)
         return hash(HASH_SALT[], hash(:hash_salt, h))
@@ -1086,7 +1090,9 @@ const NS_DECAY = Ref{Any}(nothing)
 let t = PottsDynamics.t
     PottsDynamics.ModelingToolkitBase.@variables y(t) = 1.0
     PottsDynamics.ModelingToolkitBase.@parameters k = 0.1
-    NS_DECAY[] = PottsDynamics.ModelingToolkitBase.System([PottsDynamics.D(y) ~ -k * y], t; name = :decay)
+    NS_DECAY[] = PottsDynamics.ModelingToolkitBase.System(
+        [PottsDynamics.D(y) ~ -k * y], t; name = :decay
+    )
 end
 
 struct NsKey end

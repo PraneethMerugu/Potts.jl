@@ -470,7 +470,8 @@ end
         @test all(iszero, us)
         # control: on the full box the same face drives the edge site
         @test fd_oldpath(
-            zeros(9, 9), PottsDynamics.CorePotts.Lattice((9, 9); boundary = Closed()), 0.1, 1;
+            zeros(9, 9), PottsDynamics.CorePotts.Lattice((9, 9); boundary = Closed()), 0.1,
+            1;
             bc = ((0.0, 100.0), (nothing, nothing))
         )[9, 5] ≈ 0.1 * 200.0
     end
@@ -614,11 +615,14 @@ end
 ] begin
     @testset "F1 V13: PottsDynamics.fields returns the model's PDESystem" begin
         # base: `PottsDynamics.fields(model) === nothing` on a model with fields
-        @test PottsDynamics.fields(FdClosed(; name = :f)) isa PottsDynamics.ModelingToolkitBase.PDESystem
+        @test PottsDynamics.fields(FdClosed(; name = :f)) isa
+            PottsDynamics.ModelingToolkitBase.PDESystem
         @test PottsDynamics.fields(mtkcompile(FdClosed(; name = :f))) isa
             PottsDynamics.ModelingToolkitBase.PDESystem
         @test isequal(
-            PottsDynamics.ModelingToolkitBase.equations(PottsDynamics.fields(FdClosed(; name = :f))),
+            PottsDynamics.ModelingToolkitBase.equations(
+                PottsDynamics.fields(FdClosed(; name = :f))
+            ),
             PottsDynamics.ModelingToolkitBase.equations(
                 PottsDynamics.fields(
                     mtkcompile(
@@ -681,7 +685,9 @@ end
         # a field named like a generated input is refused in the model's words (before,
         # through the removed field syntax: "the input field `domain__in` has the name
         # `domain`")
-        err = something(fd_err(() -> PottsDynamics.fields(FdDomainWord(; name = :f))), "(no error)")
+        err = something(
+            fd_err(() -> PottsDynamics.fields(FdDomainWord(; name = :f))), "(no error)"
+        )
         @test occursin("`domain`", err)
         # … and reads back on the owned path ("`:δ` names nothing of this problem")
         po = LP.discretize(
@@ -790,7 +796,9 @@ end
             FdFakeDevice()
         )
         # controls: the host backend, and a Float32 problem (base: no notice anywhere)
-        @test_logs CorePotts._device_float_notice(prob, PottsDynamics.KernelAbstractions.CPU()) ==
+        @test_logs CorePotts._device_float_notice(
+            prob, PottsDynamics.KernelAbstractions.CPU()
+        ) ==
             false
         p32 = PottsProblem(
             FdClosed(; name = :f), fd_empty((12, 10)), (0, 1);
@@ -802,7 +810,8 @@ end
 
 # `PottsDynamics.fields(model)` → `discretize(…; p = [:k => 2.0])` runs with no
 # `remake` (base: a `MethodError`, the keyword did not exist)
-@testitem "PottsDynamics.fields then discretize with keywords" setup = [FieldsSetup] tags = [
+@testitem "PottsDynamics.fields then discretize with keywords" setup =
+    [FieldsSetup] tags = [
     :potts, :fields,
 ] begin
     @testset "PottsDynamics.fields then discretize with keywords" begin
@@ -831,8 +840,8 @@ end
         LP, SII = PottsDynamics.LatticePDE, PottsDynamics.SymbolicIndexingInterface
         err(f) = something(fd_err(f), "")
         c0 = rand(StableRNG(15), 8, 6)
-        # A computed face value through `PottsDynamics.fields`: B's owned run equals A's field (σ
-        # frozen, no cell), bitwise, and both follow `g1`
+        # A computed face value through `PottsDynamics.fields`: B's owned run equals A's
+        # field (σ frozen, no cell), bitwise, and both follow `g1`
         prob = PottsProblem(
             FdComputedFace(; name = :f), [fd_empty((8, 8)); :c => rand(StableRNG(4), 8, 8)],
             (
@@ -847,7 +856,9 @@ end
             u0 = [:c => prob.u0.site.c], tspan = (0, 2)
         )
         @test LP.solve(bp, LP.ExplicitEuler(; substeps = 2); dt = 1.0)[:c, end] == a
-        a3 = solve(PottsDynamics.remake(prob; p = [:g1 => 3.0]), SequentialCPM()).u[end].site.c
+        a3 = solve(
+            PottsDynamics.remake(prob; p = [:g1 => 3.0]), SequentialCPM()
+        ).u[end].site.c
         @test LP.solve(
                 LP.remake(bp; p = [:g1 => 3.0]), LP.ExplicitEuler(;
                     substeps = 2
@@ -867,7 +878,8 @@ end
                 ([:α => 0.2], (0.4, 0.45)), ([:α => 0.0], (0.0, 0.05)),
                 ([:Dc => 0.3], (0.2, 0.25)),
             )
-            @test reads(PottsDynamics.remake(pa; p = write)) == reads(LP.remake(po; p = write)) ==
+            @test reads(PottsDynamics.remake(pa; p = write)) ==
+                reads(LP.remake(po; p = write)) ==
                 reads(LP.remake(pd; p = write)) == want
         end
         for write in ([:β => 1.0], [:γ => 1.0], [:α => 0.2, :γ => 1.0])

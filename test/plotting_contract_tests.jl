@@ -117,7 +117,8 @@ end
             :pottsplot, :pottsplot!, :pottsboundaries, :pottsboundaries!, :contactmap,
             :contactmap!,
         )
-        @test Base.isexported(PottsDynamics, n) && getglobal(PottsDynamics, n) === getglobal(CorePotts, n)
+        @test Base.isexported(PottsDynamics, n) &&
+            getglobal(PottsDynamics, n) === getglobal(CorePotts, n)
     end
     for n in (:fieldplot, :fieldplot!)
         @test Base.isexported(PottsDynamics, n) &&

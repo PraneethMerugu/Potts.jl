@@ -164,7 +164,8 @@ function corepotts_interface(x)
     return any(n -> getfield(CorePotts, n) === x, CorePotts.MODEL_COMPILER_INTERFACE)
 end
 
-# the CorePotts names that `using PottsDynamics` brings in (PottsDynamics re-exports the CorePotts exports)
+# the CorePotts names that `using PottsDynamics` brings in (PottsDynamics re-exports the
+# CorePotts exports)
 function corepotts_exported(x)
     return any(names(CorePotts)) do n
         Base.isexported(CorePotts, n) && isdefined(CorePotts, n) &&
@@ -361,7 +362,8 @@ append!(
 makedocs(;
     sitename = "PottsDynamics.jl",
     modules = [
-        PottsDynamics, CorePotts, LatticePDE, LatticeFields, PottsModels, PottsModels.Analysis,
+        PottsDynamics, CorePotts, LatticePDE, LatticeFields, PottsModels,
+        PottsModels.Analysis,
     ],
     remotes = nothing,
     format = Documenter.HTML(;

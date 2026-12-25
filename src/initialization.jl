@@ -10,13 +10,13 @@
 # Semantics are MTK's, made strict (`fully_determined`): a written value (`= 0.0` included)
 # or an operating-point value fixes a variable, a variable declared without one is solved
 # for when its scope's conditions name it. An operating-point value of an algebraic variable
-# (`y ~ expr` in `@equations`) is the condition `expr ~ value`. PottsDynamics checks the counts
-# itself (a matching of conditions to free variables), so the messages name the variables.
-# Every result is checked against the conditions themselves (`_InitCheck`: a residual small
-# against the size of the terms, and a Jacobian that is not singular), so a condition
-# without a solution, or without a unique one, is an error rather than a least-squares
-# answer or the guess. Cross-entity reads (another cell, gathers, folds, site, field and
-# link variables) are not supported yet.
+# (`y ~ expr` in `@equations`) is the condition `expr ~ value`. PottsDynamics checks the
+# counts itself (a matching of conditions to free variables), so the messages name the
+# variables. Every result is checked against the conditions themselves (`_InitCheck`: a
+# residual small against the size of the terms, and a Jacobian that is not singular), so a
+# condition without a solution, or without a unique one, is an error rather than a
+# least-squares answer or the guess. Cross-entity reads (another cell, gathers, folds, site,
+# field and link variables) are not supported yet.
 
 """
     PottsDynamics.initialization_system(csys::CompiledPottsSystem, scope::Symbol)
@@ -43,12 +43,12 @@ An equation that reads no cell quantity is in the model system. A system without
 an ordinary MTK system, which `ModelingToolkitBase.InitializationProblem` accepts.
 
 When a problem is built (and on `remake(prob; u0 = map)`, not on `remake(prob; p = …)`),
-PottsDynamics solves the model system once and then the cell system for every cell. The inputs are
-that cell's built-ins, its fixed values and the model's values. PottsDynamics checks each result
-against the equations: an equation set with no solution, or with no unique one (a singular
-Jacobian), throws an `ArgumentError` that names the cell and the variables. An
-operating-point value for an algebraic variable is a condition of that problem alone and
-builds no system here.
+PottsDynamics solves the model system once and then the cell system for every cell. The
+inputs are that cell's built-ins, its fixed values and the model's values. PottsDynamics
+checks each result against the equations: an equation set with no solution, or with no
+unique one (a singular Jacobian), throws an `ArgumentError` that names the cell and the
+variables. An operating-point value for an algebraic variable is a condition of that problem
+alone and builds no system here.
 
 # Arguments
 - `csys::CompiledPottsSystem`: the compiled model. A `PottsSystem` that has not been

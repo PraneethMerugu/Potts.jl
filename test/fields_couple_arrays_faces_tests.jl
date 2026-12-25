@@ -1,6 +1,6 @@
-# Array fields and face conditions of a coupled PDESystem (gaps found when the PottsDynamics tests
-# moved to `@fields`). Each model here was once checked bitwise against the removed field
-# syntax; now the oracles are an independent spelling (an array field against the same
+# Array fields and face conditions of a coupled PDESystem (gaps found when the PottsDynamics
+# tests moved to `@fields`). Each model here was once checked bitwise against the removed
+# field syntax; now the oracles are an independent spelling (an array field against the same
 # fields as scalars) and LatticePDE's own run of the same PDESystem (σ frozen: no cells).
 # Uses `cp_msg` and `CpHost` of couple_testsetup.jl. Negative controls: each source change
 # reverted alone makes its testset fail.
@@ -177,6 +177,8 @@ end
         ) !=
             f1
         # a neighbourhood without a closure keeps its printed form (and so its fingerprint)
-        @test !occursin("resolved(", PottsDynamics._fingerprint_seed(CpHost(; name = :m), Float64))
+        @test !occursin(
+            "resolved(", PottsDynamics._fingerprint_seed(CpHost(; name = :m), Float64)
+        )
     end
 end

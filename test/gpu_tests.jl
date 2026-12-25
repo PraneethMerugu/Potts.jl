@@ -109,7 +109,8 @@
             ), CheckerboardCPM(; proposal = Moore(1)); backend
         )
         cq = Array(sq.u[end].site.c)
-        @test sq.retcode == PottsDynamics.SciMLBase.ReturnCode.Success && all(isfinite, cq) &&
+        @test sq.retcode == PottsDynamics.SciMLBase.ReturnCode.Success &&
+            all(isfinite, cq) &&
             minimum(cq) >= -1.0e-4 * maximum(cq) && maximum(cq) > 0
         σs = zeros(Int32, 60, 30)
         σs[5:10, 12:17] .= 1
@@ -975,11 +976,12 @@ end
     @test !weak.pass                      # negative control: a 4× weaker term
 end
 
-# D-409: PottsDynamicsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so their
-# caches hold the code that `using PottsDynamics, PottsModels, AMDGPU` invalidates. With AMDGPU
-# first in the extensions, the first model of such a session recompiled the symbolic
-# pipeline (construct, `mtkcompile`, `PottsProblem`). This item measures it in a fresh
-# process: 10.79 s on `main` `aeda02609`, before this order, and 0.07 s after (PR #334).
+# D-409: PottsDynamicsAMDGPUExt and PottsModelsAMDGPUExt load their parent before AMDGPU, so
+# their caches hold the code that `using PottsDynamics, PottsModels, AMDGPU` invalidates.
+# With AMDGPU first in the extensions, the first model of such a session recompiled the
+# symbolic pipeline (construct, `mtkcompile`, `PottsProblem`). This item measures it in a
+# fresh process: 10.79 s on `main` `aeda02609`, before this order, and 0.07 s after (PR
+# #334).
 @testitem "device: the first model after AMDGPU recompiles little (ROCm, D-409)" setup = [
     GpuSetup,
 ] tags = [:potts, :gpu, :device, :subprocess] begin

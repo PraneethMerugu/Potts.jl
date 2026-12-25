@@ -2,8 +2,8 @@
 #
 # The allocations it sees are those of `measured_allocs` (test/shared/call_allocs.jl): every
 # allocation made by the measured call or by our code on any thread. It drops only the
-# allocations with no PottsDynamics frame, which other tasks make while a KernelAbstractions 0.10
-# CPU launch waits (D-403).
+# allocations with no PottsDynamics frame, which other tasks make while a KernelAbstractions
+# 0.10 CPU launch waits (D-403).
 #
 # Of these, `scheduler_alloc` excuses the ones the KernelAbstractions CPU launch makes in
 # its own frames, written for KernelAbstractions 0.9: the task scheduler of a threaded

@@ -28,4 +28,4 @@ Execution, queue management, and Kaimon REPL usage on `rocm-pc`.
 - **Acceptance-first (`D-048`, `D-275`):** Coordinator commits acceptance tests first (`freeze: <item>`); implementers never edit dispatched acceptance paths.
 - **Disjoint write sets (§7.4):** Two parallel implementers never share a file.
 - **Science escalations (§7.5):** Never relax tolerances on scientific failures—escalate with `needs-human`.
-- **Standing guardrails:** Denylist scan, `ExplicitImports`, bare-module `using Potts` build, `Potts.DSL` docs check, sibling test, and `docs/make.jl` build.
+- **Standing guardrails:** Denylist scan, `ExplicitImports`, bare-module `using PottsDynamics` build, `PottsDynamics.DSL` docs check, sibling test, and `docs/make.jl` build.

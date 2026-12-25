@@ -117,8 +117,8 @@ state_copy(integ::CorePotts.PottsIntegrator) = copy(current_state(integ).ownersh
 state_copy(integ) = copy(Array(integ.u))
 
 """
-Write into the live state `integ.u`: a cell's kind (PottsDynamics: it changes its contact energies)
-or the field's values.
+Write into the live state `integ.u`: a cell's kind (PottsDynamics: it changes its contact
+energies) or the field's values.
 """
 function live_write!(integ::CorePotts.PottsIntegrator)
     integ.u.cell.kind[1] = integ.u.cell.kind[2]

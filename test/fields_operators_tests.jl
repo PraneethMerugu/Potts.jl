@@ -464,7 +464,9 @@ end
         σ[2:3, 2:3] .= 1
         op = [ownership => σ, kind => [:A]]
         sys = FxLoop(; name = :x)
-        cv = only(filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys)))
+        cv = only(
+            filter(x -> string(x) in ("c", "c(t)"), PottsDynamics.declared_variables(sys))
+        )
         s = solve(
             PottsProblem(sys, op, (0, 3); field_solver = ExplicitEuler(substeps = 2)),
             SequentialCPM()

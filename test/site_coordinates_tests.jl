@@ -36,7 +36,8 @@ end
             )
             solve(prob, SequentialCPM(); saveat = 1).u[end].site.h
         catch e
-            e isa PottsDynamics.PottsCompileError && occursin("`x`", sprint(showerror, e)) ||
+            e isa PottsDynamics.PottsCompileError &&
+                occursin("`x`", sprint(showerror, e)) ||
                 rethrow()
             nothing
         end

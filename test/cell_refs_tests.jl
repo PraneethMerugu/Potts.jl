@@ -608,7 +608,9 @@ end
         end
         @test a.ownership == b.ownership
         # `remake` switches it, and a state of the untracked problem fits the tracked one
-        @test haskey(remake(plain; track = (:references,)).u0.model, PottsDynamics.REF_COUNTS)
+        @test haskey(
+            remake(plain; track = (:references,)).u0.model, PottsDynamics.REF_COUNTS
+        )
         @test !haskey(remake(tracked; track = ()).u0.model, PottsDynamics.REF_COUNTS)
         @test haskey(remake(tracked; u0 = plain.u0).u0.model, PottsDynamics.REF_COUNTS)
     end

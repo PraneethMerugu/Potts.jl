@@ -96,7 +96,8 @@ end
         @test LF.Solvers.VCycle(2, 2) isa LF.Solvers.VCycle &&
             LP.LatticeMultigrid === LF.Problems.LatticeMultigrid
         @test LP.field_jacobian_sparsity === LF.Problems.field_jacobian_sparsity
-        @test Base.ispublic(PottsDynamics, :PottsEntity) && !Base.isexported(PottsDynamics, :PottsEntity)
+        @test Base.ispublic(PottsDynamics, :PottsEntity) &&
+            !Base.isexported(PottsDynamics, :PottsEntity)
         @test Base.ispublic(PottsDynamics, :get_potts_entity) &&
             !Base.isexported(PottsDynamics, :get_potts_entity)
     end
@@ -124,7 +125,10 @@ end
 ] begin
     using .NamesSetup: PottsDynamics, CorePotts, PottsModels, non_ascii_names
     @testset "packages: exported and public names are ASCII" begin
-        for mod in (CorePotts, PottsDynamics, PottsDynamics.Layouts, PottsModels, PottsModels.Analysis)
+        for mod in (
+                CorePotts, PottsDynamics, PottsDynamics.Layouts, PottsModels,
+                PottsModels.Analysis,
+            )
             @test isempty(non_ascii_names(mod)) ||
                 (println(mod, ": ", non_ascii_names(mod)); false)
         end
@@ -166,15 +170,18 @@ end
         @test Base.ispublic(CorePotts, :TrackEnergyChange)
         @test :accepted_energy_change in fieldnames(CorePotts.PottsStats) &&
             :accepted_ΔH ∉ fieldnames(CorePotts.PottsStats)
-        # names that clash with a package loaded beside PottsDynamics are public, not exported
+        # names that clash with a package loaded beside PottsDynamics are public, not
+        # exported
         for n in (
                 :declared_parameters, :declared_variables, :RK4, :wrap_system, :anneal,
                 :Layouts,
             )
             @test Base.ispublic(PottsDynamics, n) && !Base.isexported(PottsDynamics, n)
         end
-        @test !isdefined(PottsDynamics, :parameters) || !Base.isexported(PottsDynamics, :parameters)
-        @test !isdefined(PottsDynamics, :variables) || !Base.isexported(PottsDynamics, :variables)
+        @test !isdefined(PottsDynamics, :parameters) ||
+            !Base.isexported(PottsDynamics, :parameters)
+        @test !isdefined(PottsDynamics, :variables) ||
+            !Base.isexported(PottsDynamics, :variables)
         for n in (
                 :mean_squared_displacement, :furth_mean_squared_displacement,
                 :trapezoid_integral,
@@ -229,7 +236,9 @@ end
         end
         # the recipes add no other names to the packages: `Makie.Plot{pottsplot}` is the
         # public spelling of the plot type
-        for mod in (PottsDynamics, CorePotts, LF, LP), n in (:PottsPlot, :FieldPlot, :ContactMap)
+        for mod in (
+                    PottsDynamics, CorePotts, LF, LP,
+                ), n in (:PottsPlot, :FieldPlot, :ContactMap)
             @test !Base.isexported(mod, n)
         end
         # the names of MakiePotts that Makie's own functions replace are gone
@@ -257,10 +266,12 @@ end
             :Splits, :Interior, :Fill, :Objects, :Group,
         )
         for n in words
-            @test Base.isexported(PottsDynamics.Layouts, n) && !Base.isexported(PottsDynamics, n)
+            @test Base.isexported(PottsDynamics.Layouts, n) &&
+                !Base.isexported(PottsDynamics, n)
             # the layout words are PottsDynamics's own (public there too); the shapes are
             # GeometryBasics'
-            isdefined(PottsDynamics, n) && @test getglobal(PottsDynamics.Layouts, n) === getglobal(PottsDynamics, n)
+            isdefined(PottsDynamics, n) &&
+                @test getglobal(PottsDynamics.Layouts, n) === getglobal(PottsDynamics, n)
         end
         for n in (:HyperSphere, :Circle, :Sphere, :Point)
             @test parentmodule(getglobal(PottsDynamics.Layouts, n)) !== PottsDynamics
@@ -346,7 +357,9 @@ end
         @named primed = NamesPrimed()
         @test string.(last.(PottsDynamics.hamiltonian(ascii))) ==
             string.(last.(PottsDynamics.hamiltonian(primed)))
-        @test occursin("neighbor_kind", string(last(only(PottsDynamics.hamiltonian(ascii)))))
+        @test occursin(
+            "neighbor_kind", string(last(only(PottsDynamics.hamiltonian(ascii))))
+        )
         # a model needs a name, as an MTK system does
         @test_throws UndefKeywordError NamesAscii()
     end
@@ -357,8 +370,8 @@ end
 ] tags = [
     :potts, :names,
 ] begin
-    using .NamesSetup: PottsDynamics, CorePotts, PottsModels, CLASH_PACKAGES, manifest_package,
-        export_clashes
+    using .NamesSetup: PottsDynamics, CorePotts, PottsModels, CLASH_PACKAGES,
+        manifest_package, export_clashes
     @testset "packages: no export clashes with the packages a user loads beside them" begin
         others = [manifest_package(p) for p in CLASH_PACKAGES]
         for mod in (CorePotts, PottsDynamics, PottsModels)
@@ -371,9 +384,9 @@ end
             :Fill => :FillArrays, :Point => :DomainSets, :Sphere => :DomainSets,
         )
         # and `t`, MTK's unitless `t_nounits` (ModelingToolkitBase's own `t` carries units
-        # and is public, not exported) `using PottsDynamics.Fields` brings `Δ` (Graphs exports a
-        # maximum-degree function of that name) and `t`, MTK's unitless `t_nounits`
-        # (ModelingToolkitBase's own `t` carries units)
+        # and is public, not exported) `using PottsDynamics.Fields` brings `Δ` (Graphs
+        # exports a maximum-degree function of that name) and `t`, MTK's unitless
+        # `t_nounits` (ModelingToolkitBase's own `t` carries units)
         fields_allow = (:t => :ModelingToolkitBase, :Δ => :Graphs)
         @test export_clashes(PottsDynamics.Fields, others; allow = fields_allow) ==
             Pair{Symbol, Symbol}[]
@@ -388,8 +401,8 @@ end
     using .NamesSetup: PottsDynamics, CorePotts, LP
     @testset "packages: the v0.5 export split of CorePotts and LatticePDE" begin
         # D-397 (D-393 phase 2): the internal hooks of CorePotts (audit row N28) and the
-        # Tier 3 names N19-N21 leave `export` and stay public, so `using PottsDynamics` no longer
-        # brings them into scope and they stay reachable qualified
+        # Tier 3 names N19-N21 leave `export` and stay public, so `using PottsDynamics` no
+        # longer brings them into scope and they stay reachable qualified
         internal = (
             :embed_covariance, :centroid_position, :AllMobile, :MaskMobility, :is_mobile,
             :in_domain, :host_lattice, :commit_volume!, :contact_delta, :volume_delta,

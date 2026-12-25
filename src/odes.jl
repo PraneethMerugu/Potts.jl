@@ -3,13 +3,13 @@
 # its unknowns, the declared parameters its parameters, and everything else the equations
 # read (built-ins, other scopes' variables, gathers, population folds, cross-cell reads) an
 # input parameter standing for that expression. `mtkcompile` simplifies the template,
-# eliminating explicit algebraic equations `y ~ expr` as observed. PottsDynamics then restores the
-# inputs and lowers the simplified rates into its own batched `CellPhase`/`ModelPhase`, as
-# before; an algebraic variable is not stored, and everywhere the model reads it, it reads
-# its definition (MTK's observed semantics).
+# eliminating explicit algebraic equations `y ~ expr` as observed. PottsDynamics then
+# restores the inputs and lowers the simplified rates into its own batched
+# `CellPhase`/`ModelPhase`, as before; an algebraic variable is not stored, and everywhere
+# the model reads it, it reads its definition (MTK's observed semantics).
 #
-# ModelingToolkitBase moves `y ~ x` to `observed` and solves no implicit equation. PottsDynamics
-# accepts only explicit, acyclic definitions and checks that itself.
+# ModelingToolkitBase moves `y ~ x` to `observed` and solves no implicit equation.
+# PottsDynamics accepts only explicit, acyclic definitions and checks that itself.
 
 """
     PottsDynamics.ode_system(csys::CompiledPottsSystem, scope::Symbol)
@@ -25,10 +25,10 @@ Return the ModelingToolkit system of the cell or model ODEs of a compiled model:
   that quantity. Examples are built-ins such as `volume`, other scopes' variables,
   neighbor gathers, folds over cells, and reads of other cells `y[j]`.
 
-A cell system is the template of one cell: PottsDynamics advances it for every cell in one batched
-kernel. A system without inputs is an ordinary MTK system, which `ODEProblem` accepts. The
-equations of `@components` systems are not listed here: each component is compiled as its
-own system.
+A cell system is the template of one cell: PottsDynamics advances it for every cell in one
+batched kernel. A system without inputs is an ordinary MTK system, which `ODEProblem`
+accepts. The equations of `@components` systems are not listed here: each component is
+compiled as its own system.
 
 # Arguments
 - `csys::CompiledPottsSystem`: the compiled model. A `PottsSystem` that has not been
@@ -49,14 +49,14 @@ See also [`PottsDynamics.initialization_system`](@ref), [`PottsDynamics.inner`](
 function ode_system(c::CompiledPottsSystem, scope::Symbol)
     if !(scope in (:cell, :model))
         note = if scope === :field
-            " (field equations are stepped by PottsDynamics on the lattice and are not an ODE " *
-                "system; their PDESystem is `PottsDynamics.fields(csys)`: " *
+            " (field equations are stepped by PottsDynamics on the lattice and are not " *
+                "an ODE system; their PDESystem is `PottsDynamics.fields(csys)`: " *
                 "`discretize(PottsDynamics.fields(csys), disc; inputs = \
-                    collect(PottsDynamics.field_inputs(integ)))` solves it with a SciML solver at \
-                    the CPM state of `integ`)"
+                    collect(PottsDynamics.field_inputs(integ)))` solves it with a SciML \
+                    solver at the CPM state of `integ`)"
         else
-            " (field equations are stepped by PottsDynamics on the lattice and are not an ODE \
-                system)"
+            " (field equations are stepped by PottsDynamics on the lattice and are not an \
+                ODE system)"
         end
         throw(
             ArgumentError(
@@ -89,10 +89,10 @@ function _is_coupling(l)
 end
 
 # Operations MTK sees inside a template: plain functions (arithmetic, `exp`, comparisons,
-# `ifelse`, registered user functions). PottsDynamics' own operations (`gather`, `population`,
-# `cell_integral`, …), LatticePDE's reads `value_at` (a kind-table entry or a value at a
-# cell), operators (`D`, `Pre`, `Shift`: SymbolicUtils operators, not functions) and
-# `getindex` stand for a quantity MTK cannot express: the whole call is an input (an
+# `ifelse`, registered user functions). PottsDynamics' own operations (`gather`,
+# `population`, `cell_integral`, …), LatticePDE's reads `value_at` (a kind-table entry or a
+# value at a cell), operators (`D`, `Pre`, `Shift`: SymbolicUtils operators, not functions)
+# and `getindex` stand for a quantity MTK cannot express: the whole call is an input (an
 # input never indexes an array parameter inside a template).
 function _template_op(op)
     return op isa Function && op !== getindex && op !== value_at &&
@@ -434,8 +434,8 @@ function _check_algebraic(sys::PottsSystem, deqs, aeqs)
                         loop); PottsDynamics accepts explicit, acyclic definitions only"
                 else
                     "the algebraic equations of $(join(("`$v`" for v in loop), ", ")) " *
-                        "read each other in a cycle (an algebraic loop); PottsDynamics accepts \
-                            explicit, acyclic definitions only"
+                        "read each other in a cycle (an algebraic loop); PottsDynamics \
+                            accepts explicit, acyclic definitions only"
                 end
                 throw(PottsCompileError(msg))
             end
@@ -583,8 +583,8 @@ function _ode_template(sys::PottsSystem, scope::Symbol, d, a, rates, defs)
         )
             for eq in Iterators.flatten((d, a))
     ]
-    # component checks only: PottsDynamics checks units itself (`_check_units`), and the inputs
-    # carry none
+    # component checks only: PottsDynamics checks units itself (`_check_units`), and the
+    # inputs carry none
     template = ModelingToolkitBase.System(
         eqs, t, targets, params; name = Symbol(nameof(sys), :₊, scope),
         checks = ModelingToolkitBase.CheckComponents
@@ -611,8 +611,8 @@ function _ode_template(sys::PottsSystem, scope::Symbol, d, a, rates, defs)
         (x !== nothing && SymbolicIndexingInterface.getname(x) in differential) || throw(
             PottsCompileError(
                 "the $scope equations of `$(nameof(sys))`: mtkcompile left `$eq`, which " *
-                    "is not the ODE of a differential variable; PottsDynamics accepts explicit, \
-                        acyclic algebraic definitions only"
+                    "is not the ODE of a differential variable; PottsDynamics accepts \
+                        explicit, acyclic algebraic definitions only"
             )
         )
         rates[SymbolicIndexingInterface.getname(x)] = restore(eq.rhs)

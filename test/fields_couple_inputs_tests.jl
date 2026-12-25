@@ -55,7 +55,9 @@ end
             findfirst("lattice_input_name", e)
         @test i !== nothing && j !== nothing && first(i) < first(j) || (println(e); false)
         @test occursin(
-            "`inputs = [secreting => PottsDynamics.is_kind(model, :cell)]` in `PottsDynamics.couple`", e
+            "`inputs = [secreting => PottsDynamics.is_kind(model, :cell)]` in \
+            `PottsDynamics.couple`",
+            e
         ) ||
             (println(e); false)
     end
@@ -122,7 +124,8 @@ end
             @test occursin("bound to the constant `false`", e) &&
                 occursin("`PottsDynamics.kind == :cell`", e) &&
                 occursin("`PottsDynamics.kind ∈ Set(…)`", e) &&
-                occursin("write `PottsDynamics.is_kind(model, :cell)`", e) || (println(e); false)
+                occursin("write `PottsDynamics.is_kind(model, :cell)`", e) ||
+                (println(e); false)
         end
         # m5: the key is a declared input that no equation reads (its `∈ Set(…)` term was
         # deleted)
@@ -233,12 +236,17 @@ end
             occursin("PottsDynamics.is_kind(model, :cell)", e) || (println(e); false)
         e = cp_msg(() -> PottsDynamics.couple(InputHost(; name = :m), Input.kindlong()))
         @test occursin(
-            "PottsDynamics.couple: the PDESystem `sec` reads `kind`, a quantity of the CPM", e
+            "PottsDynamics.couple: the PDESystem `sec` reads `kind`, a quantity of the CPM",
+            e
         ) ||
             (println(e); false)
-        # PottsDynamics' `time` and `mcs` (not `Base.time`): the route is the system's own time `t`
+        # PottsDynamics' `time` and `mcs` (not `Base.time`): the route is the system's own
+        # time `t`
         for (q, n, route) in (
-                (PottsDynamics.B.time, "time", "write its independent variable `t` (`PottsDynamics.t`)"),
+                (
+                    PottsDynamics.B.time, "time",
+                    "write its independent variable `t` (`PottsDynamics.t`)",
+                ),
                 (
                     PottsDynamics.B.mcs, "mcs",
                     "write `step_index(t)` of its independent variable `t`",
@@ -249,7 +257,9 @@ end
             @test occursin("pdesystem: the equations read `$n`, the model's", e) &&
                 occursin(route, e) &&
                 !occursin("cell quantities", e) || (println(e); false)
-            e = input_new(input_model(:(@fields c = Input.clocklong(PottsDynamics.B.$(Symbol(n))))))
+            e = input_new(
+                input_model(:(@fields c = Input.clocklong(PottsDynamics.B.$(Symbol(n)))))
+            )
             @test occursin("@fields: the PDESystem `clk` reads `$n`, the model's", e) &&
                 occursin(route, e) &&
                 !occursin("cell quantities", e) || (println(e); false)

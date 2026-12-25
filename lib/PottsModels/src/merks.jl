@@ -3,8 +3,8 @@
 # binds to kind tests: `cell` (an endothelial site), `ecm` (a medium site) and `frame` (a
 # border site). The parameters keep the names and defaults of the models.
 module MerksField
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters,
-        t_nounits as t
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters, t_nounits as t
     using PottsDynamics.LatticePDE: laplacian, masked, step_index, lattice_domain
     const Dt = Differential(t)
     @parameters x y

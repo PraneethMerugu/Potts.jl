@@ -221,9 +221,12 @@ end
 @testitem "layouts: layer_rng" setup = [LayoutsSetup] tags = [:potts, :layouts] begin
     using PottsDynamics.Layouts
     @testset "layouts: layer_rng" begin
-        @test rand(PottsDynamics.layer_rng(5), 3) == rand(PottsDynamics.layer_rng(UInt8(5)), 3)
-        @test rand(PottsDynamics.layer_rng(5, :a), 3) != rand(PottsDynamics.layer_rng(5, :b), 3)
-        @test rand(PottsDynamics.layer_rng(5, :a), 3) != rand(PottsDynamics.layer_rng(6, :a), 3)
+        @test rand(PottsDynamics.layer_rng(5), 3) ==
+            rand(PottsDynamics.layer_rng(UInt8(5)), 3)
+        @test rand(PottsDynamics.layer_rng(5, :a), 3) !=
+            rand(PottsDynamics.layer_rng(5, :b), 3)
+        @test rand(PottsDynamics.layer_rng(5, :a), 3) !=
+            rand(PottsDynamics.layer_rng(6, :a), 3)
         ly_throws(
             ArgumentError, [
                 "seed must be in 0:typemax(UInt64)", "pass a non-negative integer seed",

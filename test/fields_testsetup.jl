@@ -204,7 +204,9 @@ function fdvar(
         sys,
         n
     )
-    return only(filter(x -> string(x) in (n, n * "(t)"), PottsDynamics.declared_variables(sys)))
+    return only(
+        filter(x -> string(x) in (n, n * "(t)"), PottsDynamics.declared_variables(sys))
+    )
 end
 function fdargerr(f)
     return try

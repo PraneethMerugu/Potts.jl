@@ -603,8 +603,8 @@ SII.parameter_values(p::PottsParameters, i::Symbol) = p[i]
 Return the current values of the CPM inputs of a model's fields, at the CPM state of an
 integrator or the initial state of a problem.
 
-There is one array over the lattice per input of [`PottsDynamics.fields`](@ref)`(model)`, keyed by
-the name it gives that input (`lattice_input_name`):
+There is one array over the lattice per input of [`PottsDynamics.fields`](@ref)`(model)`,
+keyed by the name it gives that input (`lattice_input_name`):
 
 - `kind`: the kind number of each site, 0 for the medium.
 - `vol`, for a binding `vol => volume[owner]`.
@@ -614,7 +614,8 @@ the name it gives that input (`lattice_input_name`):
 Each array holds the values that the field compiler reads for that input: a `Bool` input
 gives a `Bool` array, an integer input an array of its type, any other input an array of
 the model's scalar type. They are what
-`discretize(PottsDynamics.fields(model), disc; inputs = collect(PottsDynamics.field_inputs(integ)))`
+`discretize(PottsDynamics.fields(model), disc;
+inputs = collect(PottsDynamics.field_inputs(integ)))`
 takes: the fields solved by any SciML solver with the CPM frozen at that state, a
 `Coarse(k)` field included. That solve matches the model's own run only while the lattice
 does not change: in a run the CPM moves the cells every MCS and the inputs follow them,
@@ -645,7 +646,8 @@ See also [`PottsDynamics.fields`](@ref), [`PottsDynamics.couple`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function field_inputs(integ::CorePotts.PottsIntegrator)
     return _field_inputs_at(
@@ -670,24 +672,24 @@ names that `discretize(pdesys, disc; inputs)` takes.
 Each key is the input's `lattice_input_name`, or else its own name.
 
 - For a PDESystem coupled into the model (`@fields c = pdesys (sec => kind == A, …)`, or
-  `PottsDynamics.couple`), its inputs. A bound input holds its binding evaluated at each site
-  (`sec` the truth value of `kind == A`, `vol` the owner's volume). An unbound input holds
-  the model quantity that fills it (`kind`, a site variable).
-- For [`PottsDynamics.fields`](@ref)`(model)`, its own inputs, as `PottsDynamics.field_inputs(integ)`
-  gives them.
+  `PottsDynamics.couple`), its inputs. A bound input holds its binding evaluated at each
+  site (`sec` the truth value of `kind == A`, `vol` the owner's volume). An unbound input
+  holds the model quantity that fills it (`kind`, a site variable).
+- For [`PottsDynamics.fields`](@ref)`(model)`, its own inputs, as
+  `PottsDynamics.field_inputs(integ)` gives them.
 
-So `discretize(pdesys, disc; inputs = collect(PottsDynamics.field_inputs(integ, pdesys)))` solves
-the user's own PDESystem with any SciML solver at the CPM state of `integ` (σ frozen, as
-for `PottsDynamics.field_inputs(integ)`). This includes a `Coarse(k)` field: the coupled model and
-`pdesys` fold a fine read over each block by the same rule (the block mean of a bound input
-and of its binding written out alike). So the two agree on any cell layout, including
-blocks that a cell covers in part.
+So `discretize(pdesys, disc; inputs = collect(PottsDynamics.field_inputs(integ, pdesys)))`
+solves the user's own PDESystem with any SciML solver at the CPM state of `integ` (σ frozen,
+as for `PottsDynamics.field_inputs(integ)`). This includes a `Coarse(k)` field: the coupled
+model and `pdesys` fold a fine read over each block by the same rule (the block mean of a
+bound input and of its binding written out alike). So the two agree on any cell layout,
+including blocks that a cell covers in part.
 
 # Arguments
 - `integ::PottsIntegrator` or `prob::PottsProblem`: the CPM state, as for
   `PottsDynamics.field_inputs(integ)`.
-- `pdesys::PDESystem`: a coupled PDESystem, or `PottsDynamics.fields(model)`. A PDESystem whose
-  inputs are neither those of a coupled PDESystem of the same name nor those of
+- `pdesys::PDESystem`: a coupled PDESystem, or `PottsDynamics.fields(model)`. A PDESystem
+  whose inputs are neither those of a coupled PDESystem of the same name nor those of
   `PottsDynamics.fields(model)` throws an `ArgumentError` that names both lists.
 
 # Returns
@@ -695,7 +697,9 @@ blocks that a cell covers in part.
 
 # Examples
 ```julia
-fprob = discretize(pdesys, disc; inputs = collect(PottsDynamics.field_inputs(integ, pdesys)))
+fprob = discretize(
+    pdesys, disc; inputs = collect(PottsDynamics.field_inputs(integ, pdesys))
+)
 ```
 
 See also [`PottsDynamics.couple`](@ref), [`PottsDynamics.fields`](@ref).
@@ -758,10 +762,11 @@ function _pde_inputs(info::PottsModelInfo, f::ModelingToolkitBase.PDESystem)
     throw(
         ArgumentError(
             string(
-                "PottsDynamics.field_inputs: the inputs of the PDESystem `", nameof(f), "` (",
-                lst(want), ") are ",
+                "PottsDynamics.field_inputs: the inputs of the PDESystem `", nameof(f),
+                "` (", lst(want), ") are ",
                 "neither those of a PDESystem of that name coupled into the model (",
-                coupled_names, coupled_note, ") nor those of `PottsDynamics.fields(model)` (",
+                coupled_names, coupled_note,
+                ") nor those of `PottsDynamics.fields(model)` (",
                 lst([e[1] for e in ex]), "); give the PDESystem that `@fields` or \
                     `PottsDynamics.couple` took, or `PottsDynamics.fields(model)`"
             )
@@ -805,9 +810,9 @@ function _field_inputs_at(info::PottsModelInfo, u, p, t, ins)
     end
     return out
 end
-# the inputs of `PottsDynamics.fields(c)`: `(key, how, what, eltype)`, `how` one of `:fill` (a CPM
-# expression `what`, `kind` or a CPM read), `:domain` (the lattice's mask) and `:site` (the
-# site array named `what`: a site variable or a field the PDESystem reads)
+# the inputs of `PottsDynamics.fields(c)`: `(key, how, what, eltype)`, `how` one of `:fill`
+# (a CPM expression `what`, `kind` or a CPM read), `:domain` (the lattice's mask) and
+# `:site` (the site array named `what`: a site variable or a field the PDESystem reads)
 function _exported_inputs(c::CompiledPottsSystem)
     out = Tuple{Symbol, Symbol, Any, Type}[]
     F = fields(getfield(c, :sys))
@@ -815,7 +820,8 @@ function _exported_inputs(c::CompiledPottsSystem)
     isempty(_field_equations(getfield(c, :sys))) &&
         isempty(_field_aux(getfield(c, :sys))) && return out    # a hand-wrapped PDESystem
     filled = Dict{Symbol, Any}(e[1] => e for e in _field_inputs(c, Float64))
-    # (an input `PottsDynamics.fields` names by its binding, `vol`: the generated input it holds)
+    # (an input `PottsDynamics.fields` names by its binding, `vol`: the generated input it
+    # holds)
     back = Dict{Symbol, Symbol}(
         Symbol(w) => g
             for (g, w) in _input_names(getfield(c, :sys))

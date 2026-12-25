@@ -38,11 +38,13 @@ H = PottsDynamics.hamiltonian(sys)
 first(H[1]), last(H[1])        # cells(…) => λ * (volume - V₀)^2
 ```
 
-See also [`PottsDynamics.drives`](@ref), [`PottsDynamics.updates`](@ref), [`PottsDynamics.PottsSweepSpec`](@ref).
+See also [`PottsDynamics.drives`](@ref), [`PottsDynamics.updates`](@ref),
+[`PottsDynamics.PottsSweepSpec`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function hamiltonian(sys::PottsSystem)
     return Pair{
@@ -87,7 +89,8 @@ See also [`PottsDynamics.hamiltonian`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 drives(sys::PottsSystem) = Any[_wrapped(_described(d.expr)) for d in _p(sys, :drives)]
 drives(c::CompiledPottsSystem) = drives(getfield(c, :authored))
@@ -109,8 +112,8 @@ lowered. Each element `u` has the properties:
 - `u.scope`: `:cell`, `:site`, `:model` or `:link` (a link variable, `x(link)` or
   `x(rel)`), the declared scope of the variable that the statement writes. For
   `@on_copy x[target] ~ …` it is the scope of `x`, and a field variable is `:site`.
-- `u.every`: the cadence, a [`PottsDynamics.Every`](@ref). It is `Every(1)` when none is written,
-  and always for `@on_copy`.
+- `u.every`: the cadence, a [`PottsDynamics.Every`](@ref). It is `Every(1)` when none is
+  written, and always for `@on_copy`.
 - `u.eq`: the statement as a Symbolics `Equation` in ModelingToolkit's `Pre` form. The new
   value is on the left (at `target`/`new` for `@on_copy`), `Pre(x)` stands where `x` was
   written, and a compound write `x += e` is `x ~ Pre(x) + e`. Its symbols are the declared
@@ -120,16 +123,16 @@ lowered. Each element `u` has the properties:
   `n_k`.
 
 Folds appear as PottsDynamics fold terms over their bound variable: a contact fold as
-[`PottsDynamics.count_contacts`](@ref)`(contact_partner, pred, relation)`, a population fold as
-`population(c_k, body, cond)`, and a gather with its bound `n_k`. Random draws appear as
+[`PottsDynamics.count_contacts`](@ref)`(contact_partner, pred, relation)`, a population fold
+as `population(c_k, body, cond)`, and a gather with its bound `n_k`. Random draws appear as
 `random_*` terms numbered in declaration order. Scope and cadence are those of a valid
 model: the statements are checked when the model is compiled (`mtkcompile`,
 `PottsProblem`), not here. An algebraic variable (`y ~ expr` in `@equations`) appears by
 name. Its definition is among the observed equations of
 [`PottsDynamics.inner`](@ref)`(mtkcompile(sys))` and of [`PottsDynamics.ode_system`](@ref).
 
-The rules are a description: PottsDynamics compiles and runs them in its sweep, and they are not
-ModelingToolkit events (`ModelingToolkitBase.discrete_events(sys)` is empty).
+The rules are a description: PottsDynamics compiles and runs them in its sweep, and they are
+not ModelingToolkit events (`ModelingToolkitBase.discrete_events(sys)` is empty).
 
 # Arguments
 - `sys`: a `PottsSystem` (completed or not) or a `CompiledPottsSystem`.
@@ -149,7 +152,8 @@ See also [`PottsDynamics.hamiltonian`](@ref), [`PottsDynamics.Every`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 updates(sys::PottsSystem) = _UpdateRule[_update_rule(u) for u in _p(sys, :updates)]
 updates(c::CompiledPottsSystem) = updates(getfield(c, :authored))
@@ -169,9 +173,9 @@ end
 The lattice sweep of a Potts model as typed system metadata: both the metadata key and the
 value type.
 
-It is metadata of the model's inner System (`PottsDynamics.inner(sys)`), set when the model is
-built (`PottsDynamics.wrap_system`). So generic code that holds the System detects a Potts model
-with MTK's metadata API. A `CompiledPottsSystem` answers the same keys
+It is metadata of the model's inner System (`PottsDynamics.inner(sys)`), set when the model
+is built (`PottsDynamics.wrap_system`). So generic code that holds the System detects a
+Potts model with MTK's metadata API. A `CompiledPottsSystem` answers the same keys
 (`getmetadata(mtkcompile(sys), PottsSweepSpec, nothing)`), and describes the model as
 written (before `@components` are lowered). It is a description only: MTK never runs the
 sweep (build it with `PottsProblem`). The payload shares its domain values and constraint
@@ -191,7 +195,9 @@ entries with the model: read it, do not mutate it.
 # Examples
 ```julia
 using ModelingToolkitBase: getmetadata, hasmetadata
-hasmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec)  # true for every Potts model
+hasmetadata(
+    PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec
+)  # true for every Potts model
 spec = getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing)
 spec.temperature
 ```
@@ -200,7 +206,8 @@ See also [`PottsDynamics.hamiltonian`](@ref), [`PottsDynamics.inner`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct PottsSweepSpec
     hamiltonian::Vector{Pair{Any, Any}}
@@ -245,9 +252,9 @@ function Base.show(io::IO, ::MIME"text/plain", s::PottsSweepSpec)
     return print(io, "  proposal ", s.proposal)
 end
 
-# MTK's typed metadata (D-137): the payload is the inner System's (`PottsDynamics.wrap_system` sets
-# it). A `CompiledPottsSystem` reads every key from the authored model's inner System; it is
-# read-only.
+# MTK's typed metadata (D-137): the payload is the inner System's
+# (`PottsDynamics.wrap_system` sets it). A `CompiledPottsSystem` reads every key from the
+# authored model's inner System; it is read-only.
 function SymbolicUtils.getmetadata(c::CompiledPottsSystem, k::DataType, default)
     return SymbolicUtils.getmetadata(inner(getfield(c, :authored)), k, default)
 end

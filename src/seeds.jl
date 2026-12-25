@@ -37,8 +37,8 @@ end
 Return the random stream of a randomized layout layer or initial-state builder.
 
 The one-argument form is `StableRNG(UInt64(seed))`. The two-argument form is the named
-sub-stream, `StableRNG(PottsDynamics._substream_seed(seed, stream))`. Both are the same on every
-Julia version (StableRNGs). Use the two-argument form for a second, independent stream
+sub-stream, `StableRNG(PottsDynamics._substream_seed(seed, stream))`. Both are the same on
+every Julia version (StableRNGs). Use the two-argument form for a second, independent stream
 drawn from the same seed, for example a builder's clocks next to its layout. A seed
 derived as `seed + 1` would give a shifted copy of the first stream.
 
@@ -54,7 +54,8 @@ derived as `seed + 1` would give a shifted copy of the first stream.
 ```jldoctest
 julia> using PottsDynamics
 
-julia> rand(PottsDynamics.layer_rng(1, :clock), 0:74) == rand(PottsDynamics.layer_rng(1, :clock), 0:74)
+julia> rand(PottsDynamics.layer_rng(1, :clock), 0:74) ==
+           rand(PottsDynamics.layer_rng(1, :clock), 0:74)
 true
 ```
 
@@ -62,7 +63,8 @@ See also [`RandomPoints`](@ref), [`Eden`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 layer_rng(seed::Integer) = (_check_seed(seed, "layer_rng"); StableRNG(UInt64(seed)))
 function layer_rng(seed::Integer, stream::Union{Symbol, AbstractString})

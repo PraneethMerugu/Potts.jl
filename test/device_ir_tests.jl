@@ -318,7 +318,9 @@ end
     ]
     # the closed Zajac problem's store derives the partner's slot; the periodic one scans
     zs = Dict(problems)
-    @test PottsDynamics.CorePotts._closed_pairs(zs["Zajac term, closed"].relations.contact_pairs)
+    @test PottsDynamics.CorePotts._closed_pairs(
+        zs["Zajac term, closed"].relations.contact_pairs
+    )
     @test !PottsDynamics.CorePotts._closed_pairs(zs["Zajac term"].relations.contact_pairs)
     backend = PottsDevices.device_backend()
     CP = PottsDynamics.CorePotts

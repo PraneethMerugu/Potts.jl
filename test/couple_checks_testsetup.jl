@@ -38,7 +38,9 @@ module Check
     @variables c(..) = 0.0 L(..) = 0.0 u(..) = 0.0 sec(..)::Bool [input = true] vol(..) [
         input = true,
     ] w(..) [input = true]
-    @variables cc(..) [lattice_level = PottsDynamics.LatticePDE.Coarse(2)] v(..) [input = true]
+    @variables cc(..) [
+        lattice_level = PottsDynamics.LatticePDE.Coarse(2),
+    ] v(..) [input = true]
     const C, CC = c(t, x, y), cc(t, x, y)
     function att()
         return pdesystem(
@@ -273,9 +275,15 @@ end
 function check_names(m)
     return sort!(
         [
-            String(PottsDynamics.LatticePDE.get_lattice_input_name(PottsDynamics.Symbolics.unwrap(d)))
+            String(
+                PottsDynamics.LatticePDE.get_lattice_input_name(
+                    PottsDynamics.Symbolics.unwrap(d)
+                )
+            )
                 for d in PottsDynamics.fields(m).dvs
-                if PottsDynamics.ModelingToolkitBase.isinput(PottsDynamics.Symbolics.unwrap(d))
+                if PottsDynamics.ModelingToolkitBase.isinput(
+                    PottsDynamics.Symbolics.unwrap(d)
+                )
         ]
     )
 end
@@ -288,8 +296,8 @@ function check_owned(f)
     ]
     return PottsDynamics.ModelingToolkitBase.PDESystem(
         f.eqs, [f.bcs; ics],
-        LatticePDE.lattice_domain(PottsDynamics.t, (Check.x, Check.y), (24, 20)), f.ivs, f.dvs,
-        f.ps; name = nameof(f)
+        LatticePDE.lattice_domain(PottsDynamics.t, (Check.x, Check.y), (24, 20)), f.ivs,
+        f.dvs, f.ps; name = nameof(f)
     )
 end
 

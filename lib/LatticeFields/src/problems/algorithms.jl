@@ -278,7 +278,8 @@ julia> LatticeNewton(; max_iter = 4).max_iter
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct LatticeNewton{K}
     κ::K
@@ -361,8 +362,8 @@ solve with `linsolve`, and `u_{k+1} = u_k + δ`.
 
 The method is implicit, first order and L-stable (of the converged step). An operator that
 reads the time is built at each substep's end time. One type for both coupled and standalone
-routes (PottsDynamics and LatticePDE export this binding). On a hexagonal lattice the operator has
-the lattice's six faces. The window `dt` is the `dt` keyword of `solve`, as for
+routes (PottsDynamics and LatticePDE export this binding). On a hexagonal lattice the
+operator has the lattice's six faces. The window `dt` is the `dt` keyword of `solve`, as for
 [`ExplicitEuler`](@ref) (required on a `FieldProblem` without a clock; in a `PottsProblem`
 the window is the MCS).
 
@@ -795,7 +796,8 @@ julia> LatticeFields.Problems.alg_family(ExplicitMap())
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 struct ExplicitMap <: AbstractFieldAlgorithm
     compute_type::Any

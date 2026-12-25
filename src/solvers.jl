@@ -206,8 +206,9 @@ function _resolve_solvers(
     end
     ode_solver isa _ODESolver || throw(
         ArgumentError(
-            "`ode_solver` takes `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; substeps)` or \
-                `Adaptive(alg; …)`; got $(repr(ode_solver))"
+            "`ode_solver` takes `ExplicitEuler(; substeps)`, \
+                `PottsDynamics.RK4(; substeps)` or `Adaptive(alg; …)`; \
+                got $(repr(ode_solver))"
         )
     )
     _check_ode_init(ode_solver, "`ode_solver`")
@@ -323,8 +324,9 @@ function _resolve_solvers(
         elseif n in odes
             s isa _ODESolver || throw(
                 ArgumentError(
-                    "`solvers`: `$n` takes `ExplicitEuler(; substeps)`, `PottsDynamics.RK4(; \
-                        substeps)` or `Adaptive(alg; …)`; got $(repr(s))"
+                    "`solvers`: `$n` takes `ExplicitEuler(; substeps)`, \
+                        `PottsDynamics.RK4(; substeps)` or `Adaptive(alg; …)`; \
+                        got $(repr(s))"
                 )
             )
             _check_ode_init(s, "`solvers`: `$n`")
@@ -828,13 +830,13 @@ function _canonical_value(x, depth = 0)
     )
 end
 
-# The per-session token (D-130), drawn in `__init__` (PottsDynamics.jl) at every load, never baked
-# into the precompile image. A solver whose canonical string holds a compiler-generated name
-# is identified only within this session: `_problem_function` hashes the token into such a
-# problem's fingerprint (only there: the canonical string and solver grouping never see it),
-# so its checkpoints never load into another session, nor collide with another session's
-# closure that happens to get the same name. Construction and `remake` both build through
-# `_problem_function`, and `spec.canonical` covers every solver (`field_solver`,
-# `ode_solver`, `solvers`).
+# The per-session token (D-130), drawn in `__init__` (PottsDynamics.jl) at every load, never
+# baked into the precompile image. A solver whose canonical string holds a
+# compiler-generated name is identified only within this session: `_problem_function` hashes
+# the token into such a problem's fingerprint (only there: the canonical string and solver
+# grouping never see it), so its checkpoints never load into another session, nor collide
+# with another session's closure that happens to get the same name. Construction and
+# `remake` both build through `_problem_function`, and `spec.canonical` covers every solver
+# (`field_solver`, `ode_solver`, `solvers`).
 const _SESSION_TOKEN = Ref{UInt64}(0)
 _session_bound(spec::SolverSpec) = occursin("var\"#", spec.canonical)

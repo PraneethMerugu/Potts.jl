@@ -759,7 +759,8 @@ end
         end
         for M in (ILinksIdx, ILinksMul)
             e = refusal(() -> build(M))
-            @test e isa PottsDynamics.PottsCompileError && occursin("D-386", sprint(showerror, e))
+            @test e isa PottsDynamics.PottsCompileError &&
+                occursin("D-386", sprint(showerror, e))
         end
         # the pair's names outside an interfaces term
         @potts_model ICsaOut begin
@@ -841,7 +842,9 @@ end
         sol = solve(po, SequentialCPM())
         @test sol[obs.n][end][1] > 0 && sol[obs.n][end] == sol[obs.m][end]
         # `max_neighbors` below 1
-        @test refusal(() -> PottsDynamics.interfaces(1, 1; max_neighbors = 0)) isa ArgumentError
+        @test refusal(
+            () -> PottsDynamics.interfaces(1, 1; max_neighbors = 0)
+        ) isa ArgumentError
         # control: the reference model builds
         @test refusal(() -> build(ZajacI)) === nothing
     end

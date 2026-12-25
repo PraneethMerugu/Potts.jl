@@ -3,7 +3,8 @@ using PottsDynamics, Test
 
 module CrPDE
     using PottsDynamics: PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables, @parameters
+    using PottsDynamics.ModelingToolkitBase: PDESystem, Differential, @variables,
+        @parameters
     const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
     const t = PottsDynamics.t
     const Dt = Differential(t)

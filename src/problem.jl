@@ -88,7 +88,8 @@ See also [`CompiledPottsSystem`](@ref).
 
 !!! warning "Experimental"
     This name is experimental: it can change or be removed in any 0.x release, without
-    deprecation. The Experimental API page of the PottsDynamics docs lists every experimental name.
+    deprecation. The Experimental API page of the PottsDynamics docs lists every
+    experimental name.
 """
 function generated_code(
         sys; T::Type = Float64, field_solver = nothing,
@@ -183,8 +184,8 @@ How fields and ODEs are integrated is part of the problem, compiled into its cod
   others. A negative diffusion coefficient, or a coefficient that is not finite at a kind
   table entry, is an `ArgumentError`;
 - `ode_solver` integrates the cell and model ODEs (`D(x) ~ …`, components): `ExplicitEuler(;
-  substeps)` (the default, one step per MCS), `PottsDynamics.RK4(; substeps)` or `Adaptive(alg;
-  reltol, …)`;
+  substeps)` (the default, one step per MCS), `PottsDynamics.RK4(;
+  substeps)` or `Adaptive(alg; reltol, …)`;
 - `solvers = [x => solver, …]`, keyed by integrated variables (or a component: all its
   unknowns), overrides them for those variables only (a stiff ODE under
   `Adaptive(Rodas5P())` beside explicit ones). Every ODE step reads the state at the start
@@ -193,9 +194,9 @@ How fields and ODEs are integrated is part of the problem, compiled into its cod
   out, or a `LatticeDiscretization(Grid(dims))` of the model's lattice, the fields are the
   fused lattice fields described above (`LatticeDiscretization(Grid(dims); fuse = false)`
   runs one launch per kernel, with the same results). Any other discretization steps the
-  problem `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS window,
-  solved with `field_solver` (required: a SciML algorithm such as `Tsit5()`), on the CPU.
-  Each window starts from the fields' current values and the CPM inputs at that MCS
+  problem `discretize(PottsDynamics.fields(model), discretization; inputs)` over each MCS
+  window, solved with `field_solver` (required: a SciML algorithm such as `Tsit5()`), on the
+  CPU. Each window starts from the fields' current values and the CPM inputs at that MCS
   ([`PottsDynamics.field_inputs`](@ref) names them). The discretization must take
   `inputs = [name => array, …]` and give an integrator that reads and writes each field by
   name (`getu`, `setu`) as a vector of the lattice's sites in column-major order, and sets
@@ -268,8 +269,8 @@ function CorePotts.PottsProblem(
     _check_parameter_tables(c, p)
     expression isa Val{true} && throw(
         ArgumentError(
-            "`expression = Val(true)` is not supported; use `PottsDynamics.generated_code(sys; \
-                T)` to inspect the code"
+            "`expression = Val(true)` is not supported; use \
+                `PottsDynamics.generated_code(sys; T)` to inspect the code"
         )
     )
     key = CorePotts.RNGKey(seed, replica, repeat)
@@ -1323,7 +1324,9 @@ end
 # (as written: no package prefixes, a discrete Bool read `!comp₊s`, not
 # `!PottsDynamics._nonzero(comp₊s)`)
 function _default_text(d)
-    return replace(string(d), "LatticePDE." => "", r"PottsDynamics\._nonzero\(([^()]*)\)" => s"\1")
+    return replace(
+        string(d), "LatticePDE." => "", r"PottsDynamics\._nonzero\(([^()]*)\)" => s"\1"
+    )
 end
 # the computed parameter that `x` names in model `c`, or `nothing`
 function _computed_entity(ps, x)
@@ -2550,7 +2553,9 @@ end
 # `setp`/`integ.ps[x] = v` on an integrator: the same conversion, derivation and checks
 # (A-53)
 function CorePotts.set_parameter(info::PottsModelInfo, p::PottsParameters, v, i::Symbol)
-    x = findfirst(x -> PottsDynamics.info(x).name === i, _p(getfield(info.csys, :sys), :parameters))
+    x = findfirst(
+        x -> PottsDynamics.info(x).name === i, _p(getfield(info.csys, :sys), :parameters)
+    )
     x === nothing && throw(
         ArgumentError(
             "`$i` is not a parameter of $(nameof(info.csys))" *

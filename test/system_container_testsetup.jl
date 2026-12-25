@@ -29,8 +29,8 @@ isdefined(@__MODULE__, :RefusalMatrix) ||
 # --- the models: composed `decay`, input `volume`, a PDESystem; and an empty one
 module ContainerModels
     using PottsDynamics
-    using PottsDynamics.ModelingToolkitBase: System, PDESystem, @variables, @parameters, compose,
-        complete
+    using PottsDynamics.ModelingToolkitBase: System, PDESystem, @variables, @parameters,
+        compose, complete
     const Interval = PottsDynamics.ModelingToolkitBase.DomainSets.Interval
     const t = PottsDynamics.t
     const D = PottsDynamics.ModelingToolkitBase.D_nounits

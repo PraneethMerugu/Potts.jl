@@ -530,16 +530,19 @@ end
             ref = var(x)
             @test PottsDynamics.DSL.var(Float32.(x)) ≈ var(Float32.(x)) rtol = 1.0e-3
             @test PottsDynamics.DSL.var(x) ≈ ref rtol = 1.0e-10
-            @test PottsDynamics.DSL.var(x; corrected = false) ≈ var(x; corrected = false) rtol =
+            @test PottsDynamics.DSL.var(x; corrected = false) ≈
+                var(x; corrected = false) rtol =
                 1.0e-10
             # d/dt var((1 + t) x) at t = 0 is 2 var(x)
             d = PottsDynamics.DSL.var(ForwardDiff.Dual.(x, x))
             @test ForwardDiff.value(d) ≈ ref rtol = 1.0e-10
             @test ForwardDiff.partials(d, 1) ≈ 2ref rtol = 1.0e-8
         end
-        @test isnan(PottsDynamics.DSL.var([1.0])) && PottsDynamics.DSL.var([1.0]; corrected = false) == 0
+        @test isnan(PottsDynamics.DSL.var([1.0])) &&
+            PottsDynamics.DSL.var([1.0]; corrected = false) == 0
         @test isnan(PottsDynamics.DSL.var(Float64[]; corrected = false))
-        @test PottsDynamics.DSL.var(Float32[]) isa Float32 && isnan(PottsDynamics.DSL.var(Float32[]))
+        @test PottsDynamics.DSL.var(Float32[]) isa Float32 &&
+            isnan(PottsDynamics.DSL.var(Float32[]))
         @test nameof(PottsDynamics.DSL.var) === :var
     end
 end

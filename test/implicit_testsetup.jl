@@ -736,7 +736,9 @@ end
 function fi_runB(M, dims, k; u0, inputs = [:kind => fi_kin(dims)], alg = BackwardEuler())
     bp = PottsDynamics.LatticePDE.discretize(
         PottsDynamics.fields(M(; name = :f)),
-        PottsDynamics.LatticePDE.LatticeDiscretization(PottsDynamics.LatticePDE.Grid(dims); T = Float64);
+        PottsDynamics.LatticePDE.LatticeDiscretization(
+            PottsDynamics.LatticePDE.Grid(dims); T = Float64
+        );
         u0, tspan = (0, k), inputs
     )
     return (s -> [s[:c, i] for i in 2:length(s.t)])(

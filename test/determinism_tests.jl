@@ -223,16 +223,16 @@ end
     end
 end
 
-# PottsDynamics' `__init__` does not draw from the caller's RNG. In a fresh process seeded first,
-# with PottsDynamics' own dependencies loaded (some of them spawn tasks at load, which PottsDynamics does
-# not control), the next number of the task's stream and of a task spawned afterwards are
-# the same with and without `using PottsDynamics`. Control on the code before this change:
-# `__init__` drew in a child task, which advanced the task-split state, so the spawned
-# task's number differed.
-@testitem "determinism: loading PottsDynamics leaves the seeded RNG streams unchanged" setup = [
-    DetSetup,
-] tags = [:potts, :determinism, :subprocess] begin
-    @testset "determinism: loading PottsDynamics leaves the seeded RNG streams unchanged" begin
+# PottsDynamics' `__init__` does not draw from the caller's RNG. In a fresh process seeded
+# first, with PottsDynamics' own dependencies loaded (some of them spawn tasks at load,
+# which PottsDynamics does not control), the next number of the task's stream and of a task
+# spawned afterwards are the same with and without `using PottsDynamics`. Control on the
+# code before this change: `__init__` drew in a child task, which advanced the task-split
+# state, so the spawned task's number differed.
+@testitem "determinism: loading PottsDynamics leaves the seeded RNG streams \
+    unchanged" setup = [DetSetup] tags = [:potts, :determinism, :subprocess] begin
+    @testset "determinism: loading PottsDynamics leaves the seeded RNG streams \
+        unchanged" begin
         proj = @__DIR__
         deps = joinpath(pkgdir(PottsDynamics), "Project.toml")
         function draws(load)

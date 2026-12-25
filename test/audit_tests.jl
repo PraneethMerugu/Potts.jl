@@ -243,7 +243,9 @@ end
             ], (0, 3)
         )
         @test selfcheck(p) < 1.0e-9
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(AuditOnCopyContact(; name = :c))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            AuditOnCopyContact(; name = :c)
+        )
     end
 end
 
@@ -292,7 +294,9 @@ end
         ).u0
         @test_throws ArgumentError reinit!(integ, bad_u0)
         # A-36: Every on on-copy updates; Every(0)
-        @test_throws PottsDynamics.PottsCompileError mtkcompile(AuditOnCopyEvery(; name = :e))
+        @test_throws PottsDynamics.PottsCompileError mtkcompile(
+            AuditOnCopyEvery(; name = :e)
+        )
         @test_throws ArgumentError PottsDynamics.Every(0)
     end
 end

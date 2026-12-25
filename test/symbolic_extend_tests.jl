@@ -20,7 +20,9 @@
 
         ext = ChemoSorting(; name = :chemo)
         @test PottsDynamics._p(ext, :kinds) == [:medium, :dark, :light]
-        @test Set(PottsDynamics.info(x).name for x in PottsDynamics.declared_parameters(ext)) ==
+        @test Set(
+            PottsDynamics.info(x).name for x in PottsDynamics.declared_parameters(ext)
+        ) ==
             Set([:λ, :V₀, :T, :J, :χ])
         @test length(PottsDynamics._p(ext, :energies)) == 2 &&
             length(PottsDynamics._p(ext, :drives)) == 1 &&
@@ -47,7 +49,9 @@
         w = WalledSorting(; name = :walled)
         @test PottsDynamics._p(w, :kinds) == [:medium, :dark, :light, :wall] &&
             PottsDynamics._p(w, :frozen_kinds) == [3]
-        @test count(x -> PottsDynamics.info(x).name === :J, PottsDynamics.declared_parameters(w)) == 1 &&
+        @test count(
+            x -> PottsDynamics.info(x).name === :J, PottsDynamics.declared_parameters(w)
+        ) == 1 &&
             size(
             PottsDynamics.info(
                 only(
@@ -235,7 +239,9 @@ end
         @test draws(s) == [1, 2]
         @test draws(_Helper3D(; name = :h)) == [1, 2]
         @test length(PottsDynamics.lattice(s).dims) == 2
-        @test count(u -> occursin("cell_centroid", string(u.eq)), PottsDynamics._p(s, :updates)) ==
+        @test count(
+            u -> occursin("cell_centroid", string(u.eq)), PottsDynamics._p(s, :updates)
+        ) ==
             2   # p is 2D, not 3D
         # serial build of the base alone is unchanged
         @test draws(_BuildsHelper(; name = :b)) == [1]
@@ -385,7 +391,8 @@ end
         @test rejection(
             () -> PottsDynamics.PottsSystem(;
                 name = :p, kinds = PottsDynamics._p(base, :kinds),
-                lattice = PottsDynamics.lattice(base), sweep = PottsDynamics._p(base, :sweep),
+                lattice = PottsDynamics.lattice(base),
+                sweep = PottsDynamics._p(base, :sweep),
                 parameters = Any[PottsDynamics.declared_parameters(base)...],
                 variables = Any[PottsDynamics.declared_variables(var)...]
             ), "`vb_1`", vec
@@ -421,7 +428,9 @@ end
             :ok
         # controls: a vector override replaces the base's vector whole; other names are free
         m = NVValidVec(; name = :ext)
-        @test sort([PottsDynamics.info(p).name for p in PottsDynamics.declared_parameters(m)]) ==
+        @test sort(
+            [PottsDynamics.info(p).name for p in PottsDynamics.declared_parameters(m)]
+        ) ==
             [:vb_1, :vb_2, :vb_3] &&
             all(
             p -> PottsDynamics.info(p).default == 3.0 + PottsDynamics.info(p).options.index,
@@ -503,7 +512,8 @@ end
                 solvers = [k => PottsDynamics.RK4()]
             ).f.fingerprint
         end
-        @test cfp(comp.dc.y) == cfp(M.toggle_namespacing(PottsDynamics.inner(comp), true).dc.y)
+        @test cfp(comp.dc.y) ==
+            cfp(M.toggle_namespacing(PottsDynamics.inner(comp), true).dc.y)
         # negative controls: a key namespaced by another model names nothing here
         other = M.toggle_namespacing(PottsDynamics.inner(NsCell(; name = :other)), true)
         for f in (
@@ -549,7 +559,9 @@ end
         @test_throws ArgumentError sys.w
         @test_throws ArgumentError sys.host
         @test_throws ArgumentError sys.nosuch
-        @test isequal(M.independent_variables(sys), Any[PottsDynamics._unwrap(PottsDynamics.t)])
+        @test isequal(
+            M.independent_variables(sys), Any[PottsDynamics._unwrap(PottsDynamics.t)]
+        )
     end
 end
 
@@ -561,9 +573,10 @@ end
         System's" begin
         M = PottsDynamics.ModelingToolkitBase
         sys = NsCell(; name = :pr)
-        # PottsDynamics re-exports MTK's own `compose` and `extend`; `complete` is MTK's, not
-        # exported
-        @test PottsDynamics.complete === M.complete && PottsDynamics.compose === M.compose &&
+        # PottsDynamics re-exports MTK's own `compose` and `extend`; `complete` is MTK's,
+        # not exported
+        @test PottsDynamics.complete === M.complete &&
+            PottsDynamics.compose === M.compose &&
             PottsDynamics.extend === M.extend
         @test !Base.isexported(PottsDynamics, :complete)
         @test M.complete(sys) === sys
@@ -572,10 +585,14 @@ end
         @test nameof(NsSetfield.@set sys.name = :zz) === :zz
         @test M.getmetadata(sys, NsKey, nothing) === nothing
         # the sweep payload is on the inner System, and follows `extend`
-        @test M.getmetadata(PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing) isa
+        @test M.getmetadata(
+            PottsDynamics.inner(sys), PottsDynamics.PottsSweepSpec, nothing
+        ) isa
             PottsDynamics.PottsSweepSpec
         e = extend(NsCell(; name = :a), NsCell(; name = :b))
-        @test M.getmetadata(PottsDynamics.inner(e), PottsDynamics.PottsSweepSpec, nothing) isa
+        @test M.getmetadata(
+            PottsDynamics.inner(e), PottsDynamics.PottsSweepSpec, nothing
+        ) isa
             PottsDynamics.PottsSweepSpec
         @test M.getmetadata(PottsDynamics.inner(sys), NsKey, nothing) === nothing
     end

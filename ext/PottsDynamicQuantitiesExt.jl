@@ -1,6 +1,7 @@
 # Units: dimensional analysis of `@potts_model`s whose parameters or variables carry
-# `[unit = …]` metadata, on ModelingToolkitBase's DynamicQuantities unit inference. PottsDynamics'
-# symbolic operations get their unit rules here; `mtkcompile` calls `_check_units`.
+# `[unit = …]` metadata, on ModelingToolkitBase's DynamicQuantities unit inference.
+# PottsDynamics' symbolic operations get their unit rules here; `mtkcompile` calls
+# `_check_units`.
 module PottsDynamicQuantitiesExt
 
 using DynamicQuantities: DynamicQuantities as DQ
@@ -16,7 +17,10 @@ _isunitless(u) = iszero(DQ.dimension(u))
 _same(a, b) = DQ.dimension(a) == DQ.dimension(b)
 
 # unit rules for PottsDynamics' symbolic operations
-function MTK.get_unit(::Union{typeof(PottsDynamics.history_lag), typeof(PottsDynamics.cell_integral)}, args)
+function MTK.get_unit(
+        ::Union{typeof(PottsDynamics.history_lag), typeof(PottsDynamics.cell_integral)},
+        args
+    )
     return get_unit(args[1])
 end
 function MTK.get_unit(
@@ -53,11 +57,12 @@ end
 
 # A literal zero takes any unit: `ifelse(c, x, 0)`, `max(x, 0)`, `min(0, x)` have x's unit.
 _iszeroconst(x) = SymbolicUtils.isconst(x) && iszero(SymbolicUtils.unwrap_const(x))
-# The rewrite before MTK's `get_unit` (PottsDynamics' own unit rules for operations that MTK owns,
-# so the extension adds no method to MTK's function for MTK's types, which would be piracy):
-# `Pre(x)` has x's unit, so it is a fresh symbol with that unit (not `x` itself, which would
-# cancel in `x - Pre(x)`); a logic operation (`&`, `|`, `!`, `xor`) takes dimensionless
-# operands and is dimensionless, so it is its first operand once each is checked.
+# The rewrite before MTK's `get_unit` (PottsDynamics' own unit rules for operations that MTK
+# owns, so the extension adds no method to MTK's function for MTK's types, which would be
+# piracy): `Pre(x)` has x's unit, so it is a fresh symbol with that unit (not `x` itself,
+# which would cancel in `x - Pre(x)`); a logic operation (`&`, `|`, `!`, `xor`) takes
+# dimensionless operands and is dimensionless, so it is its first operand once each is
+# checked.
 const _LOGIC_OPS = (&, |, !, xor)
 function _zero_free(x)
     x = Symbolics.unwrap(x)
@@ -107,17 +112,24 @@ _literal_zero(x) = (x isa Number && iszero(x)) || _iszeroconst(Symbolics.unwrap(
 
 function _require(label, u, want, what)
     _same(u, want) ||
-        throw(PottsDynamics.PottsCompileError("units: in $label, $what has units [$u], expected \
-            [$want]"))
+        throw(PottsDynamics.PottsCompileError("units: in $label, $what has units [$u], \
+            expected [$want]"))
     return nothing
 end
 
 function PottsDynamics._check_units(sys::PottsSystem)
-    any(_hasunit, PottsDynamics._p(sys, :parameters)) || any(_hasunit, PottsDynamics._p(sys, :variables)) ||
+    any(_hasunit, PottsDynamics._p(sys, :parameters)) ||
+        any(_hasunit, PottsDynamics._p(sys, :variables)) ||
         return nothing
     # H: every energy term, drive and the temperature share one unit
-    terms = Any[(PottsDynamics._describe(e), e.expr) for e in PottsDynamics._p(sys, :energies)]
-    append!(terms, [(PottsDynamics._describe(d), d.expr) for d in PottsDynamics._p(sys, :drives)])
+    terms = Any[
+        (PottsDynamics._describe(e), e.expr) for e in PottsDynamics._p(sys, :energies)
+    ]
+    append!(
+        terms, [
+            (PottsDynamics._describe(d), d.expr) for d in PottsDynamics._p(sys, :drives)
+        ]
+    )
     push!(terms, ("@sweep temperature", PottsDynamics._p(sys, :sweep).temperature))
     first_term = nothing
     for (label, x) in terms
@@ -152,8 +164,8 @@ function PottsDynamics._check_units(sys::PottsSystem)
         pertime = q.time == -1 &&
             all(f -> f === :time || iszero(getfield(q, f)), fieldnames(typeof(q)))
         (iszero(q) || pertime) ||
-            throw(PottsDynamics.PottsCompileError("units: in $label, the rate has units [$r]; \
-                expected [$(_unit(label, x))] per unit of time"))
+            throw(PottsDynamics.PottsCompileError("units: in $label, the rate has units \
+                [$r]; expected [$(_unit(label, x))] per unit of time"))
     end
     for c in PottsDynamics._p(sys, :constraints)
         c.kind === :expr &&
