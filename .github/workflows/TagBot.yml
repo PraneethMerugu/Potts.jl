@@ -1,7 +1,7 @@
 # TagBot: after a version is merged into the General registry, creates its git tag and its
 # GitHub release. Each of the five packages has one step. The root package gets `v0.5.0`. A
 # package in a subdirectory gets a prefixed tag, such as `CorePotts-v0.3.0`. A step whose
-# package is not registered yet does nothing.
+# package is not registered yet does nothing. A step that fails does not stop the later ones.
 #
 # Two limits of GITHUB_TOKEN:
 # - It cannot tag a commit that changes a file in `.github/workflows/`. Register a commit that
@@ -29,23 +29,27 @@ jobs:
           ssh: ${{ secrets.DOCUMENTER_KEY }}
           subdir: lib/LatticeFields
       - name: Tag CorePotts
+        if: ${{ !cancelled() }}
         uses: JuliaRegistries/TagBot@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           ssh: ${{ secrets.DOCUMENTER_KEY }}
           subdir: lib/CorePotts
       - name: Tag LatticePDE
+        if: ${{ !cancelled() }}
         uses: JuliaRegistries/TagBot@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           ssh: ${{ secrets.DOCUMENTER_KEY }}
           subdir: lib/LatticePDE
       - name: Tag PottsDynamics
+        if: ${{ !cancelled() }}
         uses: JuliaRegistries/TagBot@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           ssh: ${{ secrets.DOCUMENTER_KEY }}
       - name: Tag PottsModels
+        if: ${{ !cancelled() }}
         uses: JuliaRegistries/TagBot@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

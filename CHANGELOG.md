@@ -45,6 +45,15 @@ least one minor release. Names marked experimental are exempt.
   | the layout layer `Frame` | `Border` |
   | `principal_axis()` in `@divide` | `minor_axis()`, the default plane |
 
+- Names outside the model language:
+
+  | Before | Now |
+  |:-- | :-- |
+  | `Potts.retire` | `PottsDynamics.remove` (#263) |
+  | the `PottsSystem` keyword `retirements` | `removals` (#263) |
+  | `sol.stats.lifecycle.retire_unresolved` | `remove_unresolved` (#263) |
+  | the `boundary_lengths` keyword `relation` | `neighborhood` (#262) |
+
 - `@divide ... along =` takes named planes only. Write a plane given by its normal vector as
   `normal = v` (#263).
 - A division gives the daughter cell a random side of the plane by default. Pass

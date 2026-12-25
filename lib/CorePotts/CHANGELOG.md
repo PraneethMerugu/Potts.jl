@@ -18,13 +18,14 @@ unregistered development versions `0.3.0-DEV`. The old names have no deprecation
 - The random number primitives `normal` and `bounded_normal` are now `gaussian` and
   `bounded_gaussian` (#293).
 - `principal_axis` is public and no longer exported (#263).
+- The `Lifecycle` keyword `retire` is now `remove`, `CorePotts.RetireTo` is now
+  `CorePotts.RemoveTo`, and the count `sol.stats.lifecycle.retire_unresolved` is now
+  `remove_unresolved` (#263).
 - KernelAbstractions 0.10 is required. The GPU extensions require AMDGPU 2.13, CUDA 6.5 or
   Metal 1.12.1. The CUDA and Metal versions are not tested (#316).
 - `DeviceTimeoutError` is removed: a wait for a device has no timeout (#316).
 - The copy-time read layer and `CPMFunction.reads` are removed. `CheckerboardCPM` always
   reads the live state (#206).
-- A division gives the daughter cell a random side of the plane by default. Pass
-  `CanonicalSide()` for the earlier fixed side (#182).
 - A zero division normal skips the division, and a `NaN` normal fails the run (#205).
 
 ### Added
@@ -34,6 +35,9 @@ unregistered development versions `0.3.0-DEV`. The old names have no deprecation
 - `EnsembleBatched`, which runs the trajectories of a `CheckerboardCPM` ensemble on a device as
   one batch (experimental). It is the default on AMD GPUs when the whole MCS can be batched.
   Every other device ensemble uses `EnsembleThreads()` (#330).
+- `SidedPlane(normal, side)`, a division normal of `Lifecycle` with the side that the daughter
+  takes: `RandomSide()` or `CanonicalSide()`. A bare normal keeps the canonical side. All
+  three names are experimental (#182).
 - `plot(sol; idxs)` through SciMLBase's plot recipe (#352).
 - Lattice-exact cell descriptors: `minor_length`, `eccentricity`, `orientation` and
   `polar_moment` (experimental) (#193).
